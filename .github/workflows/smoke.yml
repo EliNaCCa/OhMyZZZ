@@ -17,6 +17,7 @@ jobs:
       - run: python scripts/order_positions_smoke.py
       - run: python scripts/reader_download_smoke.py
       - run: python scripts/cn_equip_smoke.py
+      - run: python scripts/disc_order_smoke.py
       - name: Compare the manager's decisions on six sample discs
         if: github.event_name == 'pull_request'
         env:

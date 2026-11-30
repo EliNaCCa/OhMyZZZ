@@ -438,17 +438,24 @@ class ManagerInterface(BaseInterface):
             dialog.exec()
             return
         table = self.grid(['顺序号', '驱动盘', '号位', '等级', '库存'])
+        numbered = sum(1 for item in state['live'].values() if 'number' in item)
+        unnumbered = len(state['live']) - numbered
+        # What the last binding said, kept by disc_order.bind_scan. Said as it is, success or not.
+        layout.addWidget(BodyLabel(state.get('bound') or '全仓扫描还没有和网络库存对应上顺序号'))
+        if numbered:
+            layout.addWidget(BodyLabel(f'已有序号 {numbered} 张' + (f' · 还没有的 {unnumbered} 张是扫描之后新获得的' if unnumbered else '')))
         layout.addWidget(table)
         rows = []
         for uid, item in state.get('live', {}).items():
-            rows.append((uid, item, '在库'))
+            rows.append((uid, item, '在库', '待扫描' if 'number' not in item and numbered else None))
         for item in state.get('removed', ()):
             rank = item.get('lastRank')
-            rows.append((item['uid'], item, f'已离库 · 上次第 {rank} 张' if rank else '已离库'))
-        rows.sort(key=lambda r:(r[1]['end'], r[1].get('number', 0)), reverse=True)
-        self.fill(table, [(str(i.get('number', '待核对')), self.set_names.get(i['set'], i['set']), i['slot'],
-                           f"+{i['level']}", state_label) for _,i,state_label in rows])
-        for index, (uid, _, _) in enumerate(rows):
+            rows.append((item['uid'], item, f'已离库 · 上次第 {rank} 张' if rank else '已离库', None))
+        # Newest first. A disc without a number yet is one acquired after the scan, so it is newer than any numbered one.
+        rows.sort(key=lambda r:(r[1]['end'], 'number' not in r[1], r[1].get('number', 0)), reverse=True)
+        self.fill(table, [(str(i.get('number', missing or '待核对')), self.set_names.get(i['set'], i['set']), i['slot'],
+                           f"+{i['level']}", state_label) for _,i,state_label,missing in rows])
+        for index, (uid, _, _, _) in enumerate(rows):
             table.item(index, 0).setToolTip(f'游戏内编号 {uid}')
         dialog.exec()
 

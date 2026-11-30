@@ -47,21 +47,78 @@ def sync(root, snapshot):
     return state
 
 
-def bind_scan(root, snapshot, names):
+def align_scan(scanned, discs, names, reverse):
+    """Which network disc each scanned row is. Pure: nothing here reads or writes a file.
+
+    The warehouse shows discs newest first, so the r-th scanned row is the disc with the r-th largest game UID
+    among those that existed when the scan was made. Discs farmed since the scan sit in front of the old ones
+    and carry the largest UIDs, so the scan begins after exactly as many discs as were farmed. Every row is
+    then checked against its disc: set, slot, rarity and main stat must be the same, and a disc may have been
+    upgraded since (level up, roll counts up, no sub-stat lost). A row that fits nothing means discs left the
+    warehouse since the scan, so every later seat has moved, and nothing is bound: a disc's seat is never guessed.
+
+    scanned: rows of the acquisition-order scan, position 1 (the newest) first.
+    discs:   the network inventory in any order.
+    Returns ({game UID: place}, upgraded count, ''), or ({}, 0, why not) when the scan cannot be bound. The
+    place is the disc's seat in the whole inventory, newest first, discs farmed since the scan included.
+    """
     from .inventory_comparison import attribute_key
+    key = lambda d: attribute_key(d, 1, names, reverse)
+    ordered = sorted(discs, key=lambda d: int(d['id']), reverse=True)
+    farmed = len(ordered) - len(scanned)
+    if farmed < 0:
+        return {}, 0, (f'网络库存只有 {len(ordered)} 张，比全仓扫描时的 {len(scanned)} 张还少。'
+                       '扫描后拆过盘的话，后面的盘都往前挪了，旧扫描不能再对应，请重新扫描仓库')
+    places, changed = {}, 0
+    for row_number, (row, disc) in enumerate(zip(scanned, ordered[farmed:]), 1):
+        old, new = key(row), key(disc)
+        if old == new:
+            pass
+        elif was_upgraded(old, new):
+            changed += 1
+        else:
+            return {}, 0, (f'全仓扫描的第 {row_number} 张和网络库存对不上（扫描时是 {label(row, names)}，'
+                            f'那里现在是 {label(disc, names)}）。扫描后拆过盘的话后面的盘都往前挪了，'
+                            '没有接上顺序号，请重新扫描仓库')
+        places[disc['id']] = farmed + row_number
+    return places, changed, ''
+
+
+def was_upgraded(old, new):
+    """The same disc after an upgrade: same set, slot, main stat and rarity; level not lower; no roll lost."""
+    if (old[0], old[1], old[2], old[4]) != (new[0], new[1], new[2], new[4]) or old[3] > new[3]:
+        return False
+    gained = dict(new[5])
+    return all(gained.get(stat, 0) >= rolls for stat, rolls in old[5])
+
+
+def bind_scan(root, snapshot, names):
+    """Bind the account's complete warehouse scan to this inventory, and say how it went.
+
+    Returns None when the account has no complete scan. Otherwise what happened, which is also kept in the order
+    file for the 驱动盘顺序 window: a scan that cannot be bound is not a failed inventory refresh, so it is
+    reported, not raised.
+    """
     from .store import equipment_keys
     record = read(root/SCAN, {})
-    if record.get('account') != root.name or record.get('total') != len(snapshot['discs']):
-        return
-    reverse = equipment_keys(names)
-    by_key = defaultdict(list)
-    for d in snapshot['discs']:
-        by_key[attribute_key(d, 1, names, reverse)].append(d)
-    scan_keys = {int(rank):attribute_key(d, 1, names, reverse) for rank,d in record['rows'].items()}
-    if Counter(scan_keys.values()) != Counter({k:len(ds) for k,ds in by_key.items()}):
-        return
-    ranks = {by_key[key][0]['id']:rank for rank,key in scan_keys.items() if len(by_key[key]) == 1}
-    remember_ranks(root, snapshot, ranks)
+    if record.get('account') != root.name or record.get('status') != 'complete' or not record.get('rows'):
+        return None
+    rows = record['rows']
+    scanned = [rows[rank] for rank in sorted(rows, key=int)]      # JSON keys are strings: keep them as such
+    places, count, outcome = align_scan(scanned, snapshot['discs'], names, equipment_keys(names))
+    if places:
+        remember_ranks(root, snapshot, places)
+        outcome = f'已把扫描到的 {len(places)} 张接上顺序号' + (f'，其中 {count} 张在扫描后被强化过' if count else '')
+    state = read(root/FILE, {})
+    if state.get('bound') != outcome:
+        save(root/FILE, dict(state, bound=outcome))
+    return outcome
+
+
+def label(disc, names):
+    from .stat_reading import MAIN_STAT_NAMES
+    return (f"{names.get(disc['setKey'], disc['setKey'])} {disc['slotKey']} 号位 +{disc['level']} "
+            f"{MAIN_STAT_NAMES.get(disc['mainStatKey'], disc['mainStatKey'])}")
 
 
 def observed_ranks(run, total):

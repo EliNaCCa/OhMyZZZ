@@ -181,8 +181,11 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None):
         raise ValueError('读取器正在更新库存，请稍后刷新')
     if (before == after and same_export(path, original, previous)
             and previous.get('showcase') == snapshot.get('showcase')):
-        from .disc_order import sync
+        from .disc_order import bind_scan, sync
+        from .store import config, equipment_names
         sync(root, previous)
+        # An unchanged inventory can still be what a finished warehouse scan has been waiting for.
+        bind_scan(root, previous, equipment_names(wiki or {}) | config(root).get('aliases', {}))
         (root / FOLDER_FILE).unlink(missing_ok=True)
         audit_export(root, previous, started)
         return '驱动盘没有变化'
