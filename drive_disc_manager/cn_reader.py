@@ -145,6 +145,32 @@ def outcome(root, pid, output):
             '并查看它窗口里的提示')
 
 
+# The exporter decoded the discs but could not name one of their sets, or ended before exporting.
+# The inventory was then written by the plugin from the exporter's decoded data.
+RECOVERED = '读取器自己没有导出库存，已由插件从它解出的数据生成'
+
+
+def recover(root, since):
+    """Write the inventory from what the exporter decoded this run. False when there is nothing to use."""
+    import json
+    from . import cn_equip
+    offer = cn_equip.latest(root, since)
+    if offer is None:
+        return False
+    kind, found = offer
+    # A capture that got the complete response but ended before the exporter decoded it. The exporter's
+    # own offline replay needs neither the game nor a second login.
+    equip = found if kind == 'decoded' else cn_equip.replay(executable(root.parent/'_reader'), found)
+    zood = cn_equip.to_zood(cn_equip.read_equip(equip))
+    output, _ = arguments(root, Path())
+    # Written whole in one step, so the settings page never loads half of it.
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        temporary = Path(tmp)/output.name
+        temporary.write_text(json.dumps(zood, ensure_ascii=False), encoding='utf-8')
+        temporary.replace(output)
+    return True
+
+
 def hint():
     """What the player does after clicking the button."""
     return ('读取器窗口出现「Capture started」后，再登录游戏进入世界。'
@@ -162,10 +188,15 @@ def waiting(root, pid):
 
 
 def close(root, pid):
-    """Record the final result of this account's exporter."""
+    """Record the final result of this account's exporter. Called once, when it has stopped."""
     output, _ = arguments(root, Path())
     result = outcome(root, pid, output)
-    if result:
-        save(root.parent/'_reader'/STATE, dict(saved(root), status='done' if result == '已导出库存' else 'failed',
-                                              reason=result, finished=time.time()))
+    if result != '已导出库存':
+        # It has stopped without exporting: write the inventory from what it decoded, if it decoded anything.
+        if recover(root, saved(root).get('started', 0)):
+            result = RECOVERED
+        elif not result:
+            return ''  # Still inside its time limit; the page keeps waiting.
+    save(root.parent/'_reader'/STATE, dict(saved(root), status='done' if result in ('已导出库存', RECOVERED) else 'failed',
+                                          reason=result, finished=time.time()))
     return result

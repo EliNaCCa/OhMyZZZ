@@ -1,117 +1,266 @@
-"""Replay two Soldier 11 builds with seven recorded discs and fixture CN IDs."""
+"""The plugin builds the inventory from what the CN exporter decoded, when the exporter's own export stops.
+
+Needs neither OneDragon nor the exporter, so it runs in CI:
+  a small fixture in the exporter's equip.json shape. Six discs of a real CN account by set, slot, level,
+  lock and stats; their uids are made up and no stat value is kept. The exporter's own set table is
+  deliberately not used anywhere: its gaps are the failure this covers.
+  the recovery paths: a decoded capture, an undecoded one, a half-written decode, nothing usable.
+On the player's machine, with OneDragon and a real capture:
+  scripts/cn_equip_smoke.py <OneDragon folder> --capture <a COPY of a capture folder>
+  the real exporter replays the capture and the tally it prints for itself judges the conversion.
+"""
 import argparse
+import collections
+import copy
+import json
+import re
+import shutil
+import subprocess
 import sys
-from contextlib import nullcontext
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace as Obj
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-def smoke(home, source, temp):
-    sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(home/'src'), str(home/'plugins')]
-    from one_dragon.utils import os_utils
-    from drive_disc_manager.cn_export import EXPORT_NAME, FILE, refresh
-    from drive_disc_manager.manual_equip import MANUAL_GROUP, confirmation
-    from drive_disc_manager.manager_app import ManagerApp
-    from drive_disc_manager.equip_review import changed_slots
-    from drive_disc_manager.service import preview
-    from drive_disc_manager.store import config, equipment_names, equipment_keys, equipment_key, read, save
 
-    root = temp/'accounts'/'1'
-    os_utils.set_work_dir(str(temp))
-    wiki_path = next(p for p in (home/'plugin_data/wiki_data/zzz_translation.json',
-                                 home/'plugins/inventory_scan/assets/wiki_data/zzz_translation.json') if p.is_file())
-    names = equipment_names(read(wiki_path))
-    reverse = equipment_keys(names)
-    data = read(source)['discs']
-    worn = sorted((d for d in data if d.get('location') == 'Soldier 11'), key=lambda d: int(d['slotKey']))
-    spare = next(d for d in data if d.get('ownerState') == 'bag' and d.get('level') == 15 and
-                 d.get('slotKey') == '4' and d.get('markState') == 'unmarked' and d['rarity'] == 'S')
-    assert len(worn) == 6 and all(d['markState'] == 'unmarked' for d in worn)
-    readings = [*worn, spare]
-    raw = [dict(d, id=str(i), setKey=equipment_key(d['setKey'], names, reverse), location='')
-           for i, d in enumerate(readings, 1)]
-    save(root/'exports'/EXPORT_NAME, dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=raw))
-    profiles = [dict(name=name, request=dict(characterName='11号'), agentKey='Soldier 11') for name in ('日常','爆发')]
-    cfg = dict(config(root), profiles=profiles, inventorySource='cn_export', auto_sync=False, protect15=False, reserve=0)
-    save(root/'config.json', cfg)
-    refresh(root, lambda: None)
-    cn = read(root/FILE)
-    save(root/'scan-observations.json', dict(at=source.stat().st_mtime, total=read(source)['audit']['game_total'], rows=readings))
+def disc(uid, template, level, lock, main, subs):
+    """One record as the exporter writes it. ids, level, lock and stats are real; the numbers are not kept."""
+    return dict(uid=uid, id=template, suit_id=template//100*100, rarity=4, slot=template % 10, level=level,
+                star=level//3, lock=lock, marked=False, unresolved_scalar_field=10, unresolved_scalar_raw=None,
+                unresolved_bool_fields={},
+                main_property=dict(key=main, base_value=750, count=1, total_value=750, unknown_fields=[]),
+                sub_properties=[dict(key=k, base_value=300, count=n, total_value=300*n, unknown_fields=[])
+                                for k, n in subs],
+                unknown_fields=[])
 
-    def choose(_url, profile, pool, _current):
-        assert _current == set('123456')  # Six worn discs from one partial OCR scan.
-        ids = ['1', '2', '3', '4' if profile['name'] == '日常' else '7', '5', '6']
-        assert set(ids) <= {d['id'] for d in pool}
-        return [dict(ids=ids, outputScore=100, critRate=100)]
 
-    with (patch('drive_disc_manager.engine.managed', return_value=nullcontext('fixture')),
-          patch('drive_disc_manager.optimizer.candidate_pool', side_effect=choose)):
-        planned = preview(root, wiki_path, refresh=False)
-    assert all(r['decision'] == '保留' for r in planned['discs'])
-    assert planned['assignments']['日常']['baselineSource'] == 'scan'
-    assert all(row['ownerState'] == 'unknown' for row in planned['discs'])
-    assert [r for r in planned['discs'][0]['reasons'] if r.startswith('配队 · ')] == ['配队 · 日常','配队 · 爆发']
-    request, wanted = confirmation(1, '爆发', cfg, planned, cn, preview_only=True, names=names)
-    assert len(wanted) == 6 and all(t['ownerState'] == 'unknown' for t in wanted)
-    # Run the normal manual task, replacing only the game/driver boundaries.
-    scanner = Obj(config=Obj(scan_drive_disk=True), ocr_worker=Obj(scanned_discs=readings), _open_export=None)
-    run = Obj(is_context_running=True, get_application=lambda *_:scanner)
-    ctx = Obj(current_instance_idx=1, run_context=run)
-    manager = Obj(group=MANUAL_GROUP, root=root, ctx=ctx, account=1, round_success=lambda msg:msg,
-                  round_fail=lambda msg, **kwargs:(msg, kwargs.get('data')))
-    def observations(_, total, guard):
-        assert total == 7
-        for idx in (0,1,2,6,4,5):
-            guard()
-            yield readings[idx], lambda: dict(readings[idx], id='next-scanner-reading')
-        raise AssertionError('visited an unrelated disc after all six targets were found')
-    class UI:
-        def guard(self): pass
-        def inspect(self, target):
-            return 'equipped' if owners.get(target['selectionFp']) == target['agent'] else 'available'
-        def equip(self, target, checkpoint):
-            checkpoint()
-            owners[target['selectionFp']] = target['agent']
-            moves.append(target['selectionFp'])
-    owners = {t['selectionFp']:'Soldier 11' for t in wanted if t['slot'] != 4}
-    moves = []
-    with (patch('drive_disc_manager.manager_app.manual_request', side_effect=lambda *_:(request, lambda: None)),
-          patch('drive_disc_manager.manager_app.wiki_path', return_value=wiki_path),
-          patch('drive_disc_manager.scanner_status.scanner_status', return_value=(True,'')),
-          patch('drive_disc_manager.manager_app.checked_scan', side_effect=AssertionError('unexpected full scan')),
-          patch('drive_disc_manager.equip_targets.warehouse_observations', side_effect=observations),
-          patch('drive_disc_manager.equip_ui.EquipUI', return_value=UI()),
-          patch('drive_disc_manager.optimizer.candidate_pool', side_effect=AssertionError('unexpected second optimizer run'))):
-        first = ManagerApp.manage_inventory(manager)
-        assert first == '爆发 · 已复读 6 个号位' and moves == ['cn-uid/7'], first
-        assert [t['selectionFp'] for t in read(root/'equip-result.json')['targets']] == [t['selectionFp'] for t in wanted]
-        assert not (root/'inventory.json').exists()
-        readings[-1] = dict(spare, location='Lycaon', ownerState='worn')
-        owners['cn-uid/7'] = 'Lycaon'
-        msg, change = ManagerApp.manage_inventory(manager)
-        assert '变化' in msg and change['targets'][3]['location'] == 'Lycaon' and len(moves) == 1
-        assert any(r[0].endswith('4 号位') and r[1:] == ('装备者','穿戴者待复核','莱卡恩')
-                   for r in changed_slots(wanted, change['targets'], names, {'Lycaon':'莱卡恩'}))
-        request = change['revised']
-        assert ManagerApp.manage_inventory(manager) == '爆发 · 已复读 6 个号位' and len(moves) == 2
-        readings[-1] = dict(spare, markState='marked', trash=True)
-        msg, detail = ManagerApp.manage_inventory(manager)
-        assert '已标记弃置' in msg and detail is None and len(moves) == 2
-    readings[-1] = dict(spare, location='Lycaon', ownerState='worn')
-    from drive_disc_manager.inventory_comparison import compare_game_scan, verify_cn_inventory
-    checked = verify_cn_inventory(cn, dict(source='Zenless Optimizer', audit=dict(game_total=7)), readings, names)
-    replacement = dict(cn, discs=[dict(d, id='101') if d['id']=='1' else d for d in cn['discs']])
-    history = compare_game_scan(replacement, checked, names)
-    assert history['matched'] == 6 and '101' not in history['lastWorn'] and history['lastWorn']['7'] == 'Lycaon'
+# Six discs of a real CN account (2026-11-30), by what they show. uids are made up; set, slot, level,
+# lock, main stat, sub-stats and roll counts are the discs' own. One disc per point the test makes.
+#   uid  template  level  lock  main  [(sub-stat, rolls)...]
+ROWS = [(101, 31841, 0, True, 11103, [(20103, 1), (13103, 1), (12102, 1)]),      # set the exporter table lacks
+        (102, 33741, 15, False, 11103, [(23203, 2), (13102, 2), (12103, 2), (11102, 3)]),  # set it lacks
+        (103, 33845, 15, True, 12102, [(13103, 1), (12103, 2), (21103, 2), (31203, 3)]),  # set it mislabels
+        (104, 33841, 3, True, 11103, [(12102, 1), (23203, 1), (13102, 1), (31203, 1)]),  # mid-way upgrade
+        (105, 31041, 15, True, 11103, [(31203, 2), (20103, 1), (21103, 5), (12102, 1)]),  # a sub-stat with 5 rolls
+        (106, 33343, 0, False, 13103, [(20103, 1), (12103, 1), (23203, 1)])]              # three sub-stats
+
+
+def fixture():
+    rows = [disc(*row) for row in ROWS]
+    return dict(source='fixture', schema='CNPRODWin3.3.0', command_id_hex='0x06D0', message_index=1,
+                direction='20501-51186', body_len=83178, xorpad=None,
+                suit_ids=sorted({r['suit_id'] for r in rows}), equip_count=len(rows), equip_list=rows)
+
+
+def write_capture(root, name, data=None, *, complete=True, decoded=False, equip=None):
+    """A capture folder laid out as the exporter lays one out. `equip` overrides the decoded file's bytes."""
+    run = root/'cn-captures'/name
+    (run/'extracted'/'commands').mkdir(parents=True, exist_ok=True)
+    # The summary exactly as the exporter writes it (it prints Rust's `true` / `false`, in lower case).
+    (run/'extracted'/'summary.txt').write_text(
+        'Direct live KCP reassembly\nCaptured packets: 8633\nKept ZZZ UDP packets: 1059\nKept ZZZ UDP bytes: 807127\n'
+        'Reassembled messages: 137\nTarget command: 0x06D0\n'
+        f'Target complete: {"true" if complete else "false"}\n', encoding='ascii')
+    (run/'extracted'/'messages.jsonl').write_text('{}\n', encoding='ascii')
+    if decoded:
+        (run/'extracted'/'commands'/'equip.json').write_text(equip if equip is not None else json.dumps(data),
+                                                             encoding='utf-8')
+    return run
+
+
+def refused(action, words):
+    try:
+        action()
+    except ValueError as exc:
+        assert words in str(exc), (words, str(exc))
+    else:
+        raise AssertionError('accepted: '+words)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('home', nargs='?', type=Path, help='OneDragon install folder (only --capture needs it)')
+    parser.add_argument('--capture', type=Path, help='a COPY of a real capture folder: the real exporter judges')
+    args = parser.parse_args()
+    if args.capture and not args.home:
+        parser.error('--capture needs the OneDragon folder, where the exporter is installed')
+    from drive_disc_manager import cn_equip, cn_reader
+    from drive_disc_manager.cn_export import normalize
+    from drive_disc_manager.store import save
+
+    data = fixture()
+    # Every real disc followed these; the fixture keeps to them.
+    for r in data['equip_list']:
+        assert r['slot'] == r['id'] % 10 and r['suit_id'] == r['id']//100*100, r['uid']
+        keys = [s['key'] for s in r['sub_properties']]
+        assert r['main_property']['key'] not in keys and len(set(keys)) == len(keys), r['uid']
+        assert all(1 <= s['count'] <= 6 for s in r['sub_properties']), r['uid']
+    discs = {d['id']: d for d in normalize(cn_equip.to_zood(data))['discs']}
+    assert len(discs) == len(ROWS) == 6, (len(discs), len(ROWS))
+    assert discs['101']['setKey'] == 'ChaosJazz', 'set 31800, missing from the exporter table'
+    assert discs['102']['setKey'] == 'BunnyinWonderland', 'set 33700, missing from the exporter table'
+    assert discs['103']['setKey'] == discs['104']['setKey'] == 'NotesFromtheChained', 'set 33800, mislabelled'
+    assert (discs['101']['slotKey'], discs['101']['mainStatKey'], discs['101']['lock']) == ('1', 'hp', True)
+    assert (discs['103']['slotKey'], discs['103']['mainStatKey'], discs['103']['level']) == ('5', 'atk_', 15)
+    assert (discs['102']['lock'], discs['106']['lock']) == (False, False)
+    assert discs['105']['substats'] == [dict(key='anomProf', upgrades=2), dict(key='atk_', upgrades=1),
+                                        dict(key='crit_', upgrades=1), dict(key='crit_dmg_', upgrades=5)]
+    assert discs['106']['substats'] == [dict(key='atk', upgrades=1), dict(key='crit_', upgrades=1),
+                                        dict(key='pen', upgrades=1)]
+    # Roll counts add up as the game counts them: a +15 disc has had five upgrades.
+    assert sum(s['upgrades'] for s in discs['102']['substats']) == 9 and discs['102']['level'] == 15
+    # A-rank rule from the exporter's source (3 -> A, level cap 12). This account holds no A-rank disc, so this
+    # one is written to the game's rules (slot 2 always carries flat ATK) and is not a real disc.
+    a_rank = disc(107, 31142, 12, False, 12103, [(20103, 3), (21103, 1), (13103, 1), (11103, 1)])
+    a_rank['rarity'] = 3
+    assert normalize(cn_equip.to_zood(dict(data, equip_list=[a_rank], equip_count=1)))['discs'][0]['rarity'] == 'A'
+    # The exporter's rules this port keeps: a set it cannot name, a repeated uid, an impossible roll count.
+    broken = copy.deepcopy(data)
+    broken['equip_list'][0]['suit_id'] = 39900
+    refused(lambda: normalize(cn_equip.to_zood(broken)), '不认识的驱动盘套装')
+    broken = copy.deepcopy(data)
+    broken['equip_list'][1]['uid'] = 101
+    refused(lambda: normalize(cn_equip.to_zood(broken)), '编号无效或重复')
+    broken = copy.deepcopy(data)
+    broken['equip_list'][5]['sub_properties'][0]['count'] = 7
+    refused(lambda: normalize(cn_equip.to_zood(broken)), '强化档数有误')
+    print(f'PASS conversion: {len(ROWS)} real disc shapes incl. 3 sets the exporter table lacks or mislabels; '
+          '3 refusals; A-rank rule')
+
+    with TemporaryDirectory() as tmp:
+        account = Path(tmp)/'plugin_data'/'drive_disc_manager'/'1'
+        state = account.parent/'_reader'/cn_reader.STATE
+        output = account/'exports'/'zzz-drives-zood-v1.json'
+        output.parent.mkdir(parents=True)
+        # The run began an hour ago, in the past, in the real present. A capture belongs to a run by the time the
+        # exporter puts in its folder name; an export file belongs to it by when the file was written. The capture
+        # folders below are named for a made-up day far ahead, so that time test always passes for them.
+        started = time.time()-3600
+        # The exporter's offline replay, as a stand-in: records the call, then decodes that capture.
+        calls = []
+
+        def exporter(exe, capture):
+            calls.append(capture.name)
+            write_capture(account, capture.name, data, complete=True, decoded=True)
+            return capture/'extracted'/'commands'/'equip.json'
+
+        never = lambda why: patch.object(cn_equip, 'replay', side_effect=AssertionError('exporter must not run: '+why))  # noqa: E731
+        written = lambda: len(normalize(json.loads(output.read_text('utf-8')))['discs'])  # noqa: E731
+
+        # 0. A decode whose disc list does not add up to its own count is not a decode.
+        mismatch = write_capture(account, 'zzz-exporter-capture-20301130-140000-000', data, decoded=True,
+                                 equip=json.dumps(dict(data, equip_count=5)))
+        refused(lambda: cn_equip.read_equip(mismatch/'extracted'/'commands'/'equip.json'), '不完整')
+        assert cn_equip.latest(account, started) == ('replay', mismatch), cn_equip.latest(account, started)
+        print('PASS a decode that does not add up is not taken as one')
+
+        # 1. Decoded by the exporter, whose export then failed: used as it is.
+        shutil.rmtree(account/'cn-captures')
+        write_capture(account, 'zzz-exporter-capture-20301130-141601-772', data, decoded=True)
+        with never('the capture is already decoded'):
+            assert cn_reader.recover(account, started)
+        assert written() == len(ROWS) == 6 and calls == []
+        print(f'PASS decoded capture: {len(ROWS)} discs written without running the exporter')
+
+        # 2. A later capture of the same run is complete but was never decoded (the exporter ended first):
+        #    the newest capture decides, and the exporter's replay decodes that one.
+        output.unlink()
+        later = write_capture(account, 'zzz-exporter-capture-20301130-150000-000', complete=True)
+        with patch.object(cn_equip, 'replay', exporter):
+            assert cn_reader.recover(account, started)
+        assert calls == [later.name] and written() == len(ROWS), calls
+        print('PASS undecoded newer capture: replayed; the older decode is not passed off as the new one')
+
+        # 3. The newest capture's equip.json was half written when the exporter ended: replayed again.
+        output.unlink()
+        newest = write_capture(account, 'zzz-exporter-capture-20301130-160000-000', complete=True, decoded=True,
+                               equip='{"equip_count": 6, "equip_list": [')
+        with patch.object(cn_equip, 'replay', exporter):
+            assert cn_reader.recover(account, started)
+        assert calls == [later.name, newest.name] and written() == len(ROWS), calls
+        print('PASS half-written equip.json: that capture is replayed, not an older one')
+
+        # 4. A capture newer than the complete one holds nothing (the game was not logged in for it).
+        #    The complete capture before it still belongs to this run and is used.
+        output.unlink()
+        write_capture(account, 'zzz-exporter-capture-20301130-170000-000', complete=False)
+        with never('an incomplete capture needs no replay'):
+            assert cn_reader.recover(account, started)
+        assert written() == len(ROWS)
+        print('PASS a newer capture without the response is skipped; the complete one of this run is used')
+
+        # 5. Nothing of this run: no inventory, and the exporter is never run.
+        cases = [('no capture', None),
+                 ('a capture older than this run', ('zzz-exporter-capture-20260101-000000-000', dict(complete=True, decoded=True))),
+                 ('a capture without the response', ('zzz-exporter-capture-20301130-190000-000', dict(complete=False)))]
+        for name, made in cases:
+            output.unlink(missing_ok=True)
+            shutil.rmtree(account/'cn-captures', ignore_errors=True)
+            if made:
+                write_capture(account, made[0], data, **made[1])
+            with never(name):
+                assert not cn_reader.recover(account, started), name
+            assert not output.exists(), name
+        print(f'PASS {len(cases)} refusals: no capture / older than this run / response not captured')
+
+        # 6. close(): the page's one call when the exporter stops. The outcome is recorded truthfully.
+        shutil.rmtree(account/'cn-captures', ignore_errors=True)
+        write_capture(account, 'zzz-exporter-capture-20301130-180000-000', data, complete=True, decoded=True)
+        save(state, dict(account='1', pid=999999, started=started, status='waiting'))
+        result = cn_reader.close(account, 999999)
+        assert result == cn_reader.RECOVERED, result
+        record = json.loads(state.read_text('utf-8'))
+        assert record['status'] == 'done' and record['reason'] == cn_reader.RECOVERED, record
+        assert written() == len(ROWS)
+        print(f'PASS close(): "{result}"')
+
+        # 7. Nothing to recover from: close() keeps the exporter's own failure and records it as failed.
+        output.unlink()
+        shutil.rmtree(account/'cn-captures', ignore_errors=True)
+        save(state, dict(account='1', pid=999999, started=started, status='waiting'))
+        result = cn_reader.close(account, 999999)
+        assert '读取器已退出，但没有导出库存' in result, result
+        record = json.loads(state.read_text('utf-8'))
+        assert record['status'] == 'failed' and record['reason'] == result, record
+        print('PASS close(): a failure stays a failure')
+
+        # 8. An exporter that exported by itself is still reported as its own export.
+        output.write_text('{"format":"ZOOD"}', encoding='utf-8')
+        save(state, dict(account='1', pid=999999, started=started, status='waiting'))
+        assert cn_reader.close(account, 999999) == '已导出库存'
+        assert json.loads(state.read_text('utf-8'))['reason'] == '已导出库存'
+        print('PASS close(): the exporter\'s own export is reported as such')
+
+    if args.capture:
+        real_exporter_judges(args, cn_equip, cn_reader, normalize)
+    print('PASS CN inventory from the exporter\'s decoded data')
+
+
+def real_exporter_judges(args, cn_equip, cn_reader, normalize):
+    """The real exporter replays the real capture; the tally it prints for itself is the yardstick.
+
+    It carries no expected numbers of its own. Run it on a copy of the capture: a replay rewrites equip.json.
+    """
+    exe = args.home/'plugin_data'/'drive_disc_manager'/'_reader'/cn_reader.VERSION/'zzz-drive-exporter.exe'
+    done = subprocess.run([str(exe), '--from-capture', str(args.capture), '--capture-root', str(args.capture.parent)],
+                          input=b'', capture_output=True, timeout=180)
+    text = done.stdout.decode('utf-8', 'replace')
+    count = re.search(r'decoded (\d+) drive discs', text)
+    assert count, text[-800:]
+    per_slot = dict(re.findall(r'(\d): (\d+)', re.search(r'per slot: \{([^}]*)\}', text)[1]))
+    per_level = dict(re.findall(r'(\d+): (\d+)', re.search(r'per level: \{([^}]*)\}', text)[1]))
+    discs = normalize(cn_equip.to_zood(cn_equip.read_equip(args.capture/'extracted'/'commands'/'equip.json')))['discs']
+    assert sum(map(int, per_slot.values())) == sum(map(int, per_level.values())) == int(count[1]), (
+        count[1], per_slot, per_level)
+    mine = (len(discs), {str(k): str(v) for k, v in sorted(collections.Counter(int(d['slotKey']) for d in discs).items())},
+            {str(k): str(v) for k, v in sorted(collections.Counter(d['level'] for d in discs).items())})
+    theirs = (int(count[1]), per_slot, per_level)
+    assert mine == theirs, ('\nplugin   : '+repr(mine), '\nexporter : '+repr(theirs))
+    print(f'PASS real exporter judged: {len(discs)} discs; per-slot and per-level counts equal its own')
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--home', required=True, type=Path)
-    parser.add_argument('--scan', required=True, type=Path)
-    args = parser.parse_args()
-    with TemporaryDirectory() as folder:
-        smoke(args.home, args.scan, Path(folder))
-    print('PASS two builds, seven recorded discs: early stop, donor change, marked target, original CN IDs')
+    main()
+
