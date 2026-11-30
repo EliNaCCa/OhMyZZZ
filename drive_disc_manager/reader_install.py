@@ -3,8 +3,9 @@ import hashlib
 import io
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
 from zipfile import ZipFile
+
+from .maintenance import fetch
 
 
 VERSION = '3.3.1'
@@ -23,8 +24,9 @@ def install(directory):
             if hashlib.sha256((dest/name).read_bytes()).hexdigest() != checksum:
                 raise ValueError('读取器文件已变化，请重新安装')
         return exe
-    with urlopen(URL, timeout=30) as response:
-        payload = response.read(10_000_001)
+    # The project's own fetch loads a complete root store: OneDragon's embedded Python only sees part of it,
+    # and a plain urlopen fails the certificate check against GitHub.
+    payload = fetch(URL, 10_000_000)
     if hashlib.sha256(payload).hexdigest() != SHA256:
         raise ValueError('读取器下载不完整，请重试')
     dest.parent.mkdir(parents=True, exist_ok=True)

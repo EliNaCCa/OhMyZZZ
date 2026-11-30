@@ -5,9 +5,9 @@ import subprocess
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
 from zipfile import ZipFile
 
+from .maintenance import fetch
 from .store import read, save
 
 
@@ -33,8 +33,9 @@ def executable(root):
     if exe.is_file():
         verify(dest)
         return exe
-    with urlopen(URL, timeout=30) as response:
-        payload = response.read(4_000_001)
+    # The project's own fetch loads a complete root store: OneDragon's embedded Python only sees part of it,
+    # and a plain urlopen fails the certificate check against GitHub.
+    payload = fetch(URL, 4_000_000)
     if hashlib.sha256(payload).hexdigest() != SHA256:
         raise ValueError('国服读取器下载不完整，请重试')
     dest.parent.mkdir(parents=True, exist_ok=True)
