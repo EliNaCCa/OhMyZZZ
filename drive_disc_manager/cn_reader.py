@@ -22,6 +22,9 @@ FILES = {'zzz-drive-exporter.exe': 'e6e0298877b91839e99884636cafa40a4d76c57666a9
          'CHANGELOG.md': '312ae8bca971e8239462f673b2f94cdc284080d0a5087469bca27de02176465e'}
 CLIENT_BUILD = 'CNPRODWin3.3.0'
 STATE = 'cn-reader-state.json'
+# The exporter's own option names, as its --help prints them: hyphenated, not underscored.
+CAPTURE_ROOT = '--capture-root'
+CALCULATOR_OUTPUT = '--calculator-output'
 # One login usually suffices. On a failed single-session recovery the exporter
 # asks the player to log in a second time, so allow for that fallback.
 WAIT_MINUTES = 20
@@ -66,8 +69,8 @@ def arguments(root, exe):
     from .cn_export import EXPORT_NAME, source_path
     output = source_path(root, read(root/'cn-inventory.json', {}))
     captures = root/'cn-captures'
-    return output, [str(exe), '--capture_root', str(captures), '--output', str(output),
-                    '--calculator_output', str(output.with_name('zzz-drives-zzz-calculator-v1.json')), '--force']
+    return output, [str(exe), CAPTURE_ROOT, str(captures), '--output', str(output),
+                    CALCULATOR_OUTPUT, str(output.with_name('zzz-drives-zzz-calculator-v1.json')), '--force']
 
 
 def running():
@@ -78,7 +81,8 @@ def running():
         if (proc.info['name'] or '').casefold() != 'zzz-drive-exporter.exe':
             continue
         args = proc.info['cmdline'] or []
-        account = next((Path(arg).parent.name for i, arg in enumerate(args[:-1]) if arg.casefold() == '--capture_root'), '')
+        # The account folder is the parent of the value that follows --capture-root on the command line.
+        account = next((Path(args[i+1]).parent.name for i, arg in enumerate(args[:-1]) if arg.casefold() == CAPTURE_ROOT), '')
         found.append((proc.pid, account))
     return found
 

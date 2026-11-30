@@ -81,8 +81,12 @@ with TemporaryDirectory() as tmp, ExitStack() as stack:
     assert launched[0]['fMask'] == shellcon.SEE_MASK_NOCLOSEPROCESS
     parameters = launched[0]['lpParameters']
     output = account/'exports'/EXPORT_NAME
-    for flag, value in (('--capture_root', account/'cn-captures'), ('--output', output),
-                        ('--calculator_output', output.with_name('zzz-drives-zzz-calculator-v1.json'))):
+    # The option NAMES are the exporter's, taken from the module so that this test cannot carry its own copy of
+    # them: a wrong name written into both places would agree with itself. Whether the exporter accepts them is
+    # judged by the exporter itself in reader_arguments_smoke.py. Here only the values are checked.
+    for flag, value in ((cn_reader.CAPTURE_ROOT, account/'cn-captures'), ('--output', output),
+                        (cn_reader.CALCULATOR_OUTPUT, output.with_name('zzz-drives-zzz-calculator-v1.json'))):
+        assert flag in parameters, flag
         assert subprocess.list2cmdline([str(value)]) in parameters, flag
     assert '--force' in parameters and str(account) in parameters
     assert output.parent.is_dir() and (account/'cn-captures').is_dir() and not output.exists()
