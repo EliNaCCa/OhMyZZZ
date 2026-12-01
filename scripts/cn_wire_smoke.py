@@ -105,9 +105,14 @@ def encrypted(body):
 
 
 def status_report():
-    """The ten-minute status report: field numbers in the thousands, a field 9 deep inside, strings."""
-    inner = field(1, 1796582912) + field(3, 1796168188) + field(6, 13820) + field(9, 11004) + field(10, 7665)
-    body = field(1459, field(1, inner + field(1175, field(1, 3) + field(2, field(6, 10928) + field(13, 14474)))))
+    """The ten-minute status report: field numbers in the thousands, a field 9 deep inside, strings.
+
+    Only its shape is real (field numbers and nesting, as seen on a live client); every value here is made up.
+    """
+    inner = (field(1, 1900000000) + field(3, 1899000000) + field(6, 12000) + field(9, 31000)
+             + field(10, 1234) + field(13, 5678))
+    nested = field(1, 7) + field(2, field(6, 24000) + field(13, 5000) + field(7, b'zenkov:000:00'))
+    body = field(1459, field(1, inner + field(1175, nested))) + field(1378, 9000)
     return message(cn_wire.SYNC, encrypted(body))
 
 

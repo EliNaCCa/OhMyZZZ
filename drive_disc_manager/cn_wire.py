@@ -1,7 +1,7 @@
 """Decode drive discs out of the game's traffic. Pure: works on captured messages, touches nothing.
 
 Read off the exporter's source (core.rs, schema CNPRODWin3.3.0) and then confirmed against traffic captured on a
-live CN client on 2026-11-30, where one disc (game UID 17453) was upgraded from +0 to +1 and marked for discard:
+live CN client on 2026-11-30, where one disc was upgraded from +0 to +1 and then marked for discard:
 
   * every number on the wire is the real value XOR a constant (XOR below)
   * the whole inventory arrives at login in command 0x06D0: one record per disc, each a top-level field 12
