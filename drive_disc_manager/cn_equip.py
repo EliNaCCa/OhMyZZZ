@@ -37,20 +37,28 @@ def read_equip(path):
 
 
 def to_zood(data):
-    """equip.json in the ZOOD v1 shape. cn_export.normalize then applies the plugin's own checks."""
+    """equip.json in the ZOOD v1 shape. cn_export.normalize then applies the plugin's own checks.
+
+    The game's discard mark is only passed on when the record says it read it (`marked_known`): the exporter
+    leaves that field unread and writes a placeholder, which must not pass for "not marked". A record that
+    knows the mark is written with markKnown and its trash.
+    """
     discs, seen = [], set()
     for record in data['equip_list']:
         uid = record.get('uid')
         if type(uid) is not int or not 0 < uid < 2**64 or uid in seen:
             raise ValueError('读取器解出的驱动盘编号无效或重复')
         seen.add(uid)
+        # A record that read the game's discard mark says so; the exporter's leaves it unread.
+        marked = (dict(markKnown=True, trash=record.get('marked') is True) if record.get('marked_known') is True
+                  else dict(trash=False))
         set_key = SETS.get(record.get('suit_id'))
         if set_key is None:
             raise ValueError(f"游戏里有本插件还不认识的驱动盘套装（编号 {record.get('suit_id')}），请更新插件后再读取")
         try:
             discs.append(dict(id=str(uid), setKey=set_key, rarity=RARITY[record['rarity']], slotKey=str(record['slot']),
                               level=record['level'], mainStatKey=PROPERTIES[record['main_property']['key']],
-                              lock=record.get('lock') is True, location='', trash=False,
+                              lock=record.get('lock') is True, location='', **marked,
                               substats=[dict(key=PROPERTIES[sub['key']], upgrades=sub['count'])
                                         for sub in record['sub_properties']]))
         except (KeyError, TypeError) as exc:

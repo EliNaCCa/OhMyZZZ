@@ -49,15 +49,21 @@ def normalize_disc(raw):
             raise ValueError('副词条强化档数有误')
         rolls[key] = count
     owner = raw.get('location', '')
+    # The exporter writes a blank wearer and no discard mark. markKnown says this file read the game's own
+    # discard mark (the live inventory does); then trash is that mark, in both directions.
+    known = raw.get('markKnown')
     if (not isinstance(owner, str) or len(owner) > 80 or (owner and (not owner.isprintable() or not owner.strip()))
-            or type(raw.get('lock')) is not bool or raw.get('trash') is not False):
+            or type(raw.get('lock')) is not bool or known not in (None, True)
+            or type(raw.get('trash')) is not bool or (known is not True and raw['trash'] is not False)):
         raise ValueError('该导出版本的穿戴或标记格式有变化')
     owner = owner.strip()
     # v0.2.1 writes a blank for every disc. Only a named wearer is evidence.
     disc = dict(id=uid, setKey=SET_KEYS.get(name, name), slotKey=slot, rarity=rank, level=level,
                 mainStatKey=main, substats=[dict(key=k, upgrades=rolls[k]) for k in sorted(rolls)],
-                location=owner, ownerState='worn' if owner else 'unknown', markState='unknown', lock=raw['lock'],
-                lockState='locked' if raw['lock'] else 'unknown')
+                location=owner, ownerState='worn' if owner else 'unknown', lock=raw['lock'],
+                lockState='locked' if raw['lock'] else 'unknown',
+                markState=('marked' if raw['trash'] else 'unmarked') if known is True else 'unknown')
+    disc['trash'] = disc['markState'] == 'marked'
     if rank == 'S':
         from .reserve_policy import development
         if development(level, rolls) is None:
