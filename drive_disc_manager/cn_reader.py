@@ -91,8 +91,43 @@ def saved(root):
     return read(root.parent/'_reader'/STATE, {})
 
 
+def elevated():
+    """True when this process already runs with administrator rights. Then a program it starts inherits them,
+    and no consent prompt is needed.
+
+    Read from this process's own token, with every argument type declared: with a wrong pointer size the call
+    succeeds and hands back a wrong integer.
+    """
+    import ctypes
+    import ctypes.wintypes as wt
+    advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wt.HANDLE
+    kernel32.GetCurrentProcess.argtypes = []
+    advapi32.OpenProcessToken.restype = wt.BOOL
+    advapi32.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+    advapi32.GetTokenInformation.restype = wt.BOOL
+    advapi32.GetTokenInformation.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD)]
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    token = wt.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        raise OSError('OpenProcessToken failed: %d' % ctypes.get_last_error())
+    try:
+        data, size = wt.DWORD(), wt.DWORD()
+        if not advapi32.GetTokenInformation(token, 20, ctypes.byref(data), ctypes.sizeof(data), ctypes.byref(size)):
+            raise OSError('GetTokenInformation failed: %d' % ctypes.get_last_error())
+        return bool(data.value)
+    finally:
+        kernel32.CloseHandle(token)
+
+
 def start(root, is_cn):
-    """Launch the exporter for this account, then the player logs in within WAIT_MINUTES."""
+    """Launch the exporter for this account, then the player logs in within WAIT_MINUTES.
+
+    The exporter needs administrator rights to listen to the game's traffic. OneDragon started by a scheduled
+    task with highest rights passes them on, so the exporter is simply started and nothing is asked. OneDragon
+    started from the desktop does not have them, and only then does the consent prompt appear.
+    """
     exe = executable(root.parent/'_reader')
     output, args = arguments(root, exe)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -108,16 +143,20 @@ def start(root, is_cn):
     import win32process
     import pywintypes
     started = time.time()
-    # runas shows the UAC prompt, so this call returns only after the player answers it.
+    inherited = elevated()
+    # With no verb the child takes this process's rights, as measured: a child started that way from an elevated
+    # OneDragon reports a raised token itself. runas asks Windows for rights instead, which is the UAC prompt, and
+    # that call returns only after the player answers it. pywin32 refuses None for the verb: leave it out.
+    verb = {} if inherited else dict(lpVerb='runas')
     try:
-        info = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb='runas', lpFile=str(exe),
-                                    lpParameters=subprocess.list2cmdline(args[1:]), lpDirectory=str(exe.parent), nShow=1)
+        info = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpFile=str(exe), lpDirectory=str(exe.parent), nShow=1,
+                                    lpParameters=subprocess.list2cmdline(args[1:]), **verb)
     except pywintypes.error as exc:
         # 1223 is the cancelled consent prompt. Report any other failure with Windows' own words.
         detail = '已取消管理员确认。读取器需要管理员权限才能监听登录通信' if exc.winerror == 1223 else '无法启动国服读取器 · ' + str(exc.strerror or exc)
         raise ValueError(detail) from exc
     pid = win32process.GetProcessId(info['hProcess'])
-    save(root.parent/'_reader'/STATE, dict(account=root.name, pid=pid, started=started, status='waiting'))
+    save(root.parent/'_reader'/STATE, dict(account=root.name, pid=pid, started=started, status='waiting', inherited=inherited))
     return pid
 
 

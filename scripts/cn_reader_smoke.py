@@ -76,10 +76,28 @@ with TemporaryDirectory() as tmp, ExitStack() as stack:
         before = len(launched), len(warnings)
         widget.reader_open.clicked.emit()
         return len(launched)-before[0], len(warnings)-before[1]
+
+    # The exporter needs administrator rights. Whether a prompt appears depends only on whether OneDragon already
+    # has them, which is read from its token: no guessing from how it was started.
+    assert cn_reader.elevated() is True, 'this smoke runs from an elevated OneDragon Python: the token must say so'
+    stack.enter_context(patch.object(cn_reader, 'elevated', lambda:True))
     started, failed = click()
-    assert started == 1 and failed == 0 and launched[0]['lpVerb'] == 'runas'
+    assert started == 1 and failed == 0 and 'lpVerb' not in launched[0], 'an elevated OneDragon asked for rights it has'
     assert launched[0]['fMask'] == shellcon.SEE_MASK_NOCLOSEPROCESS
-    parameters = launched[0]['lpParameters']
+    assert read(state_file)['inherited'] is True
+    print('PASS elevated OneDragon: the exporter is started with no verb, so it inherits the rights; no prompt')
+
+    # OneDragon without the rights (started from the desktop): the consent prompt is the only way, as before.
+    stack.enter_context(patch.object(cn_reader, 'elevated', lambda:False))
+    save(state_file, {})
+    started, failed = click()
+    assert started == 1 and failed == 0 and launched[-1]['lpVerb'] == 'runas', 'without rights the exporter must be asked for'
+    assert launched[-1]['fMask'] == shellcon.SEE_MASK_NOCLOSEPROCESS and read(state_file)['inherited'] is False
+    print('PASS OneDragon without the rights: the exporter is asked for them (the consent prompt), as before')
+    # Both ways carry the same command line: only how the rights arrive differs.
+    assert len({entry['lpParameters'] for entry in launched}) == 1 and len(launched) == 2, launched
+    parameters = launched[-1]['lpParameters']
+    both_ways = len(launched)
     output = account/'exports'/EXPORT_NAME
     # The option NAMES are the exporter's, taken from the module so that this test cannot carry its own copy of
     # them: a wrong name written into both places would agree with itself. Whether the exporter accepts them is
@@ -125,7 +143,7 @@ with TemporaryDirectory() as tmp, ExitStack() as stack:
         with patch('win32com.shell.shell.ShellExecuteEx', failure, create=True):
             assert click() == (0, 1)
         assert expected in warnings[-1] and read(state_file) == {}
-    assert len(launched) == 1
+    assert len(launched) == both_ways, 'a refused or failed launch started the exporter'
 
     # This run's export arrives: the state becomes done.
     save(state_file, record)
@@ -183,14 +201,14 @@ with TemporaryDirectory() as tmp, ExitStack() as stack:
          patch('os.startfile', lambda path, *a, **k:started_file.append(path)):
         assert click() == (0, 0)
     assert overseas == [account.parent/'_reader'] and started_file == [str(base/'overseas.exe')]
-    assert len(launched) == 1, 'the overseas branch launched the CN exporter'
+    assert len(launched) == both_ways, 'the overseas branch launched the CN exporter'
     # On a CN client the overseas reader stays closed, as before.
     (base/'version_info').write_text('CNPRODWin3.3.0', encoding='ascii')
     with patch('drive_disc_manager.reader_install.install', overseas_install), \
          patch('os.startfile', lambda path, *a, **k:started_file.append(path)):
         assert click() == (0, 0)
-    assert len(started_file) == 1 and len(launched) == 1
+    assert len(started_file) == 1 and len(launched) == both_ways
     widget.on_interface_hidden()
     assert not widget.export_poll.isActive()
     widget.close()
-print('PASS CN reader button, runas launch, account-bound output, stale export, timeout, declined consent')
+print('PASS CN reader button, launch that inherits the rights or asks for them, account-bound output, stale export, timeout, declined consent')
