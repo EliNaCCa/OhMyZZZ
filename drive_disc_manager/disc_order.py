@@ -1,5 +1,11 @@
-"""Stable local acquisition numbers, oldest first. Network UIDs identify physical discs."""
-from collections import Counter, defaultdict
+"""Order numbers for the warehouse: a disc's number is its place, 1 being the newest, by game UID.
+
+The game shows the warehouse in acquisition order, which is game UID order, newest first (seen on a live CN
+client, 2026-11-28 and 2026-11-30: a whole-warehouse scan of 1318 discs matched it seat for seat). So the
+number is not kept from read to read: every network read numbers the warehouse again, and a number always says
+where its disc sits now. A disc's identity is its game UID, which never changes.
+"""
+from collections import defaultdict
 import json
 
 from .store import read, save
@@ -10,39 +16,24 @@ SCAN = 'acquisition-scan.json'
 
 
 def sync(root, snapshot):
+    """Bring the order file up to date with an inventory: number the warehouse by place, keep those that left.
+
+    Called for every network read, so a disc's number is always where it sits now (see renumber). Skips the
+    write when this very inventory was already taken into account.
+    """
     path = root/FILE
     state = read(path, {})
     source = snapshot['exportFile']
-    items = {d['id']:d for d in snapshot['discs']}
-    if (state.get('source') != source or (state.get('live') and items.keys().isdisjoint(state['live']))):
-        state = dict(source=source, high=0, live={}, removed=[])
-    stamp = snapshot['exportWrittenNs']
-    if state.get('stamp') == stamp and state.get('exportStamp') == snapshot.get('exportStamp') and state['live'].keys() == items.keys():
+    items = {d['id'] for d in snapshot['discs']}
+    if state.get('source') != source or (state.get('live') and items.isdisjoint(state['live'])):
+        # Another export file, or not one disc in common with it: the old numbers are about other discs.
+        state = dict(source=source, live={}, removed=[])
+    stamp = snapshot.get('exportStamp')
+    if state.get('stamp') == snapshot['exportWrittenNs'] and state.get('exportStamp') == stamp and \
+            set(state['live']) == items and all('number' in item for item in state['live'].values()):
         return state
-    old = state['live']
-    added = items.keys() - old.keys()
-    gone = old.keys() - items.keys()
-    high = state['high'] + len(added)
-    removed = []
-    for uid in sorted(gone):
-        item = old[uid]
-        number = item.get('number')
-        rank = None
-        if number:
-            # Unknown numbers in the same batch can straddle this disc.
-            cohort = item['end']
-            if all(i.get('number') for i in old.values() if i['end'] == cohort):
-                rank = 1 + sum(i['end'] > cohort or (i['end'] == cohort and i['number'] > number) for i in old.values())
-        removed.append(dict(uid=uid, **item, lastRank=rank))
-    live = {}
-    for uid,d in items.items():
-        item = old.get(uid) or dict(end=high, size=len(added))
-        if uid in added and len(added) == 1:
-            item['number'] = high
-        live[uid] = dict(item, set=d['setKey'], slot=d['slotKey'], level=d['level'])
-    state.update(high=high, stamp=stamp, exportStamp=snapshot.get('exportStamp'), live=live)
-    if gone or added:
-        state['removed'] = removed
+    renumber(state, snapshot)
+    state.update(stamp=snapshot['exportWrittenNs'], exportStamp=stamp)
     save(path, state)
     return state
 
@@ -93,11 +84,13 @@ def was_upgraded(old, new):
 
 
 def bind_scan(root, snapshot, names):
-    """Bind the account's complete warehouse scan to this inventory, and say how it went.
+    """Check the account's whole-warehouse scan against this inventory, then number the warehouse by place.
 
-    Returns None when the account has no complete scan. Otherwise what happened, which is also kept in the order
-    file for the 驱动盘顺序 window: a scan that cannot be bound is not a failed inventory refresh, so it is
-    reported, not raised.
+    The scan is only evidence that the warehouse really is in game UID order; the numbers come from the places.
+    A scan that cannot be matched is not a failed inventory refresh: the warehouse is numbered all the same,
+    and what happened is kept in the order file for the 驱动盘顺序 window.
+
+    Returns None when the account has no complete scan. Otherwise what happened.
     """
     from .store import equipment_keys
     record = read(root/SCAN, {})
@@ -107,11 +100,9 @@ def bind_scan(root, snapshot, names):
     scanned = [rows[rank] for rank in sorted(rows, key=int)]      # JSON keys are strings: keep them as such
     places, count, outcome = align_scan(scanned, snapshot['discs'], names, equipment_keys(names))
     if places:
-        remember_ranks(root, snapshot, places)
-        outcome = f'已把扫描到的 {len(places)} 张接上顺序号' + (f'，其中 {count} 张在扫描后被强化过' if count else '')
-    state = read(root/FILE, {})
-    if state.get('bound') != outcome:
-        save(root/FILE, dict(state, bound=outcome))
+        outcome = f'全仓扫描的 {len(places)} 张都和网络库存对上了' + (f'，其中 {count} 张在扫描后被强化过' if count else '')
+    state = renumber(sync(root, snapshot), snapshot)
+    save(root/FILE, dict(state, bound=outcome))
     return outcome
 
 
@@ -203,31 +194,39 @@ class PageRanks:
         return known
 
 
-def remember_ranks(root, snapshot, ranks):
-    state = sync(root, snapshot)
+def renumber(state, snapshot):
+    """Give every disc in the warehouse its place as its order number: 1 is the newest, by game UID.
+
+    Numbers are for lining the warehouse up, not for keeping: every network read renumbers the whole warehouse,
+    so a number is always where the disc sits now. A disc's identity is its game UID, which never changes.
+    A disc that left keeps its last number in `removed`, as `lastRank`.
+    """
     live = state['live']
-    counts = Counter(i['end'] for i in live.values())
-    newer = 0
-    starts = {}
-    for end in sorted(counts, reverse=True):
-        starts[end] = newer
-        newer += counts[end]
-    proposed = {}
-    for uid, rank in ranks.items():
-        item = live[uid]
-        end = item['end']
-        within = rank - starts[end]
-        if counts[end] != item['size'] or not 1 <= within <= counts[end]:
-            continue
-        number = end - within + 1
-        if item.get('number', number) != number:
-            return  # The observed order conflicts with an existing anchor.
-        proposed[uid] = number
-    numbers = [proposed.get(uid, item.get('number')) for uid,item in live.items()]
-    known = [n for n in numbers if n is not None]
-    if len(known) != len(set(known)):
-        return
-    if any(live[uid].get('number') != n for uid,n in proposed.items()):
-        for uid,n in proposed.items():
-            live[uid]['number'] = n
-        save(root/FILE, state)
+    ordered = sorted(snapshot['discs'], key=lambda d: int(d['id']), reverse=True)
+    kept = {disc['id'] for disc in ordered}
+    removed = [r for r in state.get('removed', []) if r['uid'] not in kept]
+    removed += [dict(item, uid=uid, lastRank=item.get('number')) for uid, item in live.items() if uid not in kept]
+    for place, disc in enumerate(ordered, 1):
+        live.setdefault(disc['id'], {}).update(number=place, set=disc['setKey'], slot=disc['slotKey'],
+                                               level=disc['level'])
+    for uid in [uid for uid in live if uid not in kept]:
+        del live[uid]
+    state['removed'] = sorted(removed, key=lambda r: r.get('lastRank') or 0)
+    return state
+
+
+def remember_ranks(root, snapshot, ranks=()):
+    """Number the warehouse by place, and check what the game showed against that order.
+
+    `ranks` are places seen in the warehouse (1 = newest) for discs read this round. Everything rests on the
+    warehouse being in game UID order, newest first, so what was seen is compared with that. A disc seen where
+    the UIDs do not put it means the warehouse is not what the inventory says: it is written to `order` in the
+    order file for the window to show, and nothing seen is ever written over the order.
+    """
+    state = sync(root, snapshot)
+    renumber(state, snapshot)
+    off = [uid for uid, rank in ranks.items() if uid in state['live'] and state['live'][uid]['number'] != rank]
+    state['order'] = '' if not off else (f'游戏里的顺序和编号顺序不一致：{len(off)} 张盘不在网络库存说的位置，'
+                                        '请刷新国服库存后重新整理')
+    save(root/FILE, state)
+    return state

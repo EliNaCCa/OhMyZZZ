@@ -75,15 +75,17 @@ with TemporaryDirectory() as tmp:
     from drive_disc_manager import disc_order
     from drive_disc_manager.cn_export import refresh
     state = read(root/disc_order.FILE)
-    assert {uid:i['number'] for uid,i in state['live'].items()} == {'101':2,'102':3,'103':1}
-    # Removed one while a new, smaller game UID arrives. The total stays three.
+    # A disc's number is its place, 1 the newest by game UID: 103, 102, 101.
+    assert {uid:i['number'] for uid,i in state['live'].items()} == {'103':1,'102':2,'101':3}
+    # 101 left and a disc with a smaller game UID arrived: that one is the oldest, so it sits last.
     save(path, dict(export, discs=[raw[2],dict(raw[0], id='8'),raw[1]]))
     refresh(root, lambda:None)
     state = read(root/disc_order.FILE)
-    assert state['live']['8']['number'] == 4 and state['live']['102']['number'] == 3
-    assert [(r['uid'],r['number'],r['lastRank']) for r in state['removed']] == [('101',2,2)]
+    assert {uid:i['number'] for uid,i in state['live'].items()} == {'103':1,'102':2,'8':3}
+    # 101 keeps the place it had (3) in the removed list, under both names the window reads.
+    assert [(r['uid'],r['number'],r['lastRank']) for r in state['removed']] == [('101',3,3)]
     anchors = disc_order.PageRanks(5)
     for page,offset,uid in [(0,0,'a'),(0,1,'b'),(0,2,'c'),(1,0,'c'),(1,1,'d'),(2,0,'x')]:
         anchors.see({'orderedCell':(page,offset)},uid)
     assert anchors.ranks() == dict(a=1,b=2,c=3,d=4)
-    print('PASS three ordered CN discs, stable numbers, same-total replacement, last position and overlap')
+    print('PASS three ordered CN discs numbered by place, a disc replaced by an older one, last place and overlap')
