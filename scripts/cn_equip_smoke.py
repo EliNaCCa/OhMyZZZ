@@ -1,7 +1,12 @@
 """The plugin builds the inventory from what the CN exporter decoded, when the exporter's own export stops.
 
-Needs neither OneDragon nor the exporter, so it runs in CI. It never looks for the exporter: looking is what
-downloads it, and CI has none. The replay is a stand-in that checks it was handed the installer's own path.
+Needs neither OneDragon nor the exporter, so it runs in CI. That has to hold for what it borrows too, not only
+for what it imports: OneDragon brings psutil and the exporter's installer, and this machine may have both when CI
+has neither. So here:
+  it never looks for the exporter: looking is what downloads it. The replay is a stand-in that checks it was
+  handed the installer's own path, and looking on a path that needs none fails at once;
+  whether the exporter's process is still there is said by each step, not read with psutil (that is
+  scripts/cn_reader_smoke.py's subject, which needs OneDragon and does not run in CI).
   a small fixture in the exporter's equip.json shape. Six discs of a real CN account by set, slot, level,
   lock and stats; their uids are made up and no stat value is kept. The exporter's own set table is
   deliberately not used anywhere: its gaps are the failure this covers.
@@ -80,6 +85,11 @@ def refused(action, words):
         assert words in str(exc), (words, str(exc))
     else:
         raise AssertionError('accepted: '+words)
+
+
+# What outcome() says when the exporter's process is gone and it exported nothing. Any words would do: close()
+# must pass them on as they are. (How outcome() reads a process is scripts/cn_reader_smoke.py's subject.)
+EXITED = '读取器已退出，但没有导出库存。'
 
 
 def main():
@@ -161,6 +171,11 @@ def main():
         written = lambda: len(normalize(json.loads(output.read_text('utf-8')))['discs'])  # noqa: E731
         replays = lambda: (patch.object(cn_equip, 'replay', exporter), patch.object(cn_reader, 'executable', installed))  # noqa: E731
 
+        # Whether the exporter's process is still there is the host's business (psutil comes with OneDragon; CI has
+        # none). scripts/cn_reader_smoke.py covers how outcome() reads a process. Here each step says what happened.
+        exported = lambda: patch.object(cn_reader, 'outcome', lambda root, pid, out: '已导出库存')  # noqa: E731
+        exited = lambda: patch.object(cn_reader, 'outcome', lambda root, pid, out: EXITED)  # noqa: E731
+
         # 0. A decode whose disc list does not add up to its own count is not a decode.
         mismatch = write_capture(account, 'zzz-exporter-capture-20301130-140000-000', data, decoded=True,
                                  equip=json.dumps(dict(data, equip_count=5)))
@@ -237,12 +252,13 @@ def main():
             assert not output.exists(), name
         print(f'PASS {len(cases)} refusals: no capture / older than this run / response not captured')
 
-        # 6. close(): the page's one call when the exporter stops. The outcome is recorded truthfully.
+        # 6. close(): the page's one call when the exporter stops. The exporter ended without exporting; the outcome
+        #    is recorded truthfully, and what it decoded still becomes the inventory.
         shutil.rmtree(account/'cn-captures', ignore_errors=True)
         write_capture(account, 'zzz-exporter-capture-20301130-180000-000', data, complete=True, decoded=True)
         save(state, dict(account='1', pid=999999, started=started, status='waiting'))
         with ExitStack() as stack:
-            for patching in never('close() finds a decoded capture'):
+            for patching in (*never('close() finds a decoded capture'), exited()):
                 stack.enter_context(patching)
             result = cn_reader.close(account, 999999)
         assert result == cn_reader.RECOVERED, result
@@ -256,10 +272,10 @@ def main():
         shutil.rmtree(account/'cn-captures', ignore_errors=True)
         save(state, dict(account='1', pid=999999, started=started, status='waiting'))
         with ExitStack() as stack:
-            for patching in never('close() finds nothing to recover'):
+            for patching in (*never('close() finds nothing to recover'), exited()):
                 stack.enter_context(patching)
             result = cn_reader.close(account, 999999)
-        assert '读取器已退出，但没有导出库存' in result, result
+        assert result == '读取器已退出，但没有导出库存。', result
         record = json.loads(state.read_text('utf-8'))
         assert record['status'] == 'failed' and record['reason'] == result, record
         print('PASS close(): a failure stays a failure')
@@ -267,7 +283,11 @@ def main():
         # 8. An exporter that exported by itself is still reported as its own export.
         output.write_text('{"format":"ZOOD"}', encoding='utf-8')
         save(state, dict(account='1', pid=999999, started=started, status='waiting'))
-        assert cn_reader.close(account, 999999) == '已导出库存'
+        with ExitStack() as stack:
+            for patching in (*never('the exporter exported by itself'), exported()):
+                stack.enter_context(patching)
+            result = cn_reader.close(account, 999999)
+        assert result == '已导出库存', result
         assert json.loads(state.read_text('utf-8'))['reason'] == '已导出库存'
         print('PASS close(): the exporter\'s own export is reported as such')
 
