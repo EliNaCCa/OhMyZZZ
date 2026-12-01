@@ -19,6 +19,7 @@ jobs:
       - run: python scripts/cn_equip_smoke.py
       - run: python scripts/disc_order_smoke.py
       - run: python scripts/cn_wire_smoke.py .
+      - run: python scripts/warehouse_seats_smoke.py
       - name: Compare the manager's decisions on six sample discs
         if: github.event_name == 'pull_request'
         env:
