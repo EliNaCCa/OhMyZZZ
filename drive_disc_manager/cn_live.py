@@ -217,8 +217,12 @@ def follow(root, stop, *, on_login=None, on_report=None, exe=None, capturing=lam
     live = LiveInventory()
     while not stop():
         capture, pad = current(root, exe, capturing)
+        wrote = False
         if capture is not None and capture != live.capture:
             live.follow(capture, pad, login_inventory(capture, pad))
+            # A new login is a whole new inventory: the file must say so at once, before any disc report comes.
+            _write(root/'exports'/'zzz-drives-zood-v1.json', to_zood(live.discs.values()))
+            wrote = True
             if on_login:
                 on_login(capture.name, len(live.discs))
         applied = live.step(root)
