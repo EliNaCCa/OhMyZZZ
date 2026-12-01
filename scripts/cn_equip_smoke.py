@@ -1,10 +1,12 @@
 """The plugin builds the inventory from what the CN exporter decoded, when the exporter's own export stops.
 
-Needs neither OneDragon nor the exporter, so it runs in CI:
+Needs neither OneDragon nor the exporter, so it runs in CI. It never looks for the exporter: looking is what
+downloads it, and CI has none. The replay is a stand-in that checks it was handed the installer's own path.
   a small fixture in the exporter's equip.json shape. Six discs of a real CN account by set, slot, level,
   lock and stats; their uids are made up and no stat value is kept. The exporter's own set table is
   deliberately not used anywhere: its gaps are the failure this covers.
-  the recovery paths: a decoded capture, an undecoded one, a half-written decode, nothing usable.
+  the recovery paths: a decoded capture, an undecoded one, a half-written decode, a decode that does not add
+  up, nothing usable; and on which of them the exporter is run, looked for, or neither.
 On the player's machine, with OneDragon and a real capture:
   scripts/cn_equip_smoke.py <OneDragon folder> --capture <a COPY of a capture folder>
   the real exporter replays the capture and the tally it prints for itself judges the conversion.
@@ -18,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -143,11 +146,20 @@ def main():
 
         def exporter(exe, capture):
             calls.append(capture.name)
+            assert exe == placeholder, 'the replay must be given the exporter the installer hands out'
             write_capture(account, capture.name, data, complete=True, decoded=True)
             return capture/'extracted'/'commands'/'equip.json'
 
-        never = lambda why: patch.object(cn_equip, 'replay', side_effect=AssertionError('exporter must not run: '+why))  # noqa: E731
+        # Nothing here may look for the exporter: CI has none, and looking is what downloads it.
+        # (scripts/reader_download_smoke.py covers that download.) The replay stand-in above only checks that it
+        # was handed what the installer would have handed out.
+        placeholder = account.parent/'_reader'/cn_reader.VERSION/'zzz-drive-exporter.exe'
+        installed = lambda root: placeholder  # noqa: E731
+        looking = lambda why: AssertionError('the exporter was looked for: '+why)  # noqa: E731
+        never = lambda why: (patch.object(cn_equip, 'replay', side_effect=AssertionError('exporter must not run: '+why)),
+                             patch.object(cn_reader, 'executable', side_effect=looking(why)))  # noqa: E731
         written = lambda: len(normalize(json.loads(output.read_text('utf-8')))['discs'])  # noqa: E731
+        replays = lambda: (patch.object(cn_equip, 'replay', exporter), patch.object(cn_reader, 'executable', installed))  # noqa: E731
 
         # 0. A decode whose disc list does not add up to its own count is not a decode.
         mismatch = write_capture(account, 'zzz-exporter-capture-20301130-140000-000', data, decoded=True,
@@ -159,34 +171,52 @@ def main():
         # 1. Decoded by the exporter, whose export then failed: used as it is.
         shutil.rmtree(account/'cn-captures')
         write_capture(account, 'zzz-exporter-capture-20301130-141601-772', data, decoded=True)
-        with never('the capture is already decoded'):
+        with ExitStack() as stack:
+            for patching in never('the capture is already decoded'):
+                stack.enter_context(patching)
             assert cn_reader.recover(account, started)
         assert written() == len(ROWS) == 6 and calls == []
-        print(f'PASS decoded capture: {len(ROWS)} discs written without running the exporter')
+        print(f'PASS decoded capture: {len(ROWS)} discs written without running or looking for the exporter')
 
         # 2. A later capture of the same run is complete but was never decoded (the exporter ended first):
         #    the newest capture decides, and the exporter's replay decodes that one.
         output.unlink()
         later = write_capture(account, 'zzz-exporter-capture-20301130-150000-000', complete=True)
-        with patch.object(cn_equip, 'replay', exporter):
+        with ExitStack() as stack:
+            for patching in replays():
+                stack.enter_context(patching)
             assert cn_reader.recover(account, started)
         assert calls == [later.name] and written() == len(ROWS), calls
-        print('PASS undecoded newer capture: replayed; the older decode is not passed off as the new one')
+        print('PASS undecoded newer capture: replayed with the installed exporter; the older decode is not passed off as the new one')
 
         # 3. The newest capture's equip.json was half written when the exporter ended: replayed again.
         output.unlink()
         newest = write_capture(account, 'zzz-exporter-capture-20301130-160000-000', complete=True, decoded=True,
                                equip='{"equip_count": 6, "equip_list": [')
-        with patch.object(cn_equip, 'replay', exporter):
+        with ExitStack() as stack:
+            for patching in replays():
+                stack.enter_context(patching)
             assert cn_reader.recover(account, started)
         assert calls == [later.name, newest.name] and written() == len(ROWS), calls
         print('PASS half-written equip.json: that capture is replayed, not an older one')
+
+        # 3b. So is a decode whose list does not add up to its own count: that capture is replayed, not the one before.
+        mismatch = write_capture(account, 'zzz-exporter-capture-20301130-161000-000', data, decoded=True,
+                                 equip=json.dumps(dict(data, equip_count=5)))
+        with ExitStack() as stack:
+            for patching in replays():
+                stack.enter_context(patching)
+            assert cn_reader.recover(account, started)
+        assert calls == [later.name, newest.name, mismatch.name], calls
+        print('PASS a decode that does not add up: that capture is replayed too')
 
         # 4. A capture newer than the complete one holds nothing (the game was not logged in for it).
         #    The complete capture before it still belongs to this run and is used.
         output.unlink()
         write_capture(account, 'zzz-exporter-capture-20301130-170000-000', complete=False)
-        with never('an incomplete capture needs no replay'):
+        with ExitStack() as stack:
+            for patching in never('an incomplete capture needs no replay'):
+                stack.enter_context(patching)
             assert cn_reader.recover(account, started)
         assert written() == len(ROWS)
         print('PASS a newer capture without the response is skipped; the complete one of this run is used')
@@ -200,7 +230,9 @@ def main():
             shutil.rmtree(account/'cn-captures', ignore_errors=True)
             if made:
                 write_capture(account, made[0], data, **made[1])
-            with never(name):
+            with ExitStack() as stack:
+                for patching in never(name):
+                    stack.enter_context(patching)
                 assert not cn_reader.recover(account, started), name
             assert not output.exists(), name
         print(f'PASS {len(cases)} refusals: no capture / older than this run / response not captured')
@@ -209,7 +241,10 @@ def main():
         shutil.rmtree(account/'cn-captures', ignore_errors=True)
         write_capture(account, 'zzz-exporter-capture-20301130-180000-000', data, complete=True, decoded=True)
         save(state, dict(account='1', pid=999999, started=started, status='waiting'))
-        result = cn_reader.close(account, 999999)
+        with ExitStack() as stack:
+            for patching in never('close() finds a decoded capture'):
+                stack.enter_context(patching)
+            result = cn_reader.close(account, 999999)
         assert result == cn_reader.RECOVERED, result
         record = json.loads(state.read_text('utf-8'))
         assert record['status'] == 'done' and record['reason'] == cn_reader.RECOVERED, record
@@ -220,7 +255,10 @@ def main():
         output.unlink()
         shutil.rmtree(account/'cn-captures', ignore_errors=True)
         save(state, dict(account='1', pid=999999, started=started, status='waiting'))
-        result = cn_reader.close(account, 999999)
+        with ExitStack() as stack:
+            for patching in never('close() finds nothing to recover'):
+                stack.enter_context(patching)
+            result = cn_reader.close(account, 999999)
         assert '读取器已退出，但没有导出库存' in result, result
         record = json.loads(state.read_text('utf-8'))
         assert record['status'] == 'failed' and record['reason'] == result, record
