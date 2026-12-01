@@ -101,32 +101,36 @@ rejected = sorted(lookalikes - {n for n, _ in reports})
 print(f'   messages that nest a field 9 but are not a disc report: {len(rejected)} {rejected[:8]}')
 
 # 3. The listener on the same recording: login, then the reports, then the file the plugin reads.
-section('3. the listener on the same recording')
+section('3. the listener: the login in one capture, the reports in the next')
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)/'1'
-    merged = root/'cn-captures'/later.name
-    shutil.copytree(later, merged)
-    pads = merged/'extracted'/'exporter-pads'
+    captures = root/'cn-captures'
+    # The listener reads message files only, so only those are copied: the recordings are large.
+    for source in (login, later):
+        (captures/source.name/'extracted').mkdir(parents=True)
+        for path in cn_live.message_files(source):
+            shutil.copy2(path, captures/source.name/'extracted'/path.name)
+    pads = captures/login.name/'extracted'/'exporter-pads'
     pads.mkdir()
-    (pads/f'session_xorpad_{later.name}.bin').write_bytes(pad)
-    # The listener takes the login inventory as given and then reads the later capture's message files.
+    (pads/f'session_xorpad_{login.name}.bin').write_bytes(pad)
+    # The exporter copies earlier sessions' keys into a folder while looking for one to pair with.
+    (pads/f'session_xorpad_{cn_wire.CAPTURE}19700101-000000-000.bin').write_bytes(bytes(cn_wire.PAD_LEN))
+    adopted, adopted_pad = cn_live.current(root)
+    assert adopted is not None and adopted.name == login.name and adopted_pad == pad, adopted
     live = cn_live.LiveInventory()
-    live.follow(merged, pad, decoded)
-    applied = []
-    while True:
-        more = live.step()
-        if not more:
-            break
-        applied += more
-    print(f'   starts from the login inventory of {len(live.discs)} discs; applies {len(applied)} disc reports')
-    assert [n for n, _, _ in applied] == [n for n, _ in reports], 'the listener did not apply exactly the disc reports'
+    live.follow(adopted, adopted_pad, cn_live.login_inventory(adopted, adopted_pad))
+    applied = live.step(root)
+    assert not live.step(root) and live.reports == len(reports), 'a second step must read nothing new'
+    print(f'   adopts the login {adopted.name[-10:]} ({len(live.discs)} discs) among {len(cn_live.capture_folders(root))} captures; '
+          f'applies {len(applied)} disc reports from the later capture')
+    assert [(n, a['uid']) for _, n, _, a in applied] == [(n, d['uid']) for n, d in reports]
     zood = cn_live.to_zood(live.discs.values())
     snapshot = cn_export.normalize(zood)
     states = collections.Counter(d['markState'] for d in snapshot['discs'])
     print(f'   the plugin normalises {len(snapshot["discs"])} discs; discard states: {dict(states)}')
     assert len(snapshot['discs']) == len(decoded)
     # What the plugin reads of each reported disc is its last report, as the latest news of that disc.
-    latest = {after['uid']: after for _, _, after in applied}
+    latest = {after['uid']: after for *_, after in applied}
     for uid, after in latest.items():
         disc = next(d for d in snapshot['discs'] if d['id'] == str(uid))
         assert disc['level'] == after['level'] and disc['trash'] is after['marked'], (uid, disc, after)

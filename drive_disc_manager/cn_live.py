@@ -46,9 +46,47 @@ def number_of(path):
 
 
 def key_of(capture):
-    """The session key the exporter left in a capture folder: 4096 bytes, or None when there is not exactly one."""
-    pads = list((capture/'extracted'/'exporter-pads').glob('session_xorpad_*.bin'))
-    return pads[0].read_bytes() if len(pads) == 1 else None
+    """The session key of a capture, the one the exporter names after it: 4096 bytes, or None when it is not there.
+
+    The folder can hold other sessions' keys too: looking for an earlier session to pair with, the exporter
+    copies them in. They are named after their own captures, so they are told apart by name.
+    """
+    pad = capture/'extracted'/'exporter-pads'/f'session_xorpad_{capture.name}.bin'
+    try:
+        data = pad.read_bytes()
+    except OSError:
+        return None
+    return data if len(data) == cn_wire.PAD_LEN else None
+
+
+def has_inventory(capture):
+    """True when a capture holds the whole-inventory message, key or no key."""
+    for path in message_files(capture):
+        try:
+            cmd_id, body = cn_wire.envelope(path.read_bytes())
+        except (cn_wire.NotGameMessage, OSError):
+            continue
+        if cmd_id == cn_wire.INVENTORY and len(body) >= 8192:
+            return True
+    return False
+
+
+def recover_key(exe, capture):
+    """The key of a finished login capture whose live run did not save one: the exporter's own offline replay.
+
+    The exporter saves the key after decoding, and on 2026-11-30 one live run stopped before that step. The
+    replay reads the capture and adds two files to it (its equip.json and the key); it removes and rewrites
+    nothing. It must not run while an exporter is capturing: two captures disturb each other.
+    """
+    import subprocess
+    subprocess.run([str(exe), '--from-capture', str(capture), '--capture-root', str(capture.parent)],
+                   input=b'', capture_output=True, timeout=180)
+    return key_of(capture)
+
+
+def finished(capture):
+    """True when the exporter is no longer writing into a capture: it left its summary when the capture ended."""
+    return (capture/'extracted'/'summary.txt').is_file()
 
 
 def login_inventory(capture, pad):
@@ -96,27 +134,43 @@ def _write(path, value):
 
 
 class LiveInventory:
-    """The discs of one login, kept current with the disc reports that follow it. Reads files; writes none."""
+    """The discs of one login, kept current with the disc reports that follow it. Reads files; writes none.
+
+    The login is one capture folder: the one holding the whole-inventory message. The exporter stops after that
+    message and is started again for the next, so everything the game sends afterwards lands in LATER capture
+    folders. One key opens them all, the login's: so the login is followed through every capture folder from its
+    own onwards.
+    """
 
     def __init__(self):
-        self.capture = None
+        self.capture = None        # the login's capture folder
         self.pad = None
-        self.discs = {}          # game UID -> decoded disc
-        self.read = 0            # message files of this capture already decoded
-        self.reports = 0         # disc reports applied since the login
+        self.discs = {}            # game UID -> decoded disc
+        self.read = {}             # capture folder name -> message files of it already decoded
+        self.reports = 0           # disc reports applied since the login
 
     def follow(self, capture, pad, discs):
         """Take up a login: its capture, its key and its whole inventory replace any earlier login."""
         self.capture, self.pad, self.discs = capture, pad, {d['uid']: dict(d) for d in discs}
-        self.read, self.reports = 0, 0
+        self.read, self.reports = {}, 0
 
-    def step(self):
-        """Decode the message files not yet read and apply each disc report. [(game UID, before, after)]."""
+    def unread(self, root):
+        """(capture folder, message file) not yet decoded, in capture order and then in message order."""
+        pending = []
+        for capture in capture_folders(root):
+            if self.capture is None or capture.name < self.capture.name:
+                continue
+            files = message_files(capture)
+            pending += [(capture, path) for path in files[self.read.get(capture.name, 0):]]
+        return pending
+
+    def step(self, root):
+        """Decode the message files not yet read and apply each disc report. [(capture, number, before, after)]."""
         applied = []
         if self.capture is None:
             return applied
-        for path in message_files(self.capture)[self.read:]:
-            self.read += 1
+        for capture, path in self.unread(root):
+            self.read[capture.name] = self.read.get(capture.name, 0) + 1
             try:
                 cmd_id, body = cn_wire.envelope(path.read_bytes())
             except (cn_wire.NotGameMessage, OSError):
@@ -129,46 +183,57 @@ class LiveInventory:
                 # arrived during it.
                 self.discs[disc['uid']] = dict(disc)
                 self.reports += 1
-                applied.append((number_of(path), before, dict(disc)))
+                applied.append((capture.name, number_of(path), before, dict(disc)))
         return applied
 
 
-def current(root):
-    """The latest login that is complete enough to follow: it has a key and its whole inventory. (capture, pad)."""
+def current(root, exe=None, capturing=lambda: False):
+    """The latest login to follow, with its key: (capture, pad), or (None, None) while there is none.
+
+    A login is the newest capture folder that holds the whole-inventory message. Its key comes from the
+    exporter, which saves it after decoding. A live run can stop before that step (seen on 2026-11-30), and
+    then the key is recovered by the exporter's own offline replay, which must not run while an exporter is
+    capturing: with `exe` given, a login without a key is recovered only when `capturing()` is False.
+    """
     for capture in reversed(capture_folders(root)):
+        if not has_inventory(capture):
+            continue
         pad = key_of(capture)
-        if pad and login_inventory(capture, pad):
+        if not pad and exe is not None and finished(capture) and not capturing():
+            pad = recover_key(exe, capture)
+        if pad:
             return capture, pad
     return None, None
 
 
-def follow(root, stop, *, on_login=None, on_report=None, poll=0.5):
+def follow(root, stop, *, on_login=None, on_report=None, exe=None, capturing=lambda: False, poll=0.5):
     """As long as stop() is False: follow the latest login, apply its disc reports, keep the ZOOD file current.
 
     Restarts where it left off: a listener started again during a login picks up that login's capture and reads
-    on from the first message it has not decoded.
+    on from the first message it has not decoded. `exe` and `capturing` let a login whose key the exporter did
+    not save be recovered (see current).
     """
     root = Path(root)
-    live, adopted = LiveInventory(), None
+    live = LiveInventory()
     while not stop():
-        capture, pad = current(root)
-        if capture is not None and capture != adopted:
+        capture, pad = current(root, exe, capturing)
+        if capture is not None and capture != live.capture:
             live.follow(capture, pad, login_inventory(capture, pad))
-            adopted = capture
             if on_login:
                 on_login(capture.name, len(live.discs))
-        applied = live.step()
+        applied = live.step(root)
         if applied:
             with (root/EVENTS).open('a', encoding='utf-8') as out:
-                for number, before, after in applied:
-                    out.write(json.dumps(dict(capture=adopted.name, message=number, before=before, after=after),
-                                         ensure_ascii=False) + '\n')
+                for capture_name, number, before, after in applied:
+                    out.write(json.dumps(dict(login=live.capture.name, capture=capture_name, message=number,
+                                              before=before, after=after), ensure_ascii=False) + '\n')
             _write(root/'exports'/'zzz-drives-zood-v1.json', to_zood(live.discs.values()))
             if on_report:
-                for number, before, after in applied:
+                for capture_name, number, before, after in applied:
                     on_report(number, before, after)
-        _write(root/STATE, dict(capture=adopted.name if adopted else None, discs=len(live.discs),
-                                reports=live.reports, read=live.read, at=time.time()))
+        _write(root/STATE, dict(login=live.capture.name if live.capture else None, discs=len(live.discs),
+                                reports=live.reports, captures={name: read for name, read in live.read.items()},
+                                at=time.time()))
         if not stop():
             time.sleep(poll)
     return live

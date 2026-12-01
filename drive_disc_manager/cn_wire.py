@@ -76,11 +76,17 @@ def fields(data):
 
 
 def is_message(data):
-    """True when the bytes parse as protobuf end to end (the exporter's scan_protobuf_wire)."""
+    """True when the bytes parse as protobuf end to end (the exporter's scan_protobuf_wire).
+
+    The whole message is walked: a body that starts like protobuf and breaks further on is not protobuf. About a
+    tenth of the traffic decrypts to something else, so this is what keeps such bodies out.
+    """
     try:
-        return any(True for _ in fields(data))
+        for _ in fields(data):
+            pass
     except (ValueError, IndexError, struct.error):
         return False
+    return len(data) > 0
 
 
 def envelope(data):
