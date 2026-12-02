@@ -118,10 +118,12 @@ with tempfile.TemporaryDirectory() as tmp:
     adopted, adopted_pad = cn_live.current(root)
     assert adopted is not None and adopted.name == login.name and adopted_pad == pad, adopted
     live = cn_live.LiveInventory()
-    live.follow(adopted, adopted_pad, cn_live.login_inventory(adopted, adopted_pad))
+    discs, schema, _plain = cn_live.login_inventory(adopted, adopted_pad)
+    assert schema == '3.3', f'the login was recognised as schema {schema}, not 3.3'
+    live.follow(adopted, adopted_pad, discs, schema)
     applied = live.step(root)
     assert not live.step(root) and live.reports == len(reports), 'a second step must read nothing new'
-    print(f'   adopts the login {adopted.name[-10:]} ({len(live.discs)} discs) among {len(cn_live.capture_folders(root))} captures; '
+    print(f'   adopts the login {adopted.name[-10:]} (schema {schema}, {len(live.discs)} discs) among {len(cn_live.capture_folders(root))} captures; '
           f'applies {len(applied)} disc reports from the later capture')
     assert [(n, a['uid']) for _, n, _, a in applied] == [(n, d['uid']) for n, d in reports]
     zood = cn_live.to_zood(live.discs.values())
