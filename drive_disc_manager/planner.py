@@ -276,7 +276,12 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         row['ambiguous'] = counts[fp] > 1
         if row['ambiguous'] and 'scanCell' in d:
             row['explanation'].append(f'本轮有 {counts[fp]} 张同属性实物盘，整组跳过换装和标记')
-        if (row['ambiguous'] and not stats_only) or d.get('setKey')=='Unknown' or d['rarity']!='S' or not 3<=len(row['rolls'])<=4:
+        if d.get('setKey')=='Unknown':
+            # Kept on purpose (cn_equip.to_zood): the plugin does not know this suit yet, so it leaves the disc alone.
+            suit = d.get('suitId') or '?'
+            row['review'].append(f'插件还不认识这套驱动盘（套装编号 {suit}），等数据更新后再处理')
+            row['explanation'].append('套装不认识，这张盘不动')
+        elif (row['ambiguous'] and not stats_only) or d['rarity']!='S' or not 3<=len(row['rolls'])<=4:
             row['review'].append('身份、品级或副词条待核')
         unknown = [stat for stat in row['rolls'] if stat not in STATS or STATS[stat][1] is None]
         if unknown:

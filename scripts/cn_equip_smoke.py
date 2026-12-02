@@ -129,18 +129,46 @@ def main():
     a_rank = disc(107, 31142, 12, False, 12103, [(20103, 3), (21103, 1), (13103, 1), (11103, 1)])
     a_rank['rarity'] = 3
     assert normalize(cn_equip.to_zood(dict(data, equip_list=[a_rank], equip_count=1)))['discs'][0]['rarity'] == 'A'
-    # The exporter's rules this port keeps: a set it cannot name, a repeated uid, an impossible roll count.
-    broken = copy.deepcopy(data)
-    broken['equip_list'][0]['suit_id'] = 39900
-    refused(lambda: normalize(cn_equip.to_zood(broken)), '不认识的驱动盘套装')
+    # The exporter's rules this port keeps: a repeated uid, an impossible roll count.
     broken = copy.deepcopy(data)
     broken['equip_list'][1]['uid'] = 101
     refused(lambda: normalize(cn_equip.to_zood(broken)), '编号无效或重复')
     broken = copy.deepcopy(data)
     broken['equip_list'][5]['sub_properties'][0]['count'] = 7
     refused(lambda: normalize(cn_equip.to_zood(broken)), '强化档数有误')
+    # A suit this plugin does not know yet is NOT refused any more: one new suit in a game version must not put
+    # the whole account beyond reach. The disc is kept as Unknown with its suit id, and nothing else changes.
+    broken = copy.deepcopy(data)
+    broken['equip_list'][0]['suit_id'] = 39900
+    kept = normalize(cn_equip.to_zood(broken))['discs']
+    assert len(kept) == len(ROWS), ('a disc was dropped over an unknown suit', len(kept))
+    odd = next(d for d in kept if d['id'] == '101')
+    assert (odd['setKey'], odd['suitId']) == ('Unknown', '39900'), odd
+    assert (odd['slotKey'], odd['level'], odd['mainStatKey'], odd['lock']) == ('1', 0, 'hp', True), 'the rest of the disc is intact'
+    assert 'suitId' not in kept[1], 'a disc of a known suit carries no suit id'
+    assert {d['setKey'] for d in kept if d['id'] != '101'} == {d['setKey'] for d in discs.values() if d['id'] != '101'}
+    # and the planner leaves such a disc alone: it is never a discard candidate. Row 102 is unlocked, so without
+    # this it would go through the keep-or-discard rules.
+    from drive_disc_manager.planner import plan
+    from drive_disc_manager.store import defaults, equipment_names
+    stranger = copy.deepcopy(data)
+    stranger['equip_list'][1]['suit_id'] = 39900
+    snapshot = normalize(cn_equip.to_zood(stranger))
+    cfg = dict(defaults(), auto_sync=False)
+    report = plan(snapshot, cfg, dict(fields={}, version='test'), equipment_names({}))
+    rows = {r['id']: r for r in report['discs']}
+    odd = rows['102']
+    assert odd['decision'] != '弃置候选' and any('39900' in item for item in odd['review']), (odd['decision'], odd['review'])
+    assert odd['decision'] == '待复核' and not odd['reasons'], (odd['decision'], odd['reasons'])
+    assert odd['upgrade'] is None if 'upgrade' in odd else True, 'a disc of an unknown suit is not proposed for an upgrade'
+    # A locked disc of an unknown suit is kept because it is locked, as every locked disc is.
+    locked = rows['101']
+    assert locked['decision'] == '保留' and locked['reasons'] == ['游戏内已锁定'], (locked['decision'], locked['reasons'])
+    # The other discs are decided exactly as they are when every suit is known.
+    known = plan(normalize(cn_equip.to_zood(data)), cfg, dict(fields={}, version='test'), equipment_names({}))
+    assert {k: v['decision'] for k, v in rows.items() if k != '102'} == {r['id']: r['decision'] for r in known['discs'] if r['id'] != '102'}
     print(f'PASS conversion: {len(ROWS)} real disc shapes incl. 3 sets the exporter table lacks or mislabels; '
-          '3 refusals; A-rank rule')
+          '2 refusals; an unknown suit is kept and set aside; A-rank rule')
 
     with TemporaryDirectory() as tmp:
         account = Path(tmp)/'plugin_data'/'drive_disc_manager'/'1'

@@ -24,6 +24,9 @@ SETS = {31000: 'WoodpeckerElectro', 31100: 'PufferElectro', 31200: 'ShockstarDis
         33000: "Phaethon'sMelody", 33100: 'YunkuiTales', 33200: 'KingoftheSummit', 33300: "Dawn'sBloom",
         33400: 'MoonlightLullaby', 33700: 'BunnyinWonderland', 33800: 'NotesFromtheChained',
         33900: 'WutheringSalon', 34000: 'TheSkyAblaze'}
+# The set of a disc whose suit this plugin does not know yet. The scanner uses the same name when it cannot read
+# a set, and the planner already sets such discs aside for review.
+UNKNOWN_SET = 'Unknown'
 
 
 def read_equip(path):
@@ -42,6 +45,10 @@ def to_zood(data):
     The game's discard mark is only passed on when the record says it read it (`marked_known`): the exporter
     leaves that field unread and writes a placeholder, which must not pass for "not marked". A record that
     knows the mark is written with markKnown and its trash.
+
+    A disc of a suit this plugin does not know yet (a suit new since the plugin's last release) is kept, as the
+    set UNKNOWN_SET, and keeps its suit id as `suitId`. The planner sets such a disc aside for review and leaves
+    it alone. Refusing the whole inventory over one new suit would put every disc of the account beyond reach.
     """
     discs, seen = [], set()
     for record in data['equip_list']:
@@ -52,13 +59,13 @@ def to_zood(data):
         # A record that read the game's discard mark says so; the exporter's leaves it unread.
         marked = (dict(markKnown=True, trash=record.get('marked') is True) if record.get('marked_known') is True
                   else dict(trash=False))
-        set_key = SETS.get(record.get('suit_id'))
-        if set_key is None:
-            raise ValueError(f"游戏里有本插件还不认识的驱动盘套装（编号 {record.get('suit_id')}），请更新插件后再读取")
+        suit_id = record.get('suit_id')
+        set_key = SETS.get(suit_id, UNKNOWN_SET)
+        unknown = {} if suit_id in SETS else dict(suitId=str(suit_id))
         try:
             discs.append(dict(id=str(uid), setKey=set_key, rarity=RARITY[record['rarity']], slotKey=str(record['slot']),
                               level=record['level'], mainStatKey=PROPERTIES[record['main_property']['key']],
-                              lock=record.get('lock') is True, location='', **marked,
+                              lock=record.get('lock') is True, location='', **marked, **unknown,
                               substats=[dict(key=PROPERTIES[sub['key']], upgrades=sub['count'])
                                         for sub in record['sub_properties']]))
         except (KeyError, TypeError) as exc:

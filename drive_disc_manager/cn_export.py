@@ -64,6 +64,9 @@ def normalize_disc(raw):
                 lockState='locked' if raw['lock'] else 'unknown',
                 markState=('marked' if raw['trash'] else 'unmarked') if known is True else 'unknown')
     disc['trash'] = disc['markState'] == 'marked'
+    # The suit id stays with a disc whose suit this plugin does not know yet, so that it can be named later.
+    if name == 'Unknown' and isinstance(raw.get('suitId'), str) and re.fullmatch(r'[1-9][0-9]*', raw['suitId']):
+        disc['suitId'] = raw['suitId']
     if rank == 'S':
         from .reserve_policy import development
         if development(level, rolls) is None:

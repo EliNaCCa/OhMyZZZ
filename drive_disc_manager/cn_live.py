@@ -105,11 +105,9 @@ def login_inventory(capture, pad):
 
 def to_zood(discs):
     """Decoded discs as the ZOOD file the plugin reads, through the same conversion an export goes through."""
-    from .cn_equip import SETS, to_zood as from_equip
+    from .cn_equip import to_zood as from_equip
     record_list = []
     for d in discs:
-        if d['suit'] not in SETS:
-            raise ValueError(f"游戏里有本插件还不认识的驱动盘套装（编号 {d['suit']}），请更新插件后再读取")
         record_list.append(dict(
             uid=d['uid'], id=d['template'], suit_id=d['suit'], rarity={'S': 4, 'A': 3, 'B': 2}[d['rarity']],
             slot=d['slot'], level=d['level'], lock=d['locked'], star=d['stars'],
