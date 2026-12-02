@@ -103,7 +103,7 @@ def guide_smoke(root):
     assert key not in sub.guide_fields(cards.replace('ATK% > CR% Disc 4¹', ''))
     alternate = update(base, base['fields'], {key:['Other']})
     assert alternate['version'] != base['version'] and not alternate['conflicts']
-    removed = update(base, {'build/Ju Fufu/sets4':['SwingJazz']}, {})
+    removed = update(base, {'build/Ju Fufu/sets4':['SwingJazz'], 'build/Ju Fufu/subs':['CD%']}, {})
     save(root/'rules.json', removed)
     conflict = sub.current_conflicts(removed, cfg['overrides'])[key]
     assert conflict['old'] == fields[key] and conflict['remote'] is None
@@ -113,7 +113,7 @@ def guide_smoke(root):
                   substats=[dict(key=k,upgrades=0) for k in ('crit_dmg_','atk','hp')])
     inventory = dict(format='ZOD', version=1, dbVersion=2, characters=[], wengines=[], discs=[sample],
                      audit=dict(game_total=1, exported=1, delta=0))
-    report = plan(inventory, dict(cfg, futureAgents=['jufufu'], reserve=0, trimRecommended=False), removed, {})
+    report = plan(inventory, dict(cfg, reserve=1), removed, {}, known_owned=('Ju Fufu',))
     assert report['discs'][0]['decision'] == '保留' and (key,'Ju Fufu','主属性符合') in report['discs'][0]['ruleUses']
     entry = report['traceRules'][key]
     assert entry['tabs'] == ['Fire'] and entry['old'] == fields[key] and entry['active'] == ['crit_']
@@ -271,7 +271,8 @@ def smoke(root):
     blank = dict(fields={key:[], key+'/known':[]}, version='blank-cell')
     cfg = dict(pinned_cfg, reserve=0, overrides={})
     def row(options):
-        return plan(data, options, blank, {})['discs'][0]
+        # Exercise the set-rule mode independently of the owned-agent stock policy.
+        return plan(data, dict(options, includeOwned=False), blank, {})['discs'][0]
     assert row(cfg)['decision'] == '待复核'
     only = dict(cfg, overrides={key:dict(mode='only', values=['atk_'])})
     excluded = row(only)
@@ -311,14 +312,16 @@ def smoke(root):
     # A new source term protects only the matching role/set/main while ranking spares.
     fields = {**sets, 'build/Example/slot4':['CR%'], 'build/Example/subs':['ATK% > New Stat']}
     rules = dict(fields=fields, version='new-term')
-    cfg = dict(cfg, futureAgents=['example'], trimRecommended=True, reserve=0)
-    relevant = plan(data, cfg, rules, {})['discs'][0]
+    cfg = dict(cfg, trimRecommended=True, reserve=0)
+    owned = ('Example',)
+    relevant = plan(data, cfg, rules, {}, known_owned=owned)['discs'][0]
     assert relevant['decision'] == '待复核' and any('角色副词条待核' in s and 'New Stat' in s for s in relevant['review'])
     assert any(k=='build/Example/subs' and 'New Stat' in s for k, _, s in relevant['ruleUses'])
     cfg['overrides'] = {'build/Example/subs':dict(mode='only',values=['atk_'])}
-    assert plan(data, cfg, rules, {})['discs'][0]['decision'] == '弃置候选'
+    assert plan(data, cfg, rules, {}, known_owned=owned)['discs'][0]['decision'] == '弃置候选'
     unrelated = dict(data, discs=[dict(sample, setKey='Other')])
-    assert all('New Stat' not in s for s in plan(unrelated, dict(cfg, overrides={}), rules, {})['discs'][0]['review'])
+    assert all('New Stat' not in s for s in plan(unrelated, dict(cfg, overrides={}), rules, {},
+                                                known_owned=owned)['discs'][0]['review'])
 
     # A disc-only scan can identify a character by the verified worn portrait.
     from drive_disc_manager.store import observed_agents, import_inventory

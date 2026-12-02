@@ -21,14 +21,17 @@ def smoke():
              audit=dict(game_total=7,exported=7,delta=0))
     cfg = dict(defaults(), reserve=0, trimRecommended=True, profiles=[dict(name='冰队', request=dict(characterName='艾莲'))])
     key = 'matrix/SwingJazz/4'
-    rules = dict(fields={key:['hp_'], key+'/known':['hp_','def_']}, version='fixture')
+    rules = dict(fields={key:['hp_'], key+'/known':['hp_','def_'],
+                         'build/Anby Demara/sets4':['ThunderMetal'],
+                         'build/Anby Demara/subs':['CR%, CD%']}, version='fixture')
+    owned = ('Anby',)
 
     def candidates(url, profile, pool, current):
         assert len(pool) == 6
         return [dict(ids=[d['id'] for d in sorted(pool, key=lambda d:d['slot'])], outputScore=100, critRate=100)]
 
     def calculate(options):
-        return plan(z, options, rules, {'SwingJazz':'摇摆爵士'}, candidates)
+        return plan(z, options, rules, {'SwingJazz':'摇摆爵士'}, candidates, known_owned=owned)
 
     assert calculate(dict(cfg, profiles=[]))['discs'][-1]['decision'] == '弃置候选'
     report = calculate(cfg)
@@ -55,7 +58,8 @@ def smoke():
         assert not invalid['reusedAssignments'] and '弃置候选' not in invalid['counts']
     a, b = dict(team, simultaneous='同队'), dict(team, name='艾莲爆发', simultaneous='同队',
                                                 request=dict(characterName='Ellen Joe'))
-    assert '同一角色' in bound([a, b])['assignments']['冰队']['error']
+    conflict = bound([a, b])
+    assert all('同一出场组' in conflict['assignments'][p['name']]['error'] for p in (a, b))
     assert not bound([dict(a, simultaneous=''), dict(b, simultaneous='')])['issues']
     discs[0].pop('ownerState'); discs[0].pop('location')
     row = report['discs'][-1]
