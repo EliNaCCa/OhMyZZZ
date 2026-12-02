@@ -197,6 +197,10 @@ def recover(root, since):
     if offer is None:
         return False
     kind, found = offer
+    # A suit named by the game's data since this plugin's release is written with its name: tell game_data where
+    # the player's files are.
+    from . import game_data
+    game_data.attach(root)
     # A capture that got the complete response but ended before the exporter decoded it. The exporter's
     # own offline replay needs neither the game nor a second login.
     equip = found if kind == 'decoded' else cn_equip.replay(executable(root.parent/'_reader'), found)

@@ -28,6 +28,14 @@ def rule_snapshot(root, refresh=True):
             sync_tables(root)
         except (ValueError, OSError, HTTPException):
             pass
+        # The same for the game's own names (which set, stat and agent an id is): a new suit is named for the
+        # player as soon as the public store knows it. Silent on failure, for the same reason.
+        from . import game_data
+        game_data.attach(root)
+        try:
+            game_data.sync()
+        except (ValueError, OSError, HTTPException):
+            pass
     # A player may edit local options while the upstream tables are downloading.
     with exclusive(root/'_rules'):
         return config(root), read(root/'rules.json',{}), warnings

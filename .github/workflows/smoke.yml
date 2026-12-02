@@ -21,6 +21,7 @@ jobs:
       - run: python scripts/cn_wire_smoke.py .
       - run: python scripts/cn_pad_smoke.py . 12
       - run: python scripts/cn_tables_smoke.py .
+      - run: python scripts/game_data_smoke.py .
       - run: python scripts/warehouse_seats_smoke.py
       - name: Compare the manager's decisions on six sample discs
         if: github.event_name == 'pull_request'

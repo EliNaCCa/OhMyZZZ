@@ -10,6 +10,7 @@ import json
 import re
 from datetime import datetime
 
+from . import game_data
 from .showcase import PROPERTIES
 
 
@@ -17,16 +18,23 @@ EQUIP_NAME = 'equip.json'
 CAPTURE_PREFIX = 'zzz-exporter-capture-'
 RARITY = {4: 'S', 3: 'A', 2: 'B'}
 # Spelled the way the published rules spell them, so one set is one key everywhere in the plugin.
-SETS = {31000: 'WoodpeckerElectro', 31100: 'PufferElectro', 31200: 'ShockstarDisco', 31300: 'FreedomBlues',
-        31400: 'HormonePunk', 31500: 'SoulRock', 31600: 'SwingJazz', 31800: 'ChaosJazz', 31900: 'ProtoPunk',
-        32200: 'InfernoMetal', 32300: 'ChaoticMetal', 32400: 'ThunderMetal', 32500: 'PolarMetal',
-        32600: 'FangedMetal', 32700: 'BranchBladeSong', 32800: 'AstralVoice', 32900: 'ShadowHarmony',
-        33000: "Phaethon'sMelody", 33100: 'YunkuiTales', 33200: 'KingoftheSummit', 33300: "Dawn'sBloom",
-        33400: 'MoonlightLullaby', 33700: 'BunnyinWonderland', 33800: 'NotesFromtheChained',
-        33900: 'WutheringSalon', 34000: 'TheSkyAblaze'}
+# The 26 suits this plugin knew on 2026-11-30; a suit newer than these is named by the game's own data
+# (game_data.set_name / suit_spelling), which every account downloads and which names a new suit without a
+# release of this plugin.
+SETS = game_data.RULES_SPELLING
 # The set of a disc whose suit this plugin does not know yet. The scanner uses the same name when it cannot read
 # a set, and the planner already sets such discs aside for review.
 UNKNOWN_SET = 'Unknown'
+
+
+def known_suits():
+    """{suit id: setKey} of every suit this plugin can name: the ones it always knew and the ones the game's data
+    names on this machine."""
+    suits = dict(SETS)
+    for suit_id, spelling in game_data.spellings().items():
+        if spelling:
+            suits[suit_id] = spelling
+    return suits
 
 
 def read_equip(path):
@@ -51,6 +59,7 @@ def to_zood(data):
     it alone. Refusing the whole inventory over one new suit would put every disc of the account beyond reach.
     """
     discs, seen = [], set()
+    suits = known_suits()
     for record in data['equip_list']:
         uid = record.get('uid')
         if type(uid) is not int or not 0 < uid < 2**64 or uid in seen:
@@ -60,8 +69,8 @@ def to_zood(data):
         marked = (dict(markKnown=True, trash=record.get('marked') is True) if record.get('marked_known') is True
                   else dict(trash=False))
         suit_id = record.get('suit_id')
-        set_key = SETS.get(suit_id, UNKNOWN_SET)
-        unknown = {} if suit_id in SETS else dict(suitId=str(suit_id))
+        set_key = suits.get(suit_id, UNKNOWN_SET)
+        unknown = {} if suit_id in suits else dict(suitId=str(suit_id))
         try:
             discs.append(dict(id=str(uid), setKey=set_key, rarity=RARITY[record['rarity']], slotKey=str(record['slot']),
                               level=record['level'], mainStatKey=PROPERTIES[record['main_property']['key']],
