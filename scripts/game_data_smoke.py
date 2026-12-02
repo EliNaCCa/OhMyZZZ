@@ -285,4 +285,56 @@ with tempfile.TemporaryDirectory() as tmp:
     check('12 one the store does not have is None, not a wrong name', game_data.agent_name_of('severianlowell') is None
           and game_data.agent_name_of('nobody') is None)
 
+    # 13. OneDragon's own roster spells one agent's name differently from the game ("星辉比利"; a player read
+    # "星徽·比利" off the game screen). The keep list shows the game's name; the host's name stays what is looked
+    # up in the host's roster and saved in teams. Both directions, and the list itself with the host named.
+    HOST, GAME = '星辉比利', '星徽·比利'
+    check('13 the game\'s name is shown for the host\'s, and only for that one',
+          game_data.shown_agent_name(HOST) == GAME and game_data.shown_agent_name('安比') == '安比' and game_data.shown_agent_name('Nobody') == 'Nobody')
+    check('13 ...and the host\'s name comes back from either spelling',
+          game_data.host_agent_name(GAME) == HOST and game_data.host_agent_name(HOST) == HOST and game_data.host_agent_name('安比') == '安比')
+    # A Chinese name becomes an identity only once the host's roster has said whose it is, which the list does
+    # when it is built. Before that it is nobody's: it must not point at another agent.
+    check('13 before the list is built, a Chinese spelling is not mistaken for another agent',
+          roster.agent_id(GAME) in ('星徽比利', 'billystarlight') and roster.agent_id(HOST) in ('星辉比利', 'billystarlight'))
+    fields = {'build/Billy - Starlight/sets4': ['SwingJazz'], 'build/Anby/sets4': ['SwingJazz']}
+    cfg = dict(futureAgents=[], excludedAgents=[], includeOwned=True)
+    # OneDragon is not on CI: stand in for its roster with the two agents, named as the host names them
+    real_host = roster.host_guide_names
+    roster.host_guide_names = lambda: (('星辉比利', 'starlight_billy_kid', 'Billy - Starlight'), ('安比', 'anby', 'Anby'))
+    try:
+        import copy
+        wiki = {}
+        # (a) no store on the machine: the correction holds anyway, it is not in the store
+        (reader/'game-data.json').unlink()
+        game_data._data = None
+        bare = roster.roster_catalog({}, fields, cfg, wiki)
+        by_key = {a['key']: a for a in bare}
+        check('13 the list, with no store: the agent is shown as the game names it', by_key['billystarlight']['label'] == GAME, by_key.get('billystarlight'))
+        check('13 ...under its own identity key, with its build', by_key['billystarlight']['builds'] == ['Billy - Starlight'] and by_key['billystarlight']['name'] == 'Billy - Starlight')
+        check('13 ...and every other agent keeps the host\'s name', by_key['anby']['label'] == '安比' and len(bare) == 2, [(a['key'], a['label']) for a in bare])
+        check('13 the game\'s spelling of the name finds the same agent in the list', roster.agent_id(GAME) == 'billystarlight')
+        check('13 ...and no other Chinese name was made an identity (安比 is still nobody\'s key)',
+              roster.agent_id('安比') == '安比' and roster.agent_id(HOST) == '星辉比利', (roster.agent_id('安比'), roster.agent_id(HOST)))
+        # (b) with the store, which names him the same way: one name from both roads, nothing doubled
+        maintenance.fetch = fetch_of(store(agents=[(1011, 'Avatar_Female_Size02_Anbi', 'Anby', '安比'), (1301, 'Avatar_Male_Starlight', 'Starlight Billy', GAME)]))
+        downloads.clear()
+        game_data.sync()
+        with_store = {a['key']: a for a in roster.roster_catalog({}, fields, cfg, wiki)}
+        check('13 the list, with the store: the same name, the same identity', with_store['billystarlight']['label'] == GAME and len(with_store) == 2
+              and game_data.agent_name_of('billystarlight') == GAME, [(a['key'], a['label']) for a in with_store.values()])
+        # (c) a choice saved under his identity key selects him, shown under the game's name
+        picked = [a for a in roster.roster_catalog({}, fields, dict(cfg, futureAgents=['billystarlight']), wiki) if a['future'] and a['selected']]
+        check('13 a choice saved under his identity key still selects him', [a['key'] for a in picked] == ['billystarlight'] and picked[0]['label'] == GAME, picked)
+        # (d) with no correction at all the host's name would be shown: so the correction is what changes it
+        saved_table = dict(game_data.HOST_AGENT_NAMES)
+        game_data.HOST_AGENT_NAMES.clear(); game_data._BY_SHOWN.clear()
+        raw = {a['key']: a['label'] for a in roster.roster_catalog({}, fields, cfg, wiki)}
+        game_data.HOST_AGENT_NAMES.update(saved_table); game_data._BY_SHOWN.update({game_data.fold(s): h for h, s in saved_table.items()})
+        check('13 without the correction the list shows the host\'s name (so this is what corrected it)', raw['billystarlight'] == HOST, raw)
+    finally:
+        roster.host_guide_names = real_host
+    # the store on disk holds GAME for him now; leave the file as the earlier sections expect nothing more of it
+    check('13 the bridge table holds the one confirmed name', game_data.HOST_AGENT_NAMES == {HOST: GAME} and game_data.host_agent_name(GAME) == HOST)
+
 print('PASS game data')

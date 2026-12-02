@@ -122,17 +122,25 @@ def roster_catalog(z, fields, cfg, wiki, known_owned=()):
                 scan_keys[agent_id(alias)] = item['key']
 
     # Join host names only to a published role. Physical wearer IDs still come from the scanner.
+    from . import game_data
     for label, code, sheet_name in host_guide_names():
         key = agent_id(sheet_name)
         item = entries.get(key)
         if not item or not (item['guides'] or item['builds']):
             continue
-        aliases = {agent_id(label), agent_id(code), key}
+        # the game's own name for the agent too, where this plugin shows it instead of the host's
+        shown = game_data.shown_agent_name(label)
+        # agent_id is not used for the two Chinese names: folded straight, they are the same on every call
+        aliases = {identifier(label), agent_id(code), key, identifier(shown)}
         if any(scan_keys.get(alias, key) != key for alias in aliases):
             continue
         if item['label'] == item['name']:
             item['label'] = label
         scan_keys.update(dict.fromkeys(aliases, key))
+        # The game's spelling is this agent's identity as well. The host's own spelling of a Chinese name is not
+        # made one: for every other agent agent_id keeps returning a Chinese name as it was.
+        if shown != label:
+            ALIASES.setdefault(identifier(shown), key)
 
     from .store import observed_agents
     for raw in [*known_owned, *observed_agents(z)]:
@@ -152,13 +160,17 @@ def roster_catalog(z, fields, cfg, wiki, known_owned=()):
     # An agent the scanner's dictionary and the host's roster do not name in Chinese yet is still named by the
     # game's own data (a new agent on the day it ships). Only what is still shown in English is replaced: a
     # Chinese name from elsewhere is kept.
-    from . import game_data
     for item in entries.values():
         if _has_chinese(item['label']):
             continue
         offered = game_data.agent_name_of(item['key'])
         if offered:
             item['label'] = offered
+    # A name the host's roster spells differently from the game, and a player has read the game's own off the
+    # screen (game_data.HOST_AGENT_NAMES), is shown as the game spells it. This is what is shown for the agent in
+    # the keep lists; the host's spelling stays what is looked up in the host's roster and saved in teams.
+    for item in entries.values():
+        item['label'] = game_data.shown_agent_name(item['label'])
     for key, item in entries.items():
         item['future'] = key in future
         item['excluded'] = key in excluded

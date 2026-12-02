@@ -14,10 +14,21 @@ def team_candidates(owned):
 
 
 def agent_labels(wiki):
+    """{identity of any spelling of an agent's name: the host's own Chinese name for it}.
+
+    The values are the host's names (zzz_od AgentEnum) and nothing else: they are what account_pool looks up in
+    the host's roster for an agent's role, and what is saved in a player's teams. Where this plugin shows the
+    game's own name for an agent instead of the host's (the host spells one of them wrong: see
+    game_data.HOST_AGENT_NAMES), that spelling is a key here too, so that it resolves to the host's name.
+    """
     from zzz_od.game_data.agent import AgentEnum
-    from .roster import agent_id
+    from . import game_data
+    from .roster import agent_id, identifier
     agents = [item.value for item in AgentEnum if item.value.agent_type.name != 'UNKNOWN']
     by_name = {agent_id(key): agent.agent_name for agent in agents for key in (agent.agent_id, agent.agent_name)}
+    # folded straight from the name: whether the keep list has been built yet or not (after it has, agent_id
+    # already answers this agent's identity key for it, which by_name holds as well)
+    by_name.update({identifier(game_data.shown_agent_name(name)): name for name in game_data.HOST_AGENT_NAMES})
     for uid, row in wiki.get('character', {}).items():
         label = row.get('CHS')
         if label:

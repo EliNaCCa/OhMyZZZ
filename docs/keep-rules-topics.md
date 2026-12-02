@@ -536,17 +536,25 @@ OhMyZZZ（大项目）
 - **角色的身份键一个没换（这里走错过一次，量出来才收回）**：我先把 `roster._NAMES` 的键换成了 Enka 的拼法（`anbysoldier0` → `soldier0anby` 等），想顺手让 `agent_name(agent_id(x))` 直接通。量出来这是坏的：名单页勾选存的是身份键，`validation.py` 要求 `agent_id(v) == v`，换键之后**旧的 4 个键（`anbysoldier0`、`billystarlight`、`janedoe`、`severianlowell`）存进配置会被整份拒绝**，勾过这几个角色任一个的玩家升级后设置页直接报错。所以 `_NAMES` 原样不动，中文名另走一张小表 `game_data.AGENT_STORE_NAMES`（身份键 → Enka 可能的英文名）。量过：63 个键和已发布版本逐个相同；每个键存成「未来」「排除」都通过校验，选中的还是同一个角色。
   - 所以 `Jane Doe` **不再是「对不上」**：`janedoe` 这条在，`Jane` 的中文名「简」显示得出来。之前那条「缺一行，没修」作废。
   - `Severian Lowell`（只有攻略）和 `Severian`（有配装）在名单里仍是两行，和以前一样——并成一行是另一件事，不属于「接中文名」。
-- **一处两个字对不上，等玩家看一眼**：`Billy - Starlight` 一条龙自己的角色表（`zzz_od` 的 `AgentEnum`）写「星**辉**比利」，Enka 写「星**徽**·比利」。插件显示的是一条龙的写法（「已是中文的不动」）。本机没有第三个来源能裁决（扫描器词典里没有这一条），游戏里看一眼角色名就知道。
+- **一处两个字对不上，玩家在游戏里看过后改掉了（2026-12-03）**：`Billy - Starlight` 一条龙自己的角色表（`zzz_od` 的 `AgentEnum`）写「星**辉**比利」，Enka 写「星**徽**·比利」。我先留着一条龙的写法并交给玩家；玩家回「游戏里是星徽·比利，把显示改成星徽·比利」。
+  - **只改显示，不改键。** 一条龙的那个拼法在配队那一侧是当键用的：`challenge.account_pool` 拿中文名**反查一条龙的角色表**取职业和属性（拿「星徽·比利」去查得到 `None`，职业和属性都成了空）；`challenge_profiles.lineup_profiles` 把名字**存进玩家的配队**（`request.characterName`、`squad[].agent`），还靠它相等来配对。所以那一侧一个字没动。
+  - **做法**：`game_data.HOST_AGENT_NAMES = {'星辉比利': '星徽·比利'}`，只放玩家亲眼在游戏里确认过的。`shown_agent_name()`（显示用）和 `host_agent_name()`（反查用）两个方向都从它来，**不从下载的数据来**，所以没下载游戏数据时也是对的。`roster_catalog` 最后一步把 label 过一遍 `shown_agent_name`；`challenge.agent_labels` 里「星徽比利」这个折叠名也指向「星辉比利」，所以 `canonical('星徽·比利')` 落到配队那一侧的「星辉比利」上，同一个角色不会变成两行。
+  - **「星徽比利」也成了他的身份**（`roster.ALIASES` 多一条，指向 `billystarlight`）：否则 `agent_id('星徽·比利')` 是个谁也不指向的孤儿键。只加这一个；别的中文名不因为这次改动变成身份（量过：别名表只多 1 条、一条没挪）。
+  - **量测里抓到并修掉的两个毛病**（都和「名单建过没有」有关）：① 登记别名时经过 `agent_id` 去算键——第二次建名单时它已经认识这个名字，`setdefault` 就写成了一条「自己指向自己」；改成用 `identifier` 直接折叠。② `agent_labels` 里加的那条映射同样经过 `agent_id`——名单建过之后键变成 `billystarlight`，`星徽比利` 这个键就消失了；改成用 `identifier`。**凡是往按名字索引的表里加条目，键用纯折叠，别用会变的 `agent_id`。**
+  - **顺着查出来的**：一条龙的角色表和 Enka 逐个角色比，65 个里 57 个一致、6 个不同、2 个 Enka 里没有。不同的 6 个里只有星辉／星徽是留盘名单也跟着错的；其余 5 个留盘名单本来就显示 Enka 的写法（`「11号」`、`「扳机」`、`「席德」`、`柚叶`、`零号·安比`），不一致只在配队那一侧。那 5 个没动，等玩家看过再说。
+  - **验证**：对真实账号 36 条全过（只有一个名字变了；63 个身份键一个不变；没数据时也对；桥两个方向都通；`account_pool` 里不管快照用哪种拼法都落在同一行、带着职业和属性；配队存下来的是一条龙的拼法，两种拼法进来都是同一套阵容、不重复；别名表只多 1 条）。
 - **顺带修好一处上一版留下的回归**：上一版把游戏数据的下载排在「更新规则」里，`settings_edit_smoke`（不在 CI 里）从那之后一直是红的，没人发现。量过：游戏数据要 7.7 秒，点「更新规则」到按钮恢复 8.7 秒。现在是后台下载（`game_data.sync_later`，同时只跑一个、失败不抛），0.9 秒（剩下的是对照表，它要在规则之前到位所以保留）。整理前的 `rule_snapshot` 同样改成不等它。
-- **验证**：冒烟 `scripts/game_data_smoke.py` 49 条（原 28 条 + 这次 21 条：后台下载 8、词条名 8、按键取角色名 5）。和改动相关的离屏窗口冒烟都过了：`settings_edit_smoke`（真实建出规则编辑、用途编辑器、主词条编辑器、角色名单的控件再读文字）、`upgrade_smoke` 6、`owned_stock_smoke`、`detail_refresh_smoke`、`elemental_main_smoke` 2、`showcase_roster_smoke`、`warehouse_frame_smoke`、`challenge_lineup_smoke`、`subscription_smoke`。
+- **验证**：冒烟 `scripts/game_data_smoke.py` 61 条（原 28 条 + 接词条／角色时 21 条：后台下载 8、词条名 8、按键取角色名 5；+ 改星徽时 12 条）。和改动相关的离屏窗口冒烟都过了：`settings_edit_smoke`（真实建出规则编辑、用途编辑器、主词条编辑器、角色名单的控件再读文字）、`upgrade_smoke` 6、`owned_stock_smoke`、`detail_refresh_smoke`、`elemental_main_smoke` 2、`showcase_roster_smoke`、`warehouse_frame_smoke`、`challenge_lineup_smoke`、`squad_smoke`、`subscription_smoke`。
   - `settings_edit_smoke` 里替身 `delay_first` 的参数签名在 `1de5872`（加 `triage_only`）之后就没跟上，一进线程就抛 `TypeError` 被吞掉；改成 `**options` 原样转交。
+  - **它还偶发红，2026-12-03 查清并修掉**：改星徽那次它又红在第 56 行（点「更新规则」后 5 秒内没结束）。把已推送的版本导出来跑 2 次、工作区跑 2 次，四次全绿——不是改动造成的，是**时好时坏**。原因：它只把规则的下载换成了替身，`update_rules` 接下来的 `sync_tables` 会**真的去 GitHub 下载对照表**（超时 12 秒），网络一抖就超过它给的 5 秒。现在 `sync_tables` 和 `game_data.sync_later` 也换成替身，并断言两个各被调用一次（更新规则会带上它们、且不等它们）。连跑 3 次全绿。**离屏冒烟不该碰网络，哪怕只是「顺便」。**
   - **没跑**：`order_capture_smoke`（要一份真实读数的 `progress.json` 当样本，这台机器上 `scan\` 是空的；它测的是全仓续扫，和这次改动无关）。
   - **没在真界面上看过**：没有打开一条龙亲眼看词条名和角色名，都是离屏冒烟替我读的。
 - **还没做的**（老实列着）：
   - 扫描器（议题 8 的 fork、议题 12 的子项目）没动。它那两张表不归这个模块管。
   - `showcase.EXTRA_SETS`（读展柜用的那张，34100、34200 原来是推测名）还没换成从这里取。
   - 头像（Enka 的角色表里每个角色都有头像地址，可以接替被上游废弃的下载）没接。
-  - 星辉／星徽哪个字对，等玩家确认；确认是「星徽」的话，一条龙自己的角色表才是要改的地方。
+  - ~~星辉／星徽哪个字对，等玩家确认~~ → 2026-12-03 玩家确认是「星徽·比利」，已改（只改显示）。
+  - **等玩家看一眼的 5 个名字**（配队那一侧现在用一条龙的写法，留盘名单本来就是游戏数据的写法）：`11号`／`「11号」`、`扳机`／`「扳机」`、`席德`／`「席德」`、`浮波柚叶`／`柚叶`、`零号安比`／`零号·安比`。玩家说哪个对就往 `game_data.HOST_AGENT_NAMES` 加一行。
 
 **Enka 跟不跟得上游戏版本（查了它的提交历史）：**
 

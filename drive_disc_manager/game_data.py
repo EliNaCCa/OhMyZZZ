@@ -296,6 +296,29 @@ def agent_name_of(key):
     return None
 
 
+# What OneDragon's own roster (zzz_od AgentEnum) calls a few agents is not what the game calls them. Only the
+# ones a player has read off the game screen are here, with the game's own name, so that this holds with no
+# store on the machine. For all the others the host's name is used as it is.
+#   host's name -> the game's name
+HOST_AGENT_NAMES = {'星辉比利': '星徽·比利'}
+
+
+def shown_agent_name(name):
+    """The name to show for an agent that OneDragon's roster calls `name`: the game's own where it is known here
+    (see HOST_AGENT_NAMES), else `name`."""
+    return HOST_AGENT_NAMES.get(name, name)
+
+
+def host_agent_name(name):
+    """OneDragon's own name for an agent, given either that name or the game's name as shown by this plugin.
+    This is the name that is looked up in the host's roster and saved in a player's teams: it never changes.
+    A name that is neither comes back as it is."""
+    return _BY_SHOWN.get(fold(name), name)
+
+
+_BY_SHOWN = {fold(shown): host for host, shown in HOST_AGENT_NAMES.items()}
+
+
 def updated():
     """When the store was last downloaded to this machine, or None if never."""
     data = _tables()
