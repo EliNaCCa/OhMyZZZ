@@ -33,10 +33,11 @@ A recovered key is judged, never trusted:
     positions in turn: 0 of the 4096 keys still read as an inventory (the message covers every key position many
     times, so one wrong byte breaks it). Other changes than by one were not tried.
   * the share of the login's messages it opens (parse as protobuf end to end) can only REFUSE a key. The 3.3 login
-    with its true key: 91%; the 3.4 login with the key recovered here: 100%; a false key from random bytes: about
-    1%. But a key recovered from the first 21 long messages of the 3.4 login opened 88% while 64 of its bytes were
-    wrong, and one from the first 25 opened 89% with 44 wrong: so a high share alone is no proof, and the inventory
-    is what the listener waits for.
+    with its true key: 91%; the two 3.4 logins of 2026-12-02 with their recovered keys: 100% and 99%. How much a
+    false key opens differs from login to login: an all-zero key opened about 1% of the first 3.4 login and 19% of
+    the second. And a key recovered from the first 21 long messages of the first login opened 88% while 64 of its
+    bytes were wrong, one from the first 25 opened 89% with 44 wrong: so a high share alone is no proof, and the
+    inventory is what the listener waits for.
   * the weakest column's margin: how much the best key byte beats the second best. It tells how ripe the traffic
     was: 16.0 on the whole login, 1.5 or less on a part of it. A false key has columns with no signal at all.
 
