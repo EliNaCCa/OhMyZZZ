@@ -18,12 +18,19 @@ Checks, and what each one proves:
 
 Prints counts only: no key bytes, no game UID.
 """
+import argparse
 import collections
 import sys
 from pathlib import Path
 
+parser = argparse.ArgumentParser(description='Judge a game version\'s table against real traffic of that version and of the version before it.')
+parser.add_argument('repo', type=Path, help='the plugin repository: the folder that holds drive_disc_manager/')
+parser.add_argument('account', type=Path, help='an account folder: .../plugin_data/drive_disc_manager/<n>. The reader folder with its tables is its parent\'s _reader')
+parser.add_argument('new', help='the new version\'s login capture folder name')
+parser.add_argument('old', help='the earlier version\'s login capture folder name')
+args = parser.parse_args()
+repo, account, new_name, old_name = args.repo, args.account, args.new, args.old
 sys.stdout.reconfigure(encoding='utf-8')
-repo, account, new_name, old_name = (Path(arg) if i < 2 else arg for i, arg in enumerate(sys.argv[1:5]))
 sys.path.insert(0, str(repo))
 from drive_disc_manager import cn_live, cn_pad, cn_wire
 
@@ -31,24 +38,19 @@ caps = {'new': account/'cn-captures'/new_name, 'old': account/'cn-captures'/old_
 pads, versions, plains = {}, {}, {}
 for which, capture in caps.items():
     pads[which] = cn_live.key_of(capture) or cn_pad.load(capture.parent, capture)
-    assert pads[which] and len(pads[which]) == cn_wire.PAD_LEN, f'no key on disk for the {which} capture: recover it first (cn_pad)'
-    found = []
-    for path in cn_live.message_files(capture):
-        try:
-            cmd_id, body = cn_wire.envelope(path.read_bytes())
-        except cn_wire.NotGameMessage:
-            continue
-        if len(body) < 8192:
-            continue
-        plain = cn_wire.decrypt(body, pads[which])
-        version = cn_wire.sniff(plain)
-        if version:
-            found.append((version, plain))
-    assert len(found) == 1, f'the {which} capture holds {len(found)} whole-inventory messages, not one'
-    versions[which], plains[which] = found[0]
+    assert pads[which] and len(pads[which]) == cn_wire.PAD_LEN, f'no key on disk for the {which} capture: run the skill\'s key.py on it first'
+    # read through the plugin's own reader: it makes the tables current first (the copy in the reader folder too)
+    discs, version, plain = cn_live.login_inventory(capture, pads[which])
+    if not discs:
+        unknown = cn_live.unknown_inventory(capture, pads[which])
+        if unknown:
+            raise SystemExit(f'the {which} capture holds an inventory of a version no table reads ({cn_live.disc_count(unknown)} discs): '
+                             f'the plugin knows {sorted(cn_wire.SCHEMAS)}. Put that version\'s table in place '
+                             f'({cn_live.reader_folder(account)/cn_wire.SCHEMA_FILE}) and run this again.')
+        raise SystemExit(f'the {which} capture holds no inventory the plugin can read: not a whole login, or a wrong key')
+    versions[which], plains[which] = version, plain
 assert versions['new'] != versions['old'], f'both captures are {versions["new"]}: give the earlier version\'s capture'
 print(f'the new capture is version {versions["new"]}; the earlier one is {versions["old"]}; tables known to the plugin: {sorted(cn_wire.SCHEMAS)}')
-
 
 def read(which, version):
     return cn_wire.inventory(plains[which], version)

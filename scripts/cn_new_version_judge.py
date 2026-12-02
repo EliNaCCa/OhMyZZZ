@@ -100,6 +100,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # the file a player would drop there: the current one, which holds the new version
     current = json.loads((repo/'drive_disc_manager'/'assets'/cn_wire.SCHEMA_FILE).read_text('utf-8'))
     (root.parent/'_reader'/cn_wire.SCHEMA_FILE).write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding='utf-8')
+    # Before anything is restarted, and without the listener: whoever reads a login sees the table now. (Found the
+    # other way by a test of the skill: with the table in place a judge still found "0 whole-inventory messages",
+    # because only the listener loaded this folder, at its start.)
+    discs, schema, _plain = cn_live.login_inventory(root/'cn-captures'/name, true_key)
+    print(f'   read straight away, no listener started: schema {schema}, {len(discs) if discs else 0} discs; '
+          f'the plugin now knows {sorted(cn_wire.SCHEMAS)}')
+    assert schema == '3.4' and len(discs) == 1367
+    assert cn_live.unknown_inventory(root/'cn-captures'/name, true_key) is None, 'still taken for a version without a table'
     logins.clear()
     events = dict(on_login=lambda n, c: logins.append(c), on_unknown=lambda n, c: unknowns.append(c))
     live, polls, took = run(root, 12, events)

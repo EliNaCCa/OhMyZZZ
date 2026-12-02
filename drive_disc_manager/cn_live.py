@@ -32,17 +32,48 @@ EVENTS = 'cn-live-events.jsonl'    # one line per disc report, oldest first
 UNKNOWN = 'cn-unknown-version.json'   # a login of a game version that has no table yet: left for the table to be made
 
 
+def reader_folder(root):
+    """The folder shared by every account: where the exporter's program and state live, and where a table put in
+    later goes. It is the account folder's PARENT (plugin_data/drive_disc_manager/_reader)."""
+    return Path(root).parent/'_reader'
+
+
+_loaded = {}       # reader folder -> what its schema file and the shipped file were when the tables were last loaded
+
+
+def _stamp(path):
+    """A file's modification time and size, or None when there is no such file."""
+    try:
+        info = Path(path).stat()
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size)
+
+
 def load_tables(root):
-    """Add the game versions whose tables were put in the shared reader folder since the plugin was released.
+    """Make the tables of every game version current: the shipped ones plus the ones in the shared reader folder.
 
     A new version is added by dropping a newer wire_schemas.json into plugin_data/drive_disc_manager/_reader/: no
-    new release, no code changed. The file is read every time the listener starts, so the copy the player put there
-    is used without restarting OneDragon. A malformed file is an error with its name in it: reading a login with
-    half a table would be worse than not reading it.
+    new release, no code changed. The files are looked at every time a login is read (by modification time and
+    size, so that files that did not change are not read again), which has two consequences: the copy the player
+    put there is used at once, without restarting anything; and every reader of a login sees the same tables, the
+    listener, the judges and the tools alike. (At first only the listener loaded this folder, at its start: a judge
+    run with the table already in place then found "0 whole-inventory messages" and the tool that judges a key
+    still said no table could read the capture.)
+
+    A malformed file is an error with its name in it: reading a login with half a table would be worse than not
+    reading it. A file that was malformed last time is tried again only when it changes.
     """
-    merged = cn_wire.load_schemas(root.parent/'_reader')
+    root = Path(root)
+    folder = reader_folder(root)
+    state = (str(cn_wire.SHIPPED), _stamp(cn_wire.SHIPPED), _stamp(folder/cn_wire.SCHEMA_FILE))
+    key = str(folder)
+    if key in _loaded and _loaded[key] == state:
+        return sorted(cn_wire.SCHEMAS)
+    merged = cn_wire.load_schemas(folder)
     cn_wire.SCHEMAS.clear()
     cn_wire.SCHEMAS.update(merged)
+    _loaded[key] = state
     return sorted(merged)
 
 
@@ -54,9 +85,9 @@ def unrecognised(plain):
     version looks like on the day it ships.
 
     What tells an inventory from every other long message of a login is HOW OFTEN the field repeats: measured on
-    the 3.4 login, 1367 times against at most 62 for any other (commands #3016, #1881, #1683 ...). How many
-    different shapes the records have tells nothing: a disc's fields are optional, so its 1367 records came in 5
-    shapes, and another message's 62 values came in 7.
+    the 3.4 logins, 1367 and 1373 times against at most 100 for any other. How many different shapes the records
+    have tells nothing: a disc's fields are optional, so its 1367 records came in 5 shapes, and another message's
+    62 values came in 7.
     """
     try:
         top = list(cn_wire.fields(plain))
@@ -175,7 +206,11 @@ def login_inventory(capture, pad):
     recognised by its shape (cn_wire.sniff) among the capture's long messages. So a new version is found as soon
     as its schema exists, whichever command carries the inventory. The plain text is kept to start the next
     login's key recovery from.
+
+    The tables are made current first (load_tables), so that a version whose table was put in the reader folder
+    reads from here too, whoever calls: the listener, a judge, a tool.
     """
+    load_tables(capture.parent.parent)
     best = None
     for path in message_files(capture):
         try:
@@ -203,6 +238,7 @@ def unknown_inventory(capture, pad):
     version), the inventory is there by its shape, and no table names it. Reading it needs a table that does not
     exist yet (see load_tables).
     """
+    load_tables(capture.parent.parent)
     best = None
     for path in message_files(capture):
         try:
