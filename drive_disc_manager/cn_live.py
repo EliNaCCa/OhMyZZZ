@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 from . import cn_pad, cn_wire
+from .maintenance import exclusive
 from .store import read, save
 
 
@@ -38,7 +39,15 @@ def reader_folder(root):
     return Path(root).parent/'_reader'
 
 
-_loaded = {}       # reader folder -> what its schema file and the shipped file were when the tables were last loaded
+def table_files(root):
+    """The schema files outside the plugin, in the order they are applied: the one the plugin downloaded from its own
+    repository, then the one the player put in the reader folder by hand. Later ones replace the versions they name,
+    so what the player put there always wins over a download."""
+    folder = reader_folder(root)
+    return folder/cn_wire.DOWNLOADED, folder/cn_wire.SCHEMA_FILE
+
+
+_loaded = {}       # reader folder -> what every schema file and the shipped file were when the tables were last loaded
 
 
 def _stamp(path):
@@ -51,30 +60,62 @@ def _stamp(path):
 
 
 def load_tables(root):
-    """Make the tables of every game version current: the shipped ones plus the ones in the shared reader folder.
+    """Make the tables of every game version current: the shipped ones, the downloaded ones, the player's own.
 
-    A new version is added by dropping a newer wire_schemas.json into plugin_data/drive_disc_manager/_reader/: no
-    new release, no code changed. The files are looked at every time a login is read (by modification time and
-    size, so that files that did not change are not read again), which has two consequences: the copy the player
-    put there is used at once, without restarting anything; and every reader of a login sees the same tables, the
-    listener, the judges and the tools alike. (At first only the listener loaded this folder, at its start: a judge
-    run with the table already in place then found "0 whole-inventory messages" and the tool that judges a key
-    still said no table could read the capture.)
+    Three places hold tables, applied in this order, each replacing the versions it names:
+      1. the file the plugin was released with (drive_disc_manager/assets/wire_schemas.json);
+      2. the one it downloads from the plugin's own repository (sync_tables), which holds every table committed
+         there since: so a game version is added for every player without a new release of the plugin;
+      3. the one the player put in the reader folder by hand, which nothing ever overwrites.
+    All of them are in plugin_data/drive_disc_manager/_reader/, shared by every account.
+
+    The files are looked at every time a login is read (by modification time and size, so that files that did not
+    change are not read again), which has two consequences: a table that arrives is used at once, without
+    restarting anything; and every reader of a login sees the same tables, the listener, the judges and the tools
+    alike. (At first only the listener loaded this folder, at its start: a judge run with the table already in
+    place then found "0 whole-inventory messages" and the tool that judges a key still said no table could read
+    the capture.)
 
     A malformed file is an error with its name in it: reading a login with half a table would be worse than not
     reading it. A file that was malformed last time is tried again only when it changes.
     """
     root = Path(root)
-    folder = reader_folder(root)
-    state = (str(cn_wire.SHIPPED), _stamp(cn_wire.SHIPPED), _stamp(folder/cn_wire.SCHEMA_FILE))
-    key = str(folder)
+    files = table_files(root)
+    state = (str(cn_wire.SHIPPED), _stamp(cn_wire.SHIPPED)) + tuple((str(f), _stamp(f)) for f in files)
+    key = str(files[0].parent)
     if key in _loaded and _loaded[key] == state:
         return sorted(cn_wire.SCHEMAS)
-    merged = cn_wire.load_schemas(folder)
+    merged = cn_wire.load_schemas(files)
     cn_wire.SCHEMAS.clear()
     cn_wire.SCHEMAS.update(merged)
     _loaded[key] = state
     return sorted(merged)
+
+
+def sync_tables(root):
+    """Download the tables committed to the plugin's repository since this release, for the next game version.
+
+    Same rule as the rules subscription (subscriptions.sync): fetch outside the lock, and an older download must not
+    replace a newer one. The download lands in its OWN file; the file the player may have put in the reader folder by
+    hand is not touched. What it cannot add is the disc-report command and the discard-mark field of a version that
+    shipped without them: those are not in the repository's file until someone worked them out.
+
+    Returns the versions the download holds, or None when nothing was downloaded because the copy on disk is
+    already what the repository holds.
+    """
+    from .subscriptions import fetch
+    root = Path(root)
+    path = reader_folder(root)/cn_wire.DOWNLOADED
+    before = _stamp(path)
+    document = fetch(cn_wire.SCHEMA_URL)
+    tables = cn_wire._load_schema_file_text(document, cn_wire.DOWNLOADED)
+    with exclusive(reader_folder(root)):
+        if _stamp(path) != before:
+            return None          # another sync wrote it meanwhile
+        temporary = path.with_name(path.name + '.part')
+        temporary.write_text(document, encoding='utf-8')
+        temporary.replace(path)
+    return sorted(tables)
 
 
 def unrecognised(plain):

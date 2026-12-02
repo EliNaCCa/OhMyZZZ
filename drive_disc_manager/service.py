@@ -3,6 +3,7 @@ import os
 import time
 from contextlib import ExitStack
 from csv import Error as CSVError
+from http.client import HTTPException
 from pathlib import Path
 from .planner import plan
 from .maintenance import Deferred, exclusive
@@ -18,6 +19,15 @@ def rule_snapshot(root, refresh=True):
         except (ValueError, OSError, CSVError, Deferred) as exc:
             message = '使用最近成功版本' if read(root/'rules.json', {}).get('fields') else '尚无可用规则快照'
             warnings.append(f'订阅失败，{message} · {exc}')
+        # The tables that read the game's traffic are updated with the rules, on the same day's rhythm: they are
+        # what lets a new game version be read before the plugin itself has a new release. When the download fails
+        # nothing is said here: the tables already on disk are used, and most players never read the game's traffic
+        # at all. It is said where it matters: when the listener meets a game version it has no table for.
+        from .cn_live import sync_tables
+        try:
+            sync_tables(root)
+        except (ValueError, OSError, HTTPException):
+            pass
     # A player may edit local options while the upstream tables are downloading.
     with exclusive(root/'_rules'):
         return config(root), read(root/'rules.json',{}), warnings

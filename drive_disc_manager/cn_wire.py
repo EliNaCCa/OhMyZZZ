@@ -35,6 +35,12 @@ CAPTURE = 'zzz-exporter-capture-'   # the exporter's capture folders, named zzz-
 # baseline; a copy in the reader folder adds versions and replaces ones it names. Command ids are written as
 # "0x0538" in the file, the way the documents write them.
 SCHEMA_FILE = 'wire_schemas.json'
+# The copy the plugin downloads from its own repository (cn_live.sync_tables), kept beside the player's own file so
+# that the download never overwrites what the player put there by hand.
+DOWNLOADED = 'wire_schemas.download.json'
+# Where new tables come from: the plugin's own public repository, the file that ships with each release. A table
+# committed there is what every player gets.
+SCHEMA_URL = 'https://raw.githubusercontent.com/EliNaCCa/OhMyZZZ/drive-disc-manager/drive_disc_manager/assets/wire_schemas.json'
 FORMAT = 'ohmyzzz-wire-schemas'
 F_KEYS = ('list', 'template', 'uid', 'locked', 'level', 'stars', 'marked', 'main', 'subs', 'roll', 'base', 'key')
 X_KEYS = ('uid', 'stars', 'level', 'template', 'key', 'base', 'roll')
@@ -43,12 +49,22 @@ REQUIRED_F = ('list', 'template', 'uid', 'locked', 'level', 'stars', 'main', 'su
 
 def _load_schema_file(path):
     """{version: table} out of one schema file. A malformed entry names its file and version rather than being skipped."""
-    document = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    return _load_schema_file_text(Path(path).read_text(encoding='utf-8-sig'), Path(path).name)
+
+
+def _load_schema_file_text(text, name):
+    """{version: table} out of the text of one schema file, checked whole before any of it is used. `name` is what
+    an error names: the file's name, or the name of the file a download is going to become."""
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        # Not JSON at all (an error page in place of the file): say which file, not "Expecting value: line 1".
+        raise ValueError(f'{name}: not readable as JSON ({exc})') from exc
     if not isinstance(document, dict) or document.get('format') != FORMAT or not isinstance(document.get('schemas'), dict):
-        raise ValueError(f'{Path(path).name}: not an {FORMAT} file')
+        raise ValueError(f'{name}: not an {FORMAT} file')
     tables = {}
     for version, raw in document['schemas'].items():
-        where = f'{Path(path).name} [{version}]'
+        where = f'{name} [{version}]'
         if not isinstance(raw, dict) or not isinstance(raw.get('cmd'), dict) or not isinstance(raw.get('f'), dict) or not isinstance(raw.get('x'), dict):
             raise ValueError(f'{where}: a table needs cmd, f and x')
         command = {}
@@ -71,15 +87,18 @@ def _load_schema_file(path):
 
 
 def load_schemas(extra=None):
-    """The tables of every game version this plugin can read: the shipped ones, then the ones in `extra` (a schema
-    file, or the folder holding one), which add versions and replace the ones they name."""
+    """The tables of every game version this plugin can read.
+
+    The shipped ones first. Then, when `extra` names more schema files or folders holding one (one, or several in
+    order): each adds versions and replaces the ones it names, so the LAST one named wins. A folder counts as its
+    `wire_schemas.json`. With no `extra` only the shipped tables are read.
+    """
     tables = _load_schema_file(SHIPPED)
-    if extra is None:
-        return tables
-    extra = Path(extra)
-    path = extra/SCHEMA_FILE if extra.is_dir() else extra
-    if path.is_file():
-        tables.update(_load_schema_file(path))
+    for place in (extra,) if isinstance(extra, (str, Path)) else (extra or ()):
+        place = Path(place)
+        path = place/SCHEMA_FILE if place.is_dir() else place
+        if path.is_file():
+            tables.update(_load_schema_file(path))
     return tables
 
 

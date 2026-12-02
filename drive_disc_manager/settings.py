@@ -1941,6 +1941,14 @@ class ManagerInterface(BaseInterface):
                 sync(root)
             except Exception as exc:
                 error = str(exc)
+            if not error:
+                # The tables that read the game's traffic come from the plugin's own repository. Updating them with
+                # the rules is what lets a new game version be read before a new release of the plugin.
+                from .cn_live import sync_tables
+                try:
+                    sync_tables(root)
+                except Exception as exc:
+                    error = f'规则已更新，对照表没有 · {exc}'
             try:
                 self.rules_finished.emit(root, error)
             except RuntimeError:
