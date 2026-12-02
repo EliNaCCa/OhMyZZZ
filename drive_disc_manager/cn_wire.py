@@ -23,27 +23,70 @@ changed during that capture, so neither could be seen.
 Other traffic nests a record-shaped field too (a status report every ten minutes, with field numbers in the
 thousands), so a disc is recognised by its whole shape, not by one field.
 """
+import json
 import struct
+from pathlib import Path
 
 HEAD, TAIL = b'\x01\x23\x45\x67', b'\x89\xab\xcd\xef'
 PAD_LEN = 4096
 CAPTURE = 'zzz-exporter-capture-'   # the exporter's capture folders, named zzz-exporter-capture-<time>
-# The wire format of one game version. `cmd` are command ids, `f` are field numbers, `x` are XOR constants.
-# None where a version has not shown it yet.
-SCHEMAS = {
-    '3.3': dict(
-        name='CNPRODWin3.3.0',
-        cmd=dict(inventory=0x06D0, report=0x0203),
-        f=dict(list=12, template=1, uid=9, locked=12, level=14, stars=7, marked=5, main=4, subs=8,
-               roll=6, base=11, key=15),
-        x=dict(uid=1216, stars=7223, level=15335, template=16056, key=11012, base=576, roll=8102)),
-    '3.4': dict(
-        name='CNPRODWin3.4.0',
-        cmd=dict(inventory=0x0538, report=None),
-        f=dict(list=8, template=3, uid=9, locked=5, level=4, stars=7, marked=None, main=15, subs=10,
-               roll=6, base=15, key=14),
-        x=dict(uid=9567, stars=1745, level=12619, template=12444, key=12470, base=3266, roll=14808)),
-}
+# The tables live in a data file, not here: a new game version is added by dropping a newer copy of that file
+# into the shared reader folder, without a new release of the plugin. The copy shipped with the plugin is the
+# baseline; a copy in the reader folder adds versions and replaces ones it names. Command ids are written as
+# "0x0538" in the file, the way the documents write them.
+SCHEMA_FILE = 'wire_schemas.json'
+FORMAT = 'ohmyzzz-wire-schemas'
+F_KEYS = ('list', 'template', 'uid', 'locked', 'level', 'stars', 'marked', 'main', 'subs', 'roll', 'base', 'key')
+X_KEYS = ('uid', 'stars', 'level', 'template', 'key', 'base', 'roll')
+REQUIRED_F = ('list', 'template', 'uid', 'locked', 'level', 'stars', 'main', 'subs', 'roll', 'base', 'key')
+
+
+def _load_schema_file(path):
+    """{version: table} out of one schema file. A malformed entry names its file and version rather than being skipped."""
+    document = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    if not isinstance(document, dict) or document.get('format') != FORMAT or not isinstance(document.get('schemas'), dict):
+        raise ValueError(f'{Path(path).name}: not an {FORMAT} file')
+    tables = {}
+    for version, raw in document['schemas'].items():
+        where = f'{Path(path).name} [{version}]'
+        if not isinstance(raw, dict) or not isinstance(raw.get('cmd'), dict) or not isinstance(raw.get('f'), dict) or not isinstance(raw.get('x'), dict):
+            raise ValueError(f'{where}: a table needs cmd, f and x')
+        command = {}
+        for role, value in raw['cmd'].items():
+            if value is None:
+                command[role] = None
+            elif isinstance(value, str) and value.lower().startswith('0x'):
+                command[role] = int(value, 16)
+            else:
+                command[role] = int(value)
+        f, x = dict(raw['f']), dict(raw['x'])
+        missing = [key for key in REQUIRED_F if f.get(key) is None] + [key for key in X_KEYS if key not in x]
+        if missing:
+            raise ValueError(f'{where}: missing {", ".join(missing)}')
+        for key in F_KEYS + X_KEYS:
+            if f.get(key) is not None and not isinstance(f.get(key), int):
+                raise ValueError(f'{where}: field {key} is not a number')
+        tables[version] = dict(name=str(raw.get('name', '')), cmd=command, f={key: f.get(key) for key in F_KEYS}, x={key: x[key] for key in X_KEYS})
+    return tables
+
+
+def load_schemas(extra=None):
+    """The tables of every game version this plugin can read: the shipped ones, then the ones in `extra` (a schema
+    file, or the folder holding one), which add versions and replace the ones they name."""
+    tables = _load_schema_file(SHIPPED)
+    if extra is None:
+        return tables
+    extra = Path(extra)
+    path = extra/SCHEMA_FILE if extra.is_dir() else extra
+    if path.is_file():
+        tables.update(_load_schema_file(path))
+    return tables
+
+
+# The tables the plugin was released with. A test or a tool points this at another file to stand in for a plugin
+# released before some version existed.
+SHIPPED = Path(__file__).parent/'assets'/SCHEMA_FILE
+SCHEMAS = load_schemas()
 DEFAULT = '3.3'
 
 # The names the plugin first read the wire under. Kept: the listener and the tests use them.

@@ -1,0 +1,67 @@
+{
+  "format": "ohmyzzz-wire-schemas",
+  "what": "How the game's traffic is written, one table per game version: command ids, field numbers and the constant every number is XORed with. Put a newer copy in plugin_data/drive_disc_manager/_reader/ to add a game version without changing the plugin's code.",
+  "schemas": {
+    "3.3": {
+      "name": "CNPRODWin3.3.0",
+      "cmd": {
+        "inventory": "0x06D0",
+        "report": "0x0203"
+      },
+      "f": {
+        "list": 12,
+        "template": 1,
+        "uid": 9,
+        "locked": 12,
+        "level": 14,
+        "stars": 7,
+        "marked": 5,
+        "main": 4,
+        "subs": 8,
+        "roll": 6,
+        "base": 11,
+        "key": 15
+      },
+      "x": {
+        "uid": 1216,
+        "stars": 7223,
+        "level": 15335,
+        "template": 16056,
+        "key": 11012,
+        "base": 576,
+        "roll": 8102
+      }
+    },
+    "3.4": {
+      "name": "CNPRODWin3.4.0",
+      "cmd": {
+        "inventory": "0x0538",
+        "report": null
+      },
+      "f": {
+        "list": 8,
+        "template": 3,
+        "uid": 9,
+        "locked": 5,
+        "level": 4,
+        "stars": 7,
+        "marked": null,
+        "main": 15,
+        "subs": 10,
+        "roll": 6,
+        "base": 15,
+        "key": 14
+      },
+      "x": {
+        "uid": 9567,
+        "stars": 1745,
+        "level": 12619,
+        "template": 12444,
+        "key": 12470,
+        "base": 3266,
+        "roll": 14808
+      }
+    }
+  },
+  "note": "Command ids are written in hexadecimal, field numbers and XOR constants in decimal. null means the game version has not shown it yet: never guess it."
+}

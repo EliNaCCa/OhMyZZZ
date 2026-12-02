@@ -19,6 +19,7 @@ What it does not know: who wears a disc. These messages carry no wearer; that st
 warehouse reading.
 """
 import json
+import struct
 import time
 from pathlib import Path
 
@@ -28,6 +29,81 @@ from .store import read, save
 
 STATE = 'cn-live-state.json'       # which login the listener follows and how far it has read
 EVENTS = 'cn-live-events.jsonl'    # one line per disc report, oldest first
+UNKNOWN = 'cn-unknown-version.json'   # a login of a game version that has no table yet: left for the table to be made
+
+
+def load_tables(root):
+    """Add the game versions whose tables were put in the shared reader folder since the plugin was released.
+
+    A new version is added by dropping a newer wire_schemas.json into plugin_data/drive_disc_manager/_reader/: no
+    new release, no code changed. The file is read every time the listener starts, so the copy the player put there
+    is used without restarting OneDragon. A malformed file is an error with its name in it: reading a login with
+    half a table would be worse than not reading it.
+    """
+    merged = cn_wire.load_schemas(root.parent/'_reader')
+    cn_wire.SCHEMAS.clear()
+    cn_wire.SCHEMAS.update(merged)
+    return sorted(merged)
+
+
+def unrecognised(plain):
+    """True when a decrypted message is a whole inventory of a game version that has no table yet.
+
+    It is an inventory by shape alone: one top-level field repeated for hundreds of discs, each value a small
+    protobuf record. With a table for its version cn_wire.sniff would have named it; so this is what a new game
+    version looks like on the day it ships.
+
+    What tells an inventory from every other long message of a login is HOW OFTEN the field repeats: measured on
+    the 3.4 login, 1367 times against at most 62 for any other (commands #3016, #1881, #1683 ...). How many
+    different shapes the records have tells nothing: a disc's fields are optional, so its 1367 records came in 5
+    shapes, and another message's 62 values came in 7.
+    """
+    try:
+        top = list(cn_wire.fields(plain))
+    except (ValueError, IndexError, struct.error):
+        return False
+    counts = {}
+    for number, wire, value in top:
+        if wire == 2:
+            counts[number] = counts.get(number, 0) + 1
+    if not counts:
+        return False
+    number, count = max(counts.items(), key=lambda item: item[1])
+    if count < 200:
+        return False
+    records = 0
+    for n, wire, value in top:
+        if n == number and wire == 2:
+            try:
+                if not value or len(list(cn_wire.fields(value))) < 2:
+                    return False
+            except (ValueError, IndexError, struct.error):
+                return False
+            records += 1
+    return records == count
+
+
+def disc_count(plain):
+    """How many discs an inventory message holds when no table can read it: how often its most repeated top-level
+    field appears. (The message carries a couple of other sub-messages: counting every one gave 1369 for 1367.)"""
+    counts = {}
+    for number, wire, value in cn_wire.fields(plain):
+        if wire == 2:
+            counts[number] = counts.get(number, 0) + 1
+    return max(counts.values(), default=0) if counts else 0
+
+
+def keep_sample(root, capture, plain, pad):
+    """Leave what is needed to work a new version's table out of this login, on this machine only.
+
+    The capture itself already stays in the account's folder: the decrypted messages carry things of the account
+    (a gacha-record link among them), so nothing of them is copied anywhere. What is written here is the way back
+    to it: which capture, how many discs, when, and the fact that its key is kept next to the captures.
+    """
+    _write(root/UNKNOWN, dict(capture=capture.name, discs=disc_count(plain), at=time.time(),
+                              key=f'{cn_pad.FOLDER}/session_xorpad_{capture.name}.bin',
+                              known_versions=sorted(cn_wire.SCHEMAS),
+                              note='游戏更新了，插件还没有这个版本的对照表。这次登录的数据留在本机的抓包目录里，只用于做出新版本的表。'))
 
 
 def capture_folders(root):
@@ -117,6 +193,30 @@ def login_inventory(capture, pad):
     schema, plain = best
     discs = cn_wire.inventory(plain, schema)
     return (discs, schema, plain) if discs else (None, None, None)
+
+
+def unknown_inventory(capture, pad):
+    """The plain text of a whole inventory of a game version that has no table yet, found in a capture under this
+    key, or None.
+
+    This is how a new game version shows up: the key is recovered as for any login (that does not depend on the
+    version), the inventory is there by its shape, and no table names it. Reading it needs a table that does not
+    exist yet (see load_tables).
+    """
+    best = None
+    for path in message_files(capture):
+        try:
+            cmd_id, body = cn_wire.envelope(path.read_bytes())
+        except (cn_wire.NotGameMessage, OSError):
+            continue
+        if len(body) < 8192:
+            continue
+        plain = cn_wire.decrypt(body, pad)
+        if cn_wire.sniff(plain):
+            return None          # a version the plugin knows: not this case
+        if unrecognised(plain) and (best is None or len(plain) > len(best)):
+            best = plain
+    return best
 
 
 def to_zood(discs):
@@ -215,23 +315,39 @@ class LoginFinder:
     A recovery takes a while, so it is not run over and over: a folder is tried once at a given size, and tried
     again only when more messages have arrived in it (the login was still coming in). It is not tried at all
     while the folder is still growing: recovering needs the whole of the login's traffic.
+
+    A login of a game version that has no table yet is told apart from a login that is not complete: its key is
+    recovered and kept (it is a good key, and making the new version's table needs it), its inventory is noted
+    in self.unknown, and the folder is not tried again until its table is put in place (load_tables).
     """
 
     def __init__(self):
         self.seen = {}           # capture folder name -> message files counted at the last look
         self.tried = {}          # capture folder name -> message files counted when a recovery was last run
+        self.unknown = {}        # capture folder name -> plain text of an inventory no table can read
 
     def find(self, capture):
         """(key, schema, discs) of the login a capture folder holds, or None while it holds none."""
+        if capture.name in self.unknown:
+            # The table may have been put in place since: look again with the key that is already kept.
+            if login_inventory(capture, self.unknown[capture.name][0])[0]:
+                del self.unknown[capture.name]
+            else:
+                return None
         pad = key_of(capture)
         if pad:
             discs, schema, _plain = login_inventory(capture, pad)
-            return (pad, schema, discs) if discs else None
+            if discs:
+                return pad, schema, discs
+            self._note_unknown(capture, pad)
+            return None
         pad = cn_pad.load(capture.parent, capture)
         if pad:
             discs, schema, _plain = login_inventory(capture, pad)
             if discs:
                 return pad, schema, discs
+            self._note_unknown(capture, pad)
+            return None
         # No key on disk. Count the folder: it is left alone while it is still growing, and a recovery is run
         # once per size, so a login still arriving is tried again when more of it has come.
         files = message_files(capture)
@@ -256,7 +372,18 @@ class LoginFinder:
         if discs:
             cn_pad.save(capture.parent, capture, pad)
             return pad, schema, discs
+        self._note_unknown(capture, pad)
         return None
+
+    def _note_unknown(self, capture, pad):
+        """A key in hand and no readable inventory: when the inventory is there all the same, it is a game version
+        without a table. Keep the key (making the table needs it) and remember the capture."""
+        plain = unknown_inventory(capture, pad)
+        if plain is None:
+            return
+        self.unknown[capture.name] = (pad, plain)
+        if cn_pad.load(capture.parent, capture) != pad:
+            cn_pad.save(capture.parent, capture, pad)
 
 
 def current(root, exe=None, capturing=lambda: False, finder=None):
@@ -278,20 +405,37 @@ def current(root, exe=None, capturing=lambda: False, finder=None):
     return None, None
 
 
-def follow(root, stop, *, on_login=None, on_report=None, exe=None, capturing=lambda: False, poll=0.5):
+def follow(root, stop, *, on_login=None, on_report=None, on_unknown=None, exe=None, capturing=lambda: False, poll=0.5):
     """As long as stop() is False: follow the latest login, apply its disc reports, keep the ZOOD file current.
 
     Restarts where it left off: a listener started again during a login picks up that login's capture and reads
     on from the first message it has not decoded. A login of a version the exporter does not know has no key of
     its own: the finder recovers one (cn_pad) and keeps it, so a listener started again reads it at once.
+
+    The tables of the game versions are loaded at the start (load_tables): a version whose table was put in the
+    shared reader folder is read without the plugin being released again. A login of a version that has no table
+    yet is a new game version: the key is recovered and kept, the way back to the capture is written on this
+    machine (keep_sample), on_unknown(capture name, discs) is called once, and the listener goes on waiting. When
+    the table is put in place the login is read without restarting the listener.
+
     `exe` and `capturing` let the exporter's own offline replay be used as well for a login it ran on but stopped
     before saving its key (see current).
     """
     root = Path(root)
+    versions = load_tables(root)
     live = LiveInventory()
     finder = LoginFinder()
+    told = set()
     while not stop():
         capture, pad = current(root, exe, capturing, finder)
+        for name, (unknown_pad, plain) in finder.unknown.items():
+            if name not in told:
+                told.add(name)
+                unknown_capture = next((c for c in capture_folders(root) if c.name == name), None)
+                if unknown_capture is not None:
+                    keep_sample(root, unknown_capture, plain, unknown_pad)
+                    if on_unknown:
+                        on_unknown(name, disc_count(plain))
         wrote = False
         if capture is not None and capture != live.capture:
             discs, schema, _plain = login_inventory(capture, pad)

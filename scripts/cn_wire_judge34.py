@@ -12,8 +12,8 @@ Not run by CI: the captures hold an account's traffic and stay on the player's m
 
     python scripts/cn_wire_judge34.py <repo> <3.4 login capture> <3.3 login capture>
 
-The 3.4 pad is read from `<captures>/recovered-pad/<capture name>.bin`, where cn_pad writes it. Prints counts
-and bands only: no key bytes, no game UID.
+The 3.4 pad is the one cn_pad kept for that capture (cn_pad.load). Prints counts and bands only: no key bytes,
+no game UID.
 """
 import collections
 import sys
@@ -22,11 +22,11 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding='utf-8')
 repo, cap34, cap33 = (Path(arg) for arg in sys.argv[1:4])
 sys.path.insert(0, str(repo))
-from drive_disc_manager import cn_live, cn_wire
+from drive_disc_manager import cn_live, cn_pad, cn_wire
 
 pad33 = cn_live.key_of(cap33)
-pad34 = (cap34.parent/'recovered-pad'/(cap34.name + '.bin')).read_bytes()
-assert pad33 and len(pad33) == cn_wire.PAD_LEN and len(pad34) == cn_wire.PAD_LEN
+pad34 = cn_pad.load(cap34.parent, cap34)
+assert pad33 and len(pad33) == cn_wire.PAD_LEN and pad34 and len(pad34) == cn_wire.PAD_LEN, 'a key of each login must be on disk'
 
 
 def candidates(capture, pad):
