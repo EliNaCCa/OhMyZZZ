@@ -26,6 +26,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.stdout.reconfigure(encoding='utf-8')
 repo = Path(sys.argv[1])
@@ -235,8 +236,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check('10 a call while nothing is running starts one again', game_data.sync_later() is True and download_done())
     check('10 a download that fails raises nothing and leaves the file as it was', game_data.set_name(34300) == '星之碑')
 
-    # 11. the stat names the plugin shows
-    from drive_disc_manager import purpose_editor, reserve_presets, stat_reading
+    # 11. the stat names the plugin shows. stat_reading is imported directly. The two editors are windows: their
+    # files start with "from PySide6 ...", which CI does not have, so the two UI packages are stood in for by
+    # modules whose every name is a dummy class. What is read below is still the editors' own tables.
+    from unittest.mock import MagicMock
+    from drive_disc_manager import stat_reading
+    with patch.dict(sys.modules, {'PySide6': MagicMock(), 'PySide6.QtCore': MagicMock(), 'PySide6.QtWidgets': MagicMock(),
+                                  'qfluentwidgets': MagicMock()}):
+        from drive_disc_manager import purpose_editor, reserve_presets
     (reader/'game-data.json').unlink()
     game_data._data = None
     old_main = {'hp_': '生命值百分比', 'atk_': '攻击力百分比', 'crit_': '暴击率', 'impact': '冲击力', 'fire_dmg_': '火属性伤害', 'wind_dmg_': '风属性伤害'}
