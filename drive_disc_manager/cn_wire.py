@@ -20,6 +20,16 @@ property of every one of them agrees.
 Still unknown for 3.4: the command of a disc report and the field of the discard mark. No disc was marked or
 changed during that capture, so neither could be seen.
 
+The 3.4 report command and the discard mark were measured live the same evening (2026-12-02, 17:56-18:21): with
+the exporter capturing, one disc was marked for discard and unmarked (two reports, 59 and 57 bytes), a disc was
+upgraded from +0 to +3 (one report, 337 bytes), and another disc was marked and then dismantled. Every report
+came on the command 0x0CD3 in the second of the click, with the disc's whole record nested under top-level field
+2, inner field 10. The record carried field 12 = 1 when the disc was marked and no field 12 when it was unmarked:
+so 12 is the discard mark. The upgrade report read level 3, stars 1, and the fourth sub property it unlocked
+(hp_ 300, one roll); the main property's base value did not change (46 before and after: the base is the amount
+of ONE roll, the level's bonus is not part of it). The dismantle itself sent no report carrying the disc: that
+a disc is gone is seen at the next login, as on 2026-11-30.
+
 Other traffic nests a record-shaped field too (a status report every ten minutes, with field numbers in the
 thousands), so a disc is recognised by its whole shape, not by one field.
 """
@@ -42,9 +52,12 @@ DOWNLOADED = 'wire_schemas.download.json'
 # committed there is what every player gets.
 SCHEMA_URL = 'https://raw.githubusercontent.com/EliNaCCa/OhMyZZZ/drive-disc-manager/drive_disc_manager/assets/wire_schemas.json'
 FORMAT = 'ohmyzzz-wire-schemas'
-F_KEYS = ('list', 'template', 'uid', 'locked', 'level', 'stars', 'marked', 'main', 'subs', 'roll', 'base', 'key')
+F_KEYS = ('list', 'template', 'uid', 'locked', 'level', 'stars', 'marked', 'main', 'subs', 'roll', 'base', 'key', 'report', 'record')
 X_KEYS = ('uid', 'stars', 'level', 'template', 'key', 'base', 'roll')
 REQUIRED_F = ('list', 'template', 'uid', 'locked', 'level', 'stars', 'main', 'subs', 'roll', 'base', 'key')
+# How a disc report is shaped, for tables written before `report` and `record` were part of it: 3.3 has always
+# been read as the record under top-level field 3, inner field 6. For any other version an old table means unknown.
+LEGACY_REPORT = {'3.3': dict(report=3, record=6)}
 
 
 def _load_schema_file(path):
@@ -79,6 +92,12 @@ def _load_schema_file_text(text, name):
         missing = [key for key in REQUIRED_F if f.get(key) is None] + [key for key in X_KEYS if key not in x]
         if missing:
             raise ValueError(f'{where}: missing {", ".join(missing)}')
+        for key in ('report', 'record'):
+            if key not in f:
+                f[key] = LEGACY_REPORT.get(version, {}).get(key)
+        if command.get('report') is not None and (f['report'] is None or f['record'] is None):
+            # Half a table: a report command with no way to find the disc in the report would read every report as empty.
+            raise ValueError(f'{where}: a report command needs the fields the report is shaped by ("report", "record")')
         for key in F_KEYS + X_KEYS:
             if f.get(key) is not None and not isinstance(f.get(key), int):
                 raise ValueError(f'{where}: field {key} is not a number')
@@ -261,17 +280,26 @@ def inventory(plain, schema=DEFAULT):
 
 
 def changes(cmd_id, plain, schema=DEFAULT):
-    """The drive discs a decrypted message reports the state of. [] for any other kind of message."""
+    """The drive discs a decrypted message reports the state of. [] for any other kind of message.
+
+    The report's shape is the table's: its body is a message under one top-level field (`report`), and the disc's
+    record is the field `record` inside that; a report may hold several of them. Measured live on 3.4
+    (2026-12-02): a report sent when a disc is marked holds the record and nothing else; one sent when a disc is
+    upgraded holds beside the record two short messages of the materials used, and a second top-level field with
+    what the upgrade returned. The same command carries the state of other things too (17 messages of it in the
+    first second of a login, none with a disc), so the record is still checked by its whole shape, as everywhere.
+    """
     s = SCHEMAS[schema] if isinstance(schema, str) else schema
-    if s['cmd']['report'] is None or cmd_id != s['cmd']['report'] or not is_message(plain):
+    f = s['f']
+    if s['cmd']['report'] is None or f['report'] is None or f['record'] is None or cmd_id != s['cmd']['report'] or not is_message(plain):
         return []
     found = []
     for number, wire, value in fields(plain):
-        if wire != 2:
+        if number != f['report'] or wire != 2:
             continue
         try:
             for inner_number, inner_wire, inner in fields(value):
-                if inner_wire == 2 and inner_number == 6:
+                if inner_number == f['record'] and inner_wire == 2:
                     one = disc(inner, s)
                     if one:
                         found.append(one)

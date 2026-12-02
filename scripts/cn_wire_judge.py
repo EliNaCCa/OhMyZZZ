@@ -26,6 +26,9 @@ repo, login, later = (Path(arg) for arg in sys.argv[1:4])
 equip_json = Path(sys.argv[4]) if len(sys.argv) > 4 else login/'extracted'/'commands'/'equip.json'
 sys.path.insert(0, str(repo))
 from drive_disc_manager import cn_export, cn_live, cn_wire
+# Judge the tables of THIS repository: a table lying on the machine (an old download, a test's leftovers)
+# must not sway what is read.
+cn_live.SHIPPED_ONLY = True
 
 pad = cn_live.key_of(login)
 assert pad and len(pad) == 4096, 'the login capture must carry exactly one session key'

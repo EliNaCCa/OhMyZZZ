@@ -21,6 +21,10 @@ sys.stdout.reconfigure(encoding='utf-8')
 repo, account, name = (Path(arg) if i < 2 else arg for i, arg in enumerate(sys.argv[1:4]))
 sys.path.insert(0, str(repo))
 from drive_disc_manager import cn_live, cn_pad, cn_wire
+# This judge's SUBJECT is the tables being merged in from the reader folder (a table put there is read at once), so
+# it does not set cn_live.SHIPPED_ONLY as the other judges do. It makes sure itself that nothing but its own
+# tables are in play: its account's reader folder is inside the temporary folder it created, and that folder's
+# parent is looked into nowhere. (A table lying in the system temp folder's _reader once reached a judge this way.)
 
 
 def section(title):
@@ -54,6 +58,29 @@ def run(root, polls, callbacks):
 
 
 true_key = cn_pad.load(account/'cn-captures', account/'cn-captures'/name)
+# Measured on the capture, not typed in: how many discs the login's inventory holds (what a listener that cannot read
+# the version counts by shape, and what the inventory reads once it can), and how many there are once every disc
+# report in the capture is applied (some discs arrive as reports right after the inventory).
+# Measured with THIS repository's tables: the real account's reader folder holds a downloaded table that may be
+# older than this one, and reading the real capture would merge it in. (That made "6 reports" measure as 0.)
+cn_live.SHIPPED_ONLY = True
+_, SCHEMA, _ = cn_live.login_inventory(account/'cn-captures'/name, true_key)
+assert SCHEMA, 'the repository must hold a table for this capture\'s version'
+_login_discs = cn_live.login_inventory(account/'cn-captures'/name, true_key)[0]
+AT_LOGIN = len(_login_discs)
+_report_cmd = cn_wire.SCHEMAS[SCHEMA]['cmd']['report']
+_reported_uids = set()
+for _path in cn_live.message_files(account/'cn-captures'/name):
+    try:
+        _cmd, _body = cn_wire.envelope(_path.read_bytes())
+    except cn_wire.NotGameMessage:
+        continue
+    if _body and _cmd == _report_cmd:
+        _reported_uids.update(d['uid'] for d in cn_wire.changes(_cmd, cn_wire.decrypt(_body, true_key), SCHEMA))
+AFTER = AT_LOGIN + len(_reported_uids - {d['uid'] for d in _login_discs})
+print(f'the capture holds {AT_LOGIN} discs at login and {len(_reported_uids)} reported discs; {AFTER} discs once the reports are applied')
+assert AT_LOGIN >= 1000 and _report_cmd is not None, (AT_LOGIN, SCHEMA)
+cn_live.SHIPPED_ONLY = False      # from here the judge's subject IS the merging of tables from the reader folder
 assert true_key, 'the true key of the capture must be on disk to compare against'
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)/'drive_disc_manager'/'1'
@@ -73,8 +100,8 @@ with tempfile.TemporaryDirectory() as tmp:
     print(f'   said "a version without a table": {len(unknowns)} time(s), {unknowns} discs')
     print(f'   the key it kept {"equals" if kept == true_key else "DIFFERS FROM"} the true one')
     print(f'   left on this machine: {cn_live.UNKNOWN} -> capture …{sample["capture"][-10:] if sample else None}, {sample["discs"] if sample else None} discs; known versions {sample["known_versions"] if sample else None}')
-    assert logins == [] and unknowns == [1367], (logins, unknowns)
-    assert kept == true_key and sample and sample['capture'] == name and sample['discs'] == 1367
+    assert logins == [] and unknowns == [AT_LOGIN], (logins, unknowns, AT_LOGIN)
+    assert kept == true_key and sample and sample['capture'] == name and sample['discs'] == AT_LOGIN
     assert sample['known_versions'] == ['3.3']
     assert len(recoveries) == 1, 'the key was recovered more than once for a version that has no table'
     # nothing of the capture is copied: the sample names the capture, that is all
@@ -106,16 +133,16 @@ with tempfile.TemporaryDirectory() as tmp:
     discs, schema, _plain = cn_live.login_inventory(root/'cn-captures'/name, true_key)
     print(f'   read straight away, no listener started: schema {schema}, {len(discs) if discs else 0} discs; '
           f'the plugin now knows {sorted(cn_wire.SCHEMAS)}')
-    assert schema == '3.4' and len(discs) == 1367
+    assert schema == SCHEMA and len(discs) == AT_LOGIN
     assert cn_live.unknown_inventory(root/'cn-captures'/name, true_key) is None, 'still taken for a version without a table'
     logins.clear()
     events = dict(on_login=lambda n, c: logins.append(c), on_unknown=lambda n, c: unknowns.append(c))
     live, polls, took = run(root, 12, events)
     print(f'   {polls} polls, {took:.1f} s; logins adopted: {logins}; schema {live.schema}; {len(live.discs)} discs')
-    assert logins == [1367] and live.schema == '3.4' and len(live.discs) == 1367
+    assert logins == [AT_LOGIN] and live.schema == SCHEMA and len(live.discs) == AFTER, (logins, live.schema, len(live.discs), AFTER)
     state = json.loads((root/cn_live.STATE).read_text('utf-8'))
     print(f'   the listener follows: login …{state["login"][-10:]}, schema {state["schema"]}, {state["discs"]} discs')
-    assert state['schema'] == '3.4' and state['discs'] == 1367
+    assert state['schema'] == SCHEMA and state['discs'] == AFTER
 
     section("4. a table file that is not one: said with the file's name, not read as if it were")
     (root.parent/'_reader'/cn_wire.SCHEMA_FILE).write_text('{"format": "something else"}', encoding='utf-8')

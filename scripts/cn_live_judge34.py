@@ -24,6 +24,9 @@ sys.stdout.reconfigure(encoding='utf-8')
 repo, cap34 = (Path(arg) for arg in sys.argv[1:3])
 sys.path.insert(0, str(repo))
 from drive_disc_manager import cn_export, cn_live, cn_pad, cn_wire
+# Judge the tables of THIS repository: a table lying on the machine (an old download, a test's leftovers)
+# must not sway what is read.
+cn_live.SHIPPED_ONLY = True
 
 
 def section(title):
@@ -54,6 +57,23 @@ true34 = cn_pad.load(cap34.parent, cap34)
 assert true34, 'the true key of the 3.4 capture must be on disk to compare against'
 files = cn_live.message_files(cap34)
 print(f'the 3.4 capture: {len(files)} message files')
+# What the capture holds, measured here rather than written down: the login's inventory is not the whole of what the
+# server sends for a login (on the morning capture six discs arrived as reports in the second after the inventory),
+# and the number changes from capture to capture. Nothing below is a number typed in.
+_login, _, _ = cn_live.login_inventory(cap34, true34)
+AT_LOGIN = len(_login)
+_report_cmd = cn_wire.SCHEMAS['3.4']['cmd']['report']
+_reported = []
+for _path in files:
+    try:
+        _cmd, _body = cn_wire.envelope(_path.read_bytes())
+    except cn_wire.NotGameMessage:
+        continue
+    if _body and _cmd == _report_cmd:
+        _reported += cn_wire.changes(_cmd, cn_wire.decrypt(_body, true34), '3.4')
+AFTER = AT_LOGIN + len({d['uid'] for d in _reported} - {d['uid'] for d in _login})
+print(f'   measured on it: {AT_LOGIN} discs at login; {len(_reported)} disc reports in it, {AFTER - AT_LOGIN} of them discs the inventory did not hold; so {AFTER} discs once the reports are applied')
+assert AT_LOGIN >= 1000, AT_LOGIN
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)/'1'
@@ -68,17 +88,18 @@ with tempfile.TemporaryDirectory() as tmp:
     print(f'   {polls} polls, {took:.0f} s; follows schema {live.schema} with {len(live.discs)} discs; '
           f'the key it kept {"equals" if kept == true34 else "DIFFERS FROM"} the true one')
     assert len(seen) == 1 and seen[0][0] == cap34.name, seen
-    assert live.schema == '3.4' and len(live.discs) == 1367, (live.schema, len(live.discs))
+    assert live.schema == '3.4' and len(live.discs) == AFTER, (live.schema, len(live.discs), AFTER)
+    assert live.reports == len(_reported), ('reports applied', live.reports, 'reports in the capture', len(_reported))
     assert kept == true34, 'the key the listener recovered is not the true one'
 
     section('2. what it wrote')
     state = json.loads((root/cn_live.STATE).read_text('utf-8'))
     print(f'   state file: login {state["login"][-10:]}, schema {state.get("schema")}, discs {state["discs"]}')
-    assert state['login'] == cap34.name and state.get('schema') == '3.4' and state['discs'] == 1367
+    assert state['login'] == cap34.name and state.get('schema') == '3.4' and state['discs'] == AFTER
     snapshot = cn_export.normalize(cn_live.to_zood(live.discs.values()))
     levels = collections.Counter(d['level'] for d in snapshot['discs'])
     print(f'   the inventory file under the plugin\'s own rules: {len(snapshot["discs"])} discs; by level {dict(sorted(levels.items()))}')
-    assert len(snapshot['discs']) == 1367
+    assert len(snapshot['discs']) == AFTER
 
     section('3. again, the key now on disk: the same login at once, nothing recovered anew')
     live2, seen2, polls2, took2 = run(root, 1)
@@ -114,6 +135,6 @@ with tempfile.TemporaryDirectory() as tmp:
     kept4 = cn_pad.load(root2/'cn-captures', cap34)
     print(f'   the rest arrived ({took4:.0f} s): login adopted {len(seen4)} time(s); schema {live4.schema}, {len(live4.discs)} discs; '
           f'the key kept {"equals" if kept4 == true34 else "DIFFERS FROM"} the true one')
-    assert len(seen4) == 1 and live4.schema == '3.4' and len(live4.discs) == 1367 and kept4 == true34
+    assert len(seen4) == 1 and live4.schema == '3.4' and len(live4.discs) == AFTER and kept4 == true34
 
 print('\nPASS judge: the listener finds the 3.4 login by itself, recovers its key and follows it')

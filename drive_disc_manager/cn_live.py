@@ -59,6 +59,9 @@ def _stamp(path):
     return (info.st_mtime_ns, info.st_size)
 
 
+SHIPPED_ONLY = False   # True: read with the tables this code ships with and no others (judges and tools set it)
+
+
 def load_tables(root):
     """Make the tables of every game version current: the shipped ones, the downloaded ones, the player's own.
 
@@ -78,11 +81,16 @@ def load_tables(root):
 
     A malformed file is an error with its name in it: reading a login with half a table would be worse than not
     reading it. A file that was malformed last time is tried again only when it changes.
+
+    With SHIPPED_ONLY set, places 2 and 3 are not looked at at all. A judge of the tables in this repository must
+    not be swayed by a table that happens to lie on the machine: on 2026-12-02 a judge whose account was a
+    temporary folder took that folder's PARENT for the reader folder, found an old table a test had left there,
+    and read the capture with that instead of the one being judged.
     """
     root = Path(root)
-    files = table_files(root)
-    state = (str(cn_wire.SHIPPED), _stamp(cn_wire.SHIPPED)) + tuple((str(f), _stamp(f)) for f in files)
-    key = str(files[0].parent)
+    files = () if SHIPPED_ONLY else table_files(root)
+    state = (str(cn_wire.SHIPPED), _stamp(cn_wire.SHIPPED), SHIPPED_ONLY) + tuple((str(f), _stamp(f)) for f in files)
+    key = str(files[0].parent) if files else '(shipped only)'
     if key in _loaded and _loaded[key] == state:
         return sorted(cn_wire.SCHEMAS)
     merged = cn_wire.load_schemas(files)

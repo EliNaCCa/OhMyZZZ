@@ -17,6 +17,9 @@ sys.stdout.reconfigure(encoding='utf-8')
 repo, cap33, cap34 = (Path(arg) for arg in sys.argv[1:4])
 sys.path.insert(0, str(repo))
 from drive_disc_manager import cn_live, cn_pad, cn_wire
+# Judge the tables of THIS repository: a table lying on the machine (an old download, a test's leftovers)
+# must not sway what is read.
+cn_live.SHIPPED_ONLY = True
 
 
 def bodies(capture):

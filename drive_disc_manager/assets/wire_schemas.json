@@ -20,7 +20,9 @@
         "subs": 8,
         "roll": 6,
         "base": 11,
-        "key": 15
+        "key": 15,
+        "record": 6,
+        "report": 3
       },
       "x": {
         "uid": 1216,
@@ -36,7 +38,7 @@
       "name": "CNPRODWin3.4.0",
       "cmd": {
         "inventory": "0x0538",
-        "report": null
+        "report": "0x0CD3"
       },
       "f": {
         "list": 8,
@@ -45,12 +47,14 @@
         "locked": 5,
         "level": 4,
         "stars": 7,
-        "marked": null,
+        "marked": 12,
         "main": 15,
         "subs": 10,
         "roll": 6,
         "base": 15,
-        "key": 14
+        "key": 14,
+        "record": 10,
+        "report": 2
       },
       "x": {
         "uid": 9567,

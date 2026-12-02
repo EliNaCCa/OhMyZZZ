@@ -33,6 +33,9 @@ repo, account, new_name, old_name = args.repo, args.account, args.new, args.old
 sys.stdout.reconfigure(encoding='utf-8')
 sys.path.insert(0, str(repo))
 from drive_disc_manager import cn_live, cn_pad, cn_wire
+# Judge the tables of THIS repository: a table lying on the machine (an old download, a test's leftovers)
+# must not sway what is read.
+cn_live.SHIPPED_ONLY = True
 
 caps = {'new': account/'cn-captures'/new_name, 'old': account/'cn-captures'/old_name}
 pads, versions, plains = {}, {}, {}

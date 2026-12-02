@@ -98,8 +98,14 @@ def inventory_message():
 
 
 def report_message(s, **disc):
-    """A disc report: the disc's record under field 3 > field 6."""
-    return message(s['cmd']['report'], encrypted(field(3, field(6, wire_disc(s, **disc)))))
+    """A disc report: the disc's record nested where this version's table says it is."""
+    return message(s['cmd']['report'], encrypted(nested_report(s, wire_disc(s, **disc))))
+
+
+def nested_report(s, record):
+    """The body of a disc report around one record, as this version writes it: under the top-level field `report`,
+    in the field `record` (3.3: 3 > 6; 3.4: 2 > 10)."""
+    return field(s['f']['report'], field(s['f']['record'], record))
 
 
 def encrypted(body):
@@ -162,7 +168,7 @@ def check(name):
         assert cn_wire.disc(marked_disc, s)['marked'] is True and cn_wire.disc(plain_disc, s)['marked'] is False
 
     # 3. A disc report: only where the schema knows the command.
-    record = encrypted(field(3, field(6, wire_disc(s, **one))))
+    record = encrypted(nested_report(s, wire_disc(s, **one)))
     if s['cmd']['report'] is None:
         for cmd in (cn_wire.SCHEMAS['3.3']['cmd']['report'], s['cmd']['inventory'], 0x0204):
             assert cn_wire.changes(cmd, open_message(message(cmd, record), s), s) == [], cmd
