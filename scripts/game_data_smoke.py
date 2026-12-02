@@ -16,6 +16,9 @@ What must hold:
   7. cn_equip.known_suits: the 26 with no download, the store's suits with one, the old spellings unchanged
   8. agents: filed by the name the store gives, found through roster.agent_id (a rule's full name)
   9. sync writes the file beside the tables and the schema file in the reader folder, and only there
+ 10. sync_later: returns at once, one download at a time, a failure raises nothing, the names change once it is done
+ 11. the stat names the plugin shows: the old ones with no store, the store's own with one, the keys never change
+ 12. an agent's name by the roster's identity key, for the agents the store names differently from the sheets
 
     python scripts/game_data_smoke.py <repo>
 """
@@ -141,10 +144,16 @@ with tempfile.TemporaryDirectory() as tmp:
     downloads = []
 
 
-    def fake_fetch(url, maximum):
-        downloads.append(url)
-        name = url.rsplit('/', 1)[1]
-        return json.dumps(store()[name], ensure_ascii=False).encode('utf-8')
+    def fetch_of(files):
+        """A fetch that answers with the four files given."""
+        def fake_fetch(url, maximum):
+            downloads.append(url)
+            name = url.rsplit('/', 1)[1]
+            return json.dumps(files[name], ensure_ascii=False).encode('utf-8')
+        return fake_fetch
+
+
+    fake_fetch = fetch_of(store())
 
 
     maintenance.fetch = fake_fetch
@@ -183,5 +192,90 @@ with tempfile.TemporaryDirectory() as tmp:
     check('8 an agent is found by its store name', game_data.agent_name('Soldier 11') == '「11号」')
     check('8 ... and through the rules\' own aliases', game_data.agent_name(roster.agent_id('Anby Demara')) == '安比' and game_data.agent_name(roster.agent_id('Soldier 11 (Harin)')) == '「11号」')
     check('8 an agent nobody knows is None', game_data.agent_name('Nobody') is None)
+
+    # 10. the background download: what the settings page and the start of a calculation call
+    import threading
+    from time import monotonic, sleep
+    game_data._data = None
+    gate, began = threading.Event(), threading.Event()
+
+    def slow_fetch(url, maximum):
+        began.set()
+        gate.wait(10)                                   # the download takes as long as this test holds it
+        return fake_fetch(url, maximum)
+
+    maintenance.fetch = slow_fetch
+    downloads.clear()
+    before = (reader/'game-data.json').read_bytes()      # what the previous download left; it must stay until this one is done
+    began_at = monotonic()
+    check('10 sync_later returns at once', game_data.sync_later() is True and monotonic() - began_at < 1 and began.wait(5))
+    check('10 ... while the download is still running', not gate.is_set() and (reader/'game-data.json').read_bytes() == before)
+    check('10 and a second call does not start a second download', game_data.sync_later() is False)
+    gate.set()
+
+
+    def download_done():
+        """True once the background thread has let go of the lock, i.e. the download is over (the lock is taken and
+        given straight back here, so that it is free again for what follows)."""
+        deadline = monotonic() + 10
+        while monotonic() < deadline:
+            if game_data._refreshing.acquire(blocking=False):
+                game_data._refreshing.release()
+                return True
+            sleep(.01)
+        return False
+
+
+    check('10 the download is over in the end and lets go of the lock', download_done())
+    check('10 the download read the store once', downloads == [game_data.STORE + name for name in game_data.FILES], downloads)
+    game_data._data = None
+    check('10 ... and the names are there afterwards', game_data.set_name(34300) == '星之碑' and game_data.updated() is not None)
+
+    maintenance.fetch = lambda url, maximum: (_ for _ in ()).throw(ValueError('offline'))       # noqa: E731
+    check('10 a call while nothing is running starts one again', game_data.sync_later() is True and download_done())
+    check('10 a download that fails raises nothing and leaves the file as it was', game_data.set_name(34300) == '星之碑')
+
+    # 11. the stat names the plugin shows
+    from drive_disc_manager import purpose_editor, reserve_presets, stat_reading
+    (reader/'game-data.json').unlink()
+    game_data._data = None
+    old_main = {'hp_': '生命值百分比', 'atk_': '攻击力百分比', 'crit_': '暴击率', 'impact': '冲击力', 'fire_dmg_': '火属性伤害', 'wind_dmg_': '风属性伤害'}
+    check('11 with no store: the names the plugin always showed', all(stat_reading.MAIN_STAT_NAMES[k] == v for k, v in old_main.items()),
+          {k: stat_reading.MAIN_STAT_NAMES[k] for k in old_main})
+    check('11 ... and format_stats the same', stat_reading.format_stats({'hp_': 24, 'atk': 19}) == '生命值百分比 24%、攻击力 19'
+          and stat_reading.format_stats({'fire_dmg_': 10}, signed=True) == '火属性伤害 +10%')
+    check('11 the keys offered to choose from do not depend on the store', list(stat_reading.MAIN_STAT_NAMES) == list(stat_reading.FALLBACK_STAT_KEYS)
+          and list(purpose_editor.SUBSTAT_NAMES) == list(purpose_editor.SUBSTAT_KEYS))
+    (reader/'game-data.json').write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')      # the store: 4 stats, 2 agents
+    game_data._data = None
+    check('11 with the store: a stat it names is named as the store names it (wind)', stat_reading.MAIN_STAT_NAMES['wind_dmg_'] == '风属性伤害加成'
+          and stat_reading.format_stats({'wind_dmg_': 30}) == '风属性伤害加成 30%')
+    check('11 ... and one it does not name keeps the plugin\'s name', stat_reading.MAIN_STAT_NAMES['fire_dmg_'] == '火属性伤害'
+          and stat_reading.MAIN_STAT_NAMES['lumiflux_dmg_'] == '流光伤害')
+    check('11 the three tables name a spelling alike', all(stat_reading.MAIN_STAT_NAMES[k] == reserve_presets.STAT_NAMES[k] == purpose_editor.SUBSTAT_NAMES[k]
+          for k in set(stat_reading.MAIN_STAT_NAMES) & set(reserve_presets.STAT_NAMES) & set(purpose_editor.SUBSTAT_NAMES)))
+    check('11 an unknown spelling is shown as it is, never blank', stat_reading.MAIN_STAT_NAMES['no_such_stat'] == 'no_such_stat'
+          and stat_reading.format_stats({'no_such_stat': 1}) == 'no_such_stat 1' and purpose_editor.SUBSTAT_NAMES.get('no_such_stat') == 'no_such_stat')
+    check('11 the flat stats are not renamed by a store that has no name for them', reserve_presets.STAT_NAMES['atk'] == '攻击力'
+          and purpose_editor.SUBSTAT_NAMES['pen'] == '穿透值', (reserve_presets.STAT_NAMES['atk'], purpose_editor.SUBSTAT_NAMES['pen']))
+
+    # 12. an agent's name by the roster's identity key. The store files "Soldier 0 Anby"; the sheets write
+    # "Anby: Soldier 0", and a player's saved lists hold the identity key of the latter.
+    (reader/'game-data.json').unlink()
+    forms = store(agents=[(1011, 'Avatar_Female_Size02_Anbi', 'Anby', '安比'), (1201, 'Avatar_Female_Soldier0', 'Soldier 0 Anby', '零号·安比'),
+                          (1301, 'Avatar_Male_Starlight', 'Starlight Billy', '星徽·比利'), (1401, 'Avatar_Female_Jane', 'Jane', '简')])
+    game_data._data = None
+    maintenance.fetch = fetch_of(forms)
+    downloads.clear()
+    game_data.sync()
+    check('12 the store does not have the sheets\' spelling of the alternate forms',
+          game_data.agent_name('Anby: Soldier 0') is None and game_data.agent_name('Billy - Starlight') is None and game_data.agent_name('Jane Doe') is None)
+    check('12 the identity key a player\'s list holds finds its agent', game_data.agent_name_of('anbysoldier0') == '零号·安比'
+          and game_data.agent_name_of('billystarlight') == '星徽·比利' and game_data.agent_name_of('janedoe') == '简')
+    check('12 ... and the roster gives exactly those keys for those sheets', roster.agent_id('Anby: Soldier 0') == 'anbysoldier0'
+          and roster.agent_id('Billy - Starlight') == 'billystarlight' and roster.agent_id('Jane Doe') == 'janedoe')
+    check('12 an agent the store files under the same name is found as itself', game_data.agent_name_of(roster.agent_id('Anby Demara')) == '安比')
+    check('12 one the store does not have is None, not a wrong name', game_data.agent_name_of('severianlowell') is None
+          and game_data.agent_name_of('nobody') is None)
 
 print('PASS game data')

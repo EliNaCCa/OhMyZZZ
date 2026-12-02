@@ -1950,15 +1950,12 @@ class ManagerInterface(BaseInterface):
                 except Exception as exc:
                     error = f'规则已更新，对照表没有 · {exc}'
             # The game's own names (which set, stat and agent an id is) come from a public store of the game's data;
-            # updating them with the rules is what names a new suit before a release of the plugin. A failure here
-            # is not reported: the names already on disk are used, and nothing a player does right now depends on
-            # having the newest ones.
+            # updating them with the rules is what names a new suit before a release of the plugin. It is fetched in
+            # the background and not waited for (it takes seconds): the names already on disk are used meanwhile,
+            # and a failure is not reported, because nothing a player does right now depends on the newest ones.
             from . import game_data
             game_data.attach(root)
-            try:
-                game_data.sync()
-            except Exception:
-                pass
+            game_data.sync_later()
             try:
                 self.rules_finished.emit(root, error)
             except RuntimeError:

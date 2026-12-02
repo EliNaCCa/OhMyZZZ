@@ -318,12 +318,12 @@ def smoke(home, tmp):
     save(account/'inventory.json', dict(old_inventory, discs=[d], audit=dict(game_total=1,exported=1,delta=0)))
     widget.reload()
     started, proceed = Event(), Event()
-    def delay_first(root, wiki, refresh, reuse_allocations):
+    def delay_first(root, wiki, **options):
         snap = rule_snapshot(root, refresh=False)
         if not started.is_set():
             started.set()
             assert proceed.wait(5)
-        return actual_preview(root, wiki, snapshot=snap, reuse_allocations=reuse_allocations)
+        return actual_preview(root, wiki, snapshot=snap, **options)
     def finish_preview():
         proceed.set()
         deadline = monotonic()+5

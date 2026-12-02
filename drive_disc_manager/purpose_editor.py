@@ -1,14 +1,15 @@
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
                                QLabel, QLineEdit, QVBoxLayout)
 
+from . import game_data
 from .reserve_policy import DEFAULT_STATS
 
 
-SUBSTAT_NAMES = {
-    'crit_':'暴击率', 'crit_dmg_':'暴击伤害', 'anomProf':'异常精通', 'pen':'穿透值',
-    'atk_':'攻击力百分比', 'atk':'攻击力', 'hp_':'生命值百分比', 'hp':'生命值',
-    'def_':'防御力百分比', 'def':'防御力',
-}
+# The sub stats a purpose can rank, in the order they are listed in the editor: the same ten as before. Each is
+# shown under the name the game's data gives it.
+SUBSTAT_KEYS = ('crit_', 'crit_dmg_', 'anomProf', 'pen', 'atk_', 'atk', 'hp_', 'hp', 'def_', 'def')
+FLAT_STAT_NAMES = {'atk': '攻击力', 'hp': '生命值', 'def': '防御力'}
+SUBSTAT_NAMES = game_data.StatNames(fixed=FLAT_STAT_NAMES, keys=SUBSTAT_KEYS)
 
 
 def ranking_label(purpose, stats):

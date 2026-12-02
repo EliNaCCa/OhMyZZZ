@@ -5,15 +5,19 @@ from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import ComboBox, BodyLabel, PushButton
 
 from .disc_detail_page import fill, table
-from .main_rule_editor import NAMES
+from . import game_data
 from .purpose_editor import ranking_label
 from .quota_editor import amount
 from .reserve_policy import matching_rules, normalized_rule, rule_selectors, rule_stats
+from .stat_reading import MAIN_STAT_NAMES
 from .store import equipment_keys
 from .subscriptions import SLOT_MAIN
 
 
-STAT_NAMES = {**NAMES, 'hp':'生命值', 'atk':'攻击力', 'def':'防御力'}
+# The names of the main stats, for showing and for the list offered when no slot is chosen: the same spellings as
+# before, with the three flat ones added; each is named as the game's data names it.
+FLAT_STAT_NAMES = {'hp': '生命值', 'atk': '攻击力', 'def': '防御力'}
+STAT_NAMES = game_data.StatNames(fixed=FLAT_STAT_NAMES, keys=[*MAIN_STAT_NAMES, *FLAT_STAT_NAMES])
 
 
 def scope_name(scope, names):

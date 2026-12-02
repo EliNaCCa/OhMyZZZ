@@ -13,6 +13,7 @@ def identifier(value):
 
 # Sheet labels describe distinct agents, including alternate forms of Billy and Anby.
 # Join only a whole known name or alias, never a first-name substring.
+# The keys are the identity keys a player's saved lists hold (futureAgents / excludedAgents): they do not change.
 _NAMES = {
     'Alice': ['Alice Thymefield'], 'Anby': ['Anby Demara'], 'Anby: Soldier 0': ['Soldier 0 - Anby'],
     'Anton': ['Anton Ivanov'], 'Ben': ['Ben Bigger'], 'Billy': ['Billy Kid'],
@@ -148,11 +149,25 @@ def roster_catalog(z, fields, cfg, wiki, known_owned=()):
     for key in future | excluded:
         if key not in entries:
             entry(key)
+    # An agent the scanner's dictionary and the host's roster do not name in Chinese yet is still named by the
+    # game's own data (a new agent on the day it ships). Only what is still shown in English is replaced: a
+    # Chinese name from elsewhere is kept.
+    from . import game_data
+    for item in entries.values():
+        if _has_chinese(item['label']):
+            continue
+        offered = game_data.agent_name_of(item['key'])
+        if offered:
+            item['label'] = offered
     for key, item in entries.items():
         item['future'] = key in future
         item['excluded'] = key in excluded
         item['selected'] = item['future'] or (cfg.get('includeOwned', True) and item['owned'] and key not in excluded)
     return sorted(entries.values(), key=lambda i:(not i['selected'], not i['owned'], i['name'].casefold()))
+
+
+def _has_chinese(text):
+    return any('一' <= char <= '鿿' for char in str(text))
 
 
 _MAIN = {identifier(key):value for key,value in STATS.items()}

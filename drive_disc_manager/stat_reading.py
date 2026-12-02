@@ -3,13 +3,17 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from . import game_data
 
-MAIN_STAT_NAMES = {'hp_':'生命值百分比', 'atk_':'攻击力百分比', 'def_':'防御力百分比',
-                   'crit_':'暴击率', 'crit_dmg_':'暴击伤害', 'anomProf':'异常精通', 'pen_':'穿透率',
-                   'impact':'冲击力', 'energyRegen_':'能量自动回复', 'anomMas_':'异常掌控',
-                   'physical_dmg_':'物理伤害', 'fire_dmg_':'火属性伤害', 'ice_dmg_':'冰属性伤害',
-                   'electric_dmg_':'电属性伤害', 'ether_dmg_':'以太伤害', 'wind_dmg_':'风属性伤害',
-                   'lumiflux_dmg_':'流光伤害'}
+# The stat spellings this plugin names for a main stat, in the order they were listed before the names came from
+# the game's data: the keys of MAIN_STAT_NAMES are these and only these, so that what is offered to choose from
+# does not change when the game's data brings a stat this plugin has not dealt with yet.
+FALLBACK_STAT_KEYS = ('hp_', 'atk_', 'def_', 'crit_', 'crit_dmg_', 'anomProf', 'pen_', 'impact', 'energyRegen_',
+                      'anomMas_', 'physical_dmg_', 'fire_dmg_', 'ice_dmg_', 'electric_dmg_', 'ether_dmg_', 'wind_dmg_',
+                      'lumiflux_dmg_')
+
+
+MAIN_STAT_NAMES = game_data.StatNames(keys=FALLBACK_STAT_KEYS)
 
 
 def compact(text):
@@ -17,14 +21,11 @@ def compact(text):
 
 
 def format_stats(items, *, signed=False):
-    labels = {'hp':'生命值','atk':'攻击力','def':'防御力','crit':'暴击率','crit_dmg':'暴击伤害',
-              'anomProf':'异常精通','anomMas':'异常掌控','impact':'冲击力','energyRegen':'能量自动回复',
-              'pen':'穿透值','pen_':'穿透率','physical_dmg':'物理伤害','ice_dmg':'冰属性伤害',
-              'fire_dmg':'火属性伤害','electric_dmg':'电属性伤害','ether_dmg':'以太伤害',
-              'wind_dmg':'风属性伤害','lumiflux_dmg':'流光伤害'}
+    # Every dict that reaches this is a disc's observedValues, keyed by the plugin's own spellings ("crit_",
+    # "atk"): the spellings MAIN_STAT_NAMES is keyed by, named as the game's data names them.
     parts = []
     for key, value in items.items():
-        label = labels.get(key) or labels.get(key.rstrip('_'), key)
+        label = MAIN_STAT_NAMES.get(key, key)
         unit = '%' if key.endswith('_') or key == 'impact' else ''
         amount = f'{value:+g}' if signed else f'{value:g}'
         parts.append(f'{label} {amount}{unit}')

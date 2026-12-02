@@ -9,9 +9,11 @@ The interface:
     attach(account_folder)   tell this module where the player's files are (once per process; the shared folder
                             next to the accounts is where the game data lives)
     sync()                  download the store; the only thing here that reads the network
+    sync_later()            the same in the background, returning at once (what the plugin calls)
     set_name(suit_id)       the official Chinese name of a suit, or None when the store on this machine lacks it
     stat_name(stat_id)      the same for a stat
     agent_name(english)     the same for an agent, by its English name as the store spells it ("Anby", "Soldier 11")
+    agent_name_of(key)      the same by the roster's identity key (roster.agent_id of any of an agent's names)
     suit_spelling(suit_id)  the English spelling of a suit the way the published rules spell it, or None
     spellings()             {suit id: that spelling} for every suit named on this machine
     updated()              when the store was last downloaded here, or None if never
@@ -39,8 +41,10 @@ Two things here are not simply copied from the store, and why:
     (roster.agent_id does it with the rules' own alias table); this module only files each agent under its store
     name, folded the same way roster.identifier folds a name, so that agent_name(roster.agent_id(x)) works.
 """
+import collections.abc
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -178,9 +182,89 @@ def set_name(suit_id):
 
 
 def stat_name(stat_id):
-    """The official Chinese name of a stat, or None."""
+    """The official Chinese name of a stat by the id the game sends, or None."""
     data = _tables()
     return data['stats'].get(str(int(stat_id))) if data else None
+
+
+# The stat names shown in the plugin when the store has not been downloaded: what it showed before this module
+# existed. Thirteen of them are the official names already; the six elemental bonuses were shown short
+# ("火属性伤害", where the game says "火属性伤害加成"). Lumiflux the store does not have at all (2026-12-02).
+# "pen" (a sub stat) and the flat hp / atk / def were shown by the editors' own tables, under these names.
+FALLBACK_STAT_NAMES = {'hp_': '生命值百分比', 'atk_': '攻击力百分比', 'def_': '防御力百分比',
+                       'crit_': '暴击率', 'crit_dmg_': '暴击伤害', 'anomProf': '异常精通', 'pen_': '穿透率', 'pen': '穿透值',
+                       'impact': '冲击力', 'energyRegen_': '能量自动回复', 'anomMas_': '异常掌控',
+                       'physical_dmg_': '物理伤害', 'fire_dmg_': '火属性伤害', 'ice_dmg_': '冰属性伤害',
+                       'electric_dmg_': '电属性伤害', 'ether_dmg_': '以太伤害', 'wind_dmg_': '风属性伤害',
+                       'lumiflux_dmg_': '流光伤害',
+                       'hp': '生命值', 'atk': '攻击力', 'def': '防御力'}
+
+
+def stat_labels():
+    """{the spelling the plugin uses for a stat ("crit_", "fire_dmg_"): its Chinese name}, for every spelling
+    the game's traffic carries and the store names; the spellings the store does not name keep the name the
+    plugin has always shown. With no store on this machine: exactly the names the plugin showed before."""
+    labels = dict(FALLBACK_STAT_NAMES)
+    data = _tables()
+    if data:
+        from . import cn_wire
+        for stat_id, spelling in cn_wire.PROPERTIES.items():
+            name = data['stats'].get(str(stat_id))
+            if name:
+                labels[spelling] = name
+    return labels
+
+
+def stat_label(key):
+    """The Chinese name of a stat for showing, by the spelling the plugin uses ("crit_", "fire_dmg_").
+    A spelling nothing names comes back as it is, so that it is never shown as blank."""
+    return stat_labels().get(key, key)
+
+
+class StatNames(collections.abc.Mapping):
+    """A read-only table of stat names that asks for them when read, with a few fixed names added.
+
+    It reads like the dict it stands in for (.get, [key], in, items), and names what its `keys` name and no
+    more: the keys are fixed so that whatever is offered to choose from does not change with the store, only
+    the names shown for them. (In the plugin, such a table is both looked up for a name and iterated to offer
+    a choice.) A key that is not one of its keys is named by the store if the store names its spelling, else
+    by itself.
+    """
+
+    def __init__(self, fixed=None, keys=None):
+        self._fixed = dict(fixed or {})
+        self._keys = None if keys is None else tuple(keys)
+
+    def _merged(self):
+        names = dict(self._fixed)
+        if self._keys is None:
+            names.update(stat_labels())
+            return names
+        # the order of the keys given, so that a list built from it keeps its order
+        return {key: self._fixed.get(key) or stat_labels().get(key, key) for key in self._keys}
+
+    def __getitem__(self, key):
+        if key in self._fixed:
+            return self._fixed[key]
+        return stat_label(key)
+
+    def __iter__(self):
+        return iter(self._merged())
+
+    def __len__(self):
+        return len(self._merged())
+
+    def __contains__(self, key):
+        return key in self._merged()
+
+    def keys(self):
+        return self._merged().keys()
+
+    def items(self):
+        return self._merged().items()
+
+    def values(self):
+        return self._merged().values()
 
 
 def agent_name(english):
@@ -188,6 +272,28 @@ def agent_name(english):
     or None. A rule's full name ("Anby Demara") is the rules' business: pass it through roster.agent_id first."""
     data = _tables()
     return data['agents'].get(fold(english)) if data else None
+
+
+# The store files an agent under its own English name; the roster files it under the name a sheet uses, which is
+# not always the same word. These are the ones where they differ, measured against the store of 2026-12-02:
+# identity key in the roster -> every English name the store may have for that agent (the newest first).
+AGENT_STORE_NAMES = {
+    'anbysoldier0': ('Soldier 0 Anby', 'Anby: Soldier 0', 'Soldier 0 - Anby'),
+    'billystarlight': ('Starlight Billy', 'Billy - Starlight', 'Starlight - Billy Kid'),
+    'janedoe': ('Jane', 'Jane Doe'),
+    'severian': ('Severian Lowell', 'Severian'),
+    'severianlowell': ('Severian Lowell', 'Severian'),
+}
+
+
+def agent_name_of(key):
+    """The official Chinese name of an agent by the roster's identity key (roster.agent_id of any of its names),
+    or None when the store on this machine does not have it."""
+    for english in AGENT_STORE_NAMES.get(fold(key), (key,)):
+        name = agent_name(english)
+        if name:
+            return name
+    return None
 
 
 def updated():
@@ -219,3 +325,29 @@ def sync():
     global _data
     _data = data
     return len(data['suits']), len(data['stats']), len(data['agents'])
+
+
+_refreshing = threading.Lock()
+
+
+def sync_later():
+    """Download the store in the background and return at once: True when this call started a download, False when
+    one was already running.
+
+    The store is four files and takes seconds (measured 2026-12-02: 7.7 s on a fair line); nothing a player does
+    right now depends on having the newest of it, so it must not hold up updating the rules or starting a
+    calculation. Whatever is on disk is used meanwhile. A failure is not reported: the next update tries again.
+    """
+    from threading import Thread
+    if not _refreshing.acquire(blocking=False):
+        return False
+
+    def run():
+        try:
+            sync()
+        except Exception:
+            pass
+        finally:
+            _refreshing.release()
+    Thread(target=run, name='OhMyZZZ game data', daemon=True).start()
+    return True
