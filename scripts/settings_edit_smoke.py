@@ -482,7 +482,7 @@ def check_cross_screen(example):
         position = 0 if delta < 0 else position + advance
     def click(point):
         nonlocal selected
-        selected = position + (point.y-319)//174*9 + (point.x-167)//135
+        selected = position + (point.y-275)//174*9 + (point.x-167)//135
         return True
     def read_card(*_, **_options):
         reads.append(selected)

@@ -78,6 +78,7 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False):
             # A standard scroll advances up to three rows. Near the bottom it can advance less.
             starts = [0] if not discs else [i for i in range(start+COLUMNS, start+STEP+1, COLUMNS)
                                             if i < len(discs) and i <= last_start]
+            first_screen = not discs
             seen = []
             for row, line in enumerate(rows[:ROWS]):
                 for col, point in enumerate(line[:COLUMNS]):
@@ -86,14 +87,14 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False):
                             or abs(point.x - (167 + 135*col)) >= 20
                             or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points)):
                         break
-                    if not grid.ctx.controller.click(point):
+                    center = Point(167 + 135*col, 275 + 174*row if first_screen else point.y - 44)
+                    if not grid.ctx.controller.click(center):
                         raise ValueError('没能选中当前盘位')
                     grid.ctx.controller.mouse_move(Point(40, 182))
                     sleep(.35)
                     grid._stable_screenshot()
                     try:
                         options = {'require_controls': False} if exact else {}
-                        center = Point(167 + 135*col, point.y - 44)
                         disc = read_selected(scanner, total, guard, target=center, **options)
                     except ValueError as exc:
                         raise ValueError(f'已核对 {len(discs)} 张 · {exc}') from exc
