@@ -6,6 +6,29 @@ from .drive_disc_manager_const import APP_ID
 from .store import account_folder, config
 
 
+def network_week(timestamp, offset):
+    from datetime import datetime, timedelta, timezone
+
+    day = datetime.fromtimestamp(timestamp, timezone(timedelta(hours=offset))).strftime('%Y%m%d')
+    return get_sunday_dt(day)
+
+
+def calibrated_logins(root, week):
+    from .store import read
+
+    state = read(root/'cn-calibration.json', {})
+    return state.get('logins', []) if state.get('week') == week else []
+
+
+def record_calibration(root, login, offset):
+    from .store import save
+
+    week = network_week(login['started'], offset)
+    logins = calibrated_logins(root, week)
+    if login['login'] not in logins:
+        save(root/'cn-calibration.json', dict(week=week, logins=[*logins, login['login']]))
+
+
 class ManagerRunRecord(AppRunRecord):
     def __init__(self, ctx, account):
         self.root = account_folder(ctx, account)

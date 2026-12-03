@@ -26,12 +26,27 @@ def smoke(home, sample):
         replay_recent_window(observed)
     with TemporaryDirectory() as directory:
         root = Path(directory)/'1'
-        cfg = dict(config(root), inventorySource='cn_export', auto_sync=False, applyMarkers=True)
+        cfg = dict(config(root), inventorySource='cn_export', auto_sync=False, applyMarkers=True, includeOwned=False,
+                   reserve=0, reserve_rules=[dict(purpose='混合用途', count=1, stats=['anomProf', 'crit_dmg_', 'pen'])])
         save(root/'config.json', cfg)
         src = sample.parent
         for file in ('rules.json', 'owned-agents.json'):
             if (src/file).is_file():
                 save(root/file, read(src/file))
+        from drive_disc_manager.store import equipment_key, equipment_keys, equipment_names
+        from drive_disc_manager.manager_app import wiki_path
+        names = equipment_names(read(wiki_path(), {}))
+        rules = read(root/'rules.json', {})
+        fields = rules.setdefault('fields', {})
+        first = discs[0]
+        suit = equipment_key(first['setKey'], names, equipment_keys(names))
+        fields[f'matrix/{suit}/{first["slotKey"]}'] = [first['mainStatKey']]
+        from drive_disc_manager.roster import agent_id
+        cfg['futureAgents'] = [agent_id('Astra Yao')]
+        fields['build/Astra Yao/sets4'] = ['MoonlightLullaby']
+        fields['build/Astra Yao/slot5'] = ['ATK']
+        save(root/'config.json', cfg)
+        save(root/'rules.json', rules)
         # Replay one real same-slot peer from the saved scan, not the entire bag.
         past = read(src/'scan-observations.json')
         peer = next(d for d in past['rows'] if d['setKey'] == discs[0]['setKey'] and
@@ -99,7 +114,7 @@ def smoke(home, sample):
             with (patch('drive_disc_manager.scan_marks.capture_marks', return_value=nullcontext(None)),
                   patch('drive_disc_manager.scan_observations.save_interrupted_scan')):
                 mismatch = manager.manage_inventory()
-                assert f'游戏仓库有 {total} 张，国服导出有 1 张' in mismatch and front.call_count == 3, mismatch
+                assert f'游戏仓库有 {total} 张' in mismatch and '本轮库存有 1 张' in mismatch and front.call_count == 3, mismatch
                 assert grid.execute.call_count == 0 and not (root/'inventory.json').exists()
                 from datetime import datetime
                 cn = read(root/'cn-inventory.json')
@@ -112,7 +127,10 @@ def smoke(home, sample):
                     assert '已记录' not in manager.manage_inventory()
                 assert front.call_count == 3 and (root/'recent-discs.json').read_bytes() == before
                 ctx.ocr.run_ocr.return_value = {'驱动仓库 [ 1 / 2000 ]':[NS(confidence=.99)]}
-                assert manager.manage_inventory() == '正常进入逐盘核对'
+                with (patch('drive_disc_manager.upgrade.pending_trial', return_value={'uid':'101'}),
+                      patch('drive_disc_manager.warehouse.enter_warehouse', return_value=1)):
+                    matching = manager.manage_inventory()
+                assert matching == '正常进入逐盘核对', matching
                 assert grid.execute.call_count == 1 and not (root/'inventory.json').exists()
         ctx.run_context.is_context_running = False
         ctx.run_context.is_context_stop = True
@@ -138,8 +156,8 @@ def smoke(home, sample):
         page.recent_result.trigger()
         table.itemActivated.emit(table.item(2, 0))
         assert page.tabs.currentWidget() is page.detail and '月光骑士颂' in page.detail.title.text()
-        assert ('不建议试强化' in page.detail.title.text() and '耀嘉音推荐攻击力百分比' in page.detail.summary.toPlainText()), (page.detail.title.text(), page.detail.summary.toPlainText())
-        assert any(key == 'build/Astra Yao/slot5' for key, _, _ in page.detail.uses)
+        assert '不建议试强化' in page.detail.title.text(), page.detail.title.text()
+        assert ('build/Astra Yao/slot5', '耀嘉音', '主属性不符') in page.detail.uses, page.detail.uses
         with patch.object(page, 'edit_quota', return_value=None) as edit:
             page.detail.quota.click()
             edit.assert_called_once_with(dict(set='MoonlightLullaby', slot='5', main='def_'), '通用')
@@ -169,6 +187,57 @@ def smoke(home, sample):
         assert table.isHidden() and table.rowCount() == 0
         print('PASS missing/offline reader, stale CN count before grid, pending trial, matching count enters grid, saved rows in UI')
         print([(r['name'],r['slot'],r['suggestion']) for r in saved['rows']])
+        manager.round_success = str
+        check_weekly(manager, root, cfg, sample_disc)
+
+
+def check_weekly(manager, root, cfg, disc):
+    from datetime import datetime, timezone
+    from drive_disc_manager import cn_reader
+    from drive_disc_manager.frequency import calibrated_logins, network_week
+    from drive_disc_manager.store import save
+
+    ctx = manager.ctx
+    ctx.current_instance_idx = 1
+    ctx.run_context.is_context_running = True
+    ctx.game_account_config = NS(game_refresh_hour_offset=4)
+    cfg = dict(cfg, applyMarkers=False, networkWeeklyLimit=1)
+    save(root/'config.json', cfg)
+    now = datetime(2026, 12, 6, 19, 59, tzinfo=timezone.utc).timestamp()
+    week = network_week(now, 4)
+    assert week != network_week(now+60, 4)
+
+    def supply(login, started):
+        path = (root/login/'inventory.json').resolve()
+        save(path, dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=[disc],
+                        loginInventory=dict(account=root.name, login=login, started=started)))
+        save(root.parent/'_reader'/cn_reader.STATE, dict(account=root.name, started=started, currentFile=str(path)))
+
+    supply('first', now-1)
+    with (patch('time.time', return_value=now),
+          patch('drive_disc_manager.warehouse.enter_warehouse', return_value=2) as warehouse,
+          patch('drive_disc_manager.recent_discs.daily_read', return_value=3)):
+        assert '游戏仓库 2 张' in manager.manage_inventory()
+        assert calibrated_logins(root, week) == []
+        warehouse.return_value = 1
+        assert '本轮库存 1 张' in manager.manage_inventory()
+        supply('second', now)
+        assert '日常增量读取' in manager.manage_inventory()
+        save(root/'config.json', dict(cfg, networkWeeklyLimit=2))
+        assert '本轮库存 1 张' in manager.manage_inventory()
+        assert calibrated_logins(root, week) == ['first', 'second']
+    with (patch('time.time', return_value=now+60),
+          patch('drive_disc_manager.warehouse.enter_warehouse', return_value=1),
+          patch('drive_disc_manager.recent_discs.daily_read', return_value=3)):
+        assert '等待本周登录库存' in manager.manage_inventory()
+        supply('next-week', now+60)
+        save(root/'config.json', dict(cfg, networkWeeklyLimit=0))
+        assert '日常增量读取' in manager.manage_inventory()
+        save(root/'config.json', cfg)
+        assert '本轮库存 1 张' in manager.manage_inventory()
+        assert calibrated_logins(root, network_week(now+60, 4)) == ['next-week']
+    print('PASS CN weekly quota, failed verification, daily fallback, disabled and rollover')
+
 
 
 def replay_recent_window(record):

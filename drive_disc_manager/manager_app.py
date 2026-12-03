@@ -63,7 +63,31 @@ class ManagerApp(ZApplication):
             align_source(self.ctx, self.root)
             pinned = rule_snapshot(self.root, refresh=not interactive)
             cfg = pinned[0]
-            if scan_only and request.get('currentInventory'):
+            current_requested = scan_only and request.get('currentInventory')
+            weekly = False
+            if not interactive and cfg['inventorySource'] == 'cn_export' and cfg['run_scanner']:
+                from .cn_reader import current_status, saved
+                candidate, reason = current_status(self.root)
+                inventory = read(self.root/'cn-inventory.json', {})
+                saved_login = inventory.get('verifiedLogin')
+                if candidate is not None or saved_login:
+                    from time import time
+                    from .frequency import calibrated_logins, network_week
+
+                    offset = self.ctx.game_account_config.game_refresh_hour_offset
+                    week = network_week(time(), offset)
+                    logins = calibrated_logins(self.root, week)
+                    due = len(logins) < cfg['networkWeeklyLimit']
+                    already_counted = (saved_login and str(candidate) == inventory.get('exportFile')
+                                       and saved_login['login'] in logins)
+                    weekly = bool(due and candidate and not reason and candidate.is_file()
+                                  and network_week(saved(self.root)['started'], offset) == week and not already_counted)
+                    if not weekly and not (cfg['applyMarkers'] or cfg['autoUpgrade']):
+                        from .recent_discs import daily_read
+                        count = daily_read(self, pinned, wiki_path())
+                        status = (reason or '等待本周登录库存，请先打开读取器再登录') if due else '日常增量读取'
+                        return self.round_success(f'{status} · 已读最近 {count} 张盘')
+            if current_requested or weekly:
                 if cfg['inventorySource'] != 'cn_export':
                     return self.round_fail('读取方式已切换，请重新读取')
                 from .cn_export import refresh
@@ -79,16 +103,26 @@ class ManagerApp(ZApplication):
                     return self.round_fail(reason)
                 scanner = self.ctx.run_context.get_application('inventory_scan', self.account, 'one_dragon')
                 scanner._ensure_screen_areas()
-                count = enter_warehouse(scanner, self.guard_game)
+                def guard_current():
+                    if interactive:
+                        self.guard_game()
+                    elif (self.ctx.current_instance_idx != self.account or not self.ctx.run_context.is_context_running
+                          or not self.ctx.controller.game_win.is_win_active):
+                        raise ValueError('任务已停止、账号或游戏窗口已变化')
+
+                count = enter_warehouse(scanner, guard_current)
                 from .recent_discs import verify_new_discs
                 from .store import equipment_names
                 wiki = wiki_path()
                 dictionary = read(wiki, {})
                 names = equipment_names(dictionary) | cfg.get('aliases', {})
-                refresh(self.root, self.guard_game, path=path, game_count=count,
+                refresh(self.root, guard_current, path=path, game_count=count,
                         showcase_uid=cfg.get('showcaseUid', ''), wiki=dictionary,
-                        verify_new=lambda before, after: verify_new_discs(scanner, self.guard_game, before, after, names))
+                        verify_new=lambda before, after: verify_new_discs(scanner, guard_current, before, after, names))
                 preview(self.root, wiki, snapshot=pinned, triage_only=True)
+                from .frequency import record_calibration
+                record_calibration(self.root, read(self.root/'cn-inventory.json')['verifiedLogin'],
+                                   self.ctx.game_account_config.game_refresh_hour_offset)
                 return self.round_success(f'本轮库存 {count} 张 · 预览已保存')
             if self.group == MANUAL_GROUP:
                 from .store import digest

@@ -215,8 +215,14 @@ class ManagerInterface(BaseInterface):
         self.reader_help = self.button(bar, '读取器说明', self.open_reader_guide)
         bar.addStretch()
         bar = QHBoxLayout(); box.addLayout(bar); self.limits = {}
-        for key, title in [('dailyLimit','每天最多'), ('weeklyLimit','每周最多')]:
-            bar.addWidget(BodyLabel(title)); spin = SpinBox(); spin.setRange(1,99); spin.setSuffix(' 次'); bar.addWidget(spin)
+        for key, title in [('dailyLimit','任务每天最多'), ('weeklyLimit','任务每周最多'),
+                           ('networkWeeklyLimit','国服校准每周最多')]:
+            label = BodyLabel(title); bar.addWidget(label)
+            spin = SpinBox(); spin.setRange(0 if key == 'networkWeeklyLimit' else 1,99)
+            spin.setSuffix(' 次'); bar.addWidget(spin)
+            if key == 'networkWeeklyLimit':
+                self.cn_weekly_limit_label = label
+                spin.setToolTip('设为 0 时关闭任务中的每周校准。')
             spin.valueChanged.connect(lambda value,k=key:self.invoke(lambda:self.set_limit(k,value)))
             self.limits[key] = spin
         bar.addStretch()
@@ -694,6 +700,8 @@ class ManagerInterface(BaseInterface):
         self.reader_open.setEnabled(self.cfg['inventorySource'] != 'cn_export' or self.preview_job is None)
         source = self.cfg['inventorySource']
         cn_export = source == 'cn_export'
+        self.cn_weekly_limit_label.setVisible(cn_export)
+        self.limits['networkWeeklyLimit'].setVisible(cn_export)
         self.order_action.setVisible(cn_export)
         self.export_folder.setVisible(cn_export)
         self.export_folder.setEnabled(self.preview_job is None)
