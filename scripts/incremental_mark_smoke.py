@@ -107,6 +107,37 @@ def smoke(home, sample, root):
         pair = next(k for k,v in groups.items() if v == ['1001'])
         groups[pair].append('9999')
         assert delta.find_readings(cn, names, groups, {'1001','9999'}, []) == {}
+        # A weekly calibration writes a new file. Its verified login continues the checkpoint, disc by disc.
+        from time import time
+        from drive_disc_manager.cn_reader import STATE
+        mark_checkpoint = read(root/delta.FILE)
+        facts = mark_checkpoint['facts']
+        assert facts['1001']['disc']['markState'] == 'unmarked', facts['1001']['disc']
+        weekly = (root/'cn-reading'/'week'/'inventory.json').resolve()
+        save(root.parent/'_reader'/STATE, dict(account=root.name, started=time(), currentFile=str(weekly)))
+        added = read(sample)['discs'][5]
+        rows = [dict(r, markKnown=True) for r in raws]
+        rows[2] = dict(rows[2], lock=not rows[2]['lock'])
+        rows.append(dict({k:added[k] for k in ('level','rarity','slotKey','mainStatKey','substats')},
+                         id='1006', setKey='TheSkyAblaze', lock=False, trash=False, location=''))
+        save(weekly, dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=rows,
+                          loginInventory=dict(account=root.name, started=time(), login='week')))
+        refresh(root, lambda:None, path=weekly, game_count=6)
+        rotated = read(root/'cn-inventory.json')
+        assert delta.continued(root, mark_checkpoint, rotated) == facts
+        weekly_plan = preview(root, refresh=False)
+        _, wanted = delta.worklist(rotated, weekly_plan, facts, names, None)
+        assert {'1003', '1006'} <= wanted and '1001' not in wanted, wanted
+        # The new file reads the game's own discard mark: a mark the checkpoint did not see is read again.
+        marked = dict(rotated, discs=[dict(d, markState='marked', trash=True) if d['id'] == '1001' else d
+                                      for d in rotated['discs']])
+        assert delta.worklist(marked, weekly_plan, facts, names, None)[1] == wanted | {'1001'}
+        # A verified login with no unchanged disc, or another file without a verified login, starts over.
+        assert delta.continued(root, mark_checkpoint, dict(rotated, discs=rotated['discs'][-1:])) is None
+        other = root/'elsewhere'/'zzz-drives-zood-v1.json'
+        save(other, dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=raws))
+        refresh(root, lambda:None, path=other)
+        assert delta.continued(root, mark_checkpoint, read(root/'cn-inventory.json')) is None
 
 
 if __name__ == '__main__':
@@ -116,4 +147,5 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
         smoke(args.home, args.sample, Path(temp)/'1')
-    print('PASS daily CN delta, early stop after two locks, native manual discard, stale export, unchanged inventory and lookalike')
+    print('PASS daily CN delta, early stop after two locks, native manual discard, stale export, unchanged inventory, lookalike '
+          'and weekly file rotation')

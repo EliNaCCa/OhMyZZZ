@@ -21,6 +21,32 @@ def intent(row):
                    row.get('manualUnlock'), row.get('manualKeep')])
 
 
+def attributes(disc):
+    # Legacy suit spellings give another digest: such a disc is read again, never inherited.
+    return digest([fingerprint(disc), disc.get('location'), disc.get('observedValues')])
+
+
+def continued(root, baseline, exported):
+    """The checkpoint facts this export may build on, or None for a first pass.
+
+    A weekly calibration writes each login to its own file. That file continues the checkpoint only
+    when the warehouse verified it for this account after the checkpoint, and some disc is unchanged.
+    worklist still compares every disc on its own."""
+    facts = baseline.get('facts')
+    if baseline.get('version') != 1 or baseline.get('account') != root.name or not facts:
+        return None
+    if baseline.get('file') == exported['exportFile']:
+        return facts
+    login = exported.get('verifiedLogin')
+    if (not isinstance(login, dict) or login.get('account') != root.name
+            or type(login.get('started')) not in (int, float) or login['started'] * 1e9 <= baseline['finished']
+            or exported['exportWrittenNs'] <= baseline['finished']):
+        return None
+    if not any(facts.get(d['id'], {}).get('attributes') == attributes(d) for d in exported['discs']):
+        return None
+    return facts
+
+
 def check_file(exported):
     from .cn_export import same_export
     path = Path(exported['exportFile'])
@@ -61,7 +87,7 @@ def checkpoint(root, exported, planned, view, report, marker):
         if uid in equipped or (disc.get('location') and disc['location'] in wearers):
             facts[uid]['recheckWearer'] = True
     for disc in exported['discs']:
-        facts[disc['id']]['attributes'] = digest([fingerprint(disc), disc.get('location'), disc.get('observedValues')])
+        facts[disc['id']]['attributes'] = attributes(disc)
     record = dict(version=1, account=root.name, file=exported['exportFile'],
                   stamp=exported['exportWrittenNs'], finished=time_ns(), facts=facts)
     if view['audit'].get('incremental'):
@@ -94,9 +120,10 @@ def worklist(exported, planned, previous, names, native, *, first_pass=False):
             if needs_first_read(disc, plans[uid], native):
                 dirty.add(uid)
             continue
-        attributes = digest([fingerprint(disc), disc.get('location'), disc.get('observedValues')])
-        if (old.get('attributes') != attributes or old.get('recheckWearer') or old.get('goal') != intent(plans[uid])
-                or old['disc'].get('lock') != disc['lock']):
+        # A file that reads the game's discard mark outranks the last observation when they differ.
+        mark = disc.get('markState', 'unknown')
+        if (old.get('attributes') != attributes(disc) or old.get('recheckWearer') or old.get('goal') != intent(plans[uid])
+                or old['disc'].get('lock') != disc['lock'] or mark not in ('unknown', old['disc'].get('markState'))):
             dirty.add(uid)
     return groups, dirty
 
@@ -156,13 +183,14 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
     from time import time
 
     baseline = read(app.root/FILE, {})
-    first_pass = (baseline.get('version') != 1 or baseline.get('file') != exported['exportFile']
-                  or baseline.get('account') != app.root.name or not baseline.get('facts'))
+    previous = continued(app.root, baseline, exported)
+    first_pass = previous is None
     started = time()
     observe_native(app.root, app.account, native_run(Path(os_utils.get_work_dir()), app.account), started)
     prior_batch = read(app.root/'dismantle-result.json', {})
     if needs_review(prior_batch):
-        if first_pass:
+        # A batch taken against an earlier file is audited only by a full read.
+        if first_pass or baseline['file'] != exported['exportFile']:
             return None
         if prior_batch.get('afterInventory') and not prior_batch.get('firstUidObservation'):
             raise ValueError('请在「库存记录」核对上次拆解')
@@ -178,7 +206,7 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
     names = equipment_names(dictionary) | cfg.get('aliases', {})
     upcoming = following_native(app.ctx, app.account, app.group)
     native = upcoming[0] if upcoming else None
-    previous = {} if first_pass else baseline['facts']
+    previous = previous or {}
     groups, dirty = worklist(exported, planned, previous, names, native, first_pass=first_pass)
     pending = pending_trial(app.root)
     if pending:

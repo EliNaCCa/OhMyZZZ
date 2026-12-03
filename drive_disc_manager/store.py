@@ -111,25 +111,35 @@ def equipment_key(raw, names, reverse):
     return key if key != raw or key in names else reverse.get(raw.strip(), raw)
 
 
-def pin_keys(disc, names, reverse, fp):
-    """Canonical saved pin first, then exact spellings used by older readers."""
+def pin_keys(disc, names, reverse, fp, *, unique):
+    """The keys a disc's pins and marker history are filed under: the canonical suit spelling first (where a new
+    pin goes), then the spellings older readers wrote (the raw one, the name without punctuation, the Chinese
+    title). Another spelling identifies the disc only when no other disc of the inventory shares its canonical
+    identity (`unique`); otherwise only the disc's own fingerprint does."""
+    if not unique:
+        return [fp]
     raw = disc['setKey']
     key = equipment_key(raw, names, reverse)
     label = names.get(key)
-    spellings = [key, raw]
+    spellings = [key, raw, ''.join(c for c in key if c.isalnum())]
     if isinstance(label, str):
         label = label.strip()
         if label not in names and reverse.get(label) == key:
             spellings.append(label)
-    return [fp if name == raw else fingerprint(dict(disc, setKey=name)) for name in dict.fromkeys(spellings)]
+    return [fp if name == raw else fingerprint(dict(disc, setKey=name)) for name in dict.fromkeys(spellings) if name]
+
+
+def saved_keys(row):
+    """The keys a planned row's pins and marker history are filed under."""
+    return row.get('pinKeys') or [row['fp']]
 
 
 def is_pinned(row, pins):
-    return any(key in pins for key in (row.get('pinKeys') or (row['fp'],)))
+    return any(key in pins for key in saved_keys(row))
 
 
 def toggle_pin(row, pins):
-    keys = row.get('pinKeys') or [row['fp']]
+    keys = saved_keys(row)
     saved = set(pins)
     return sorted(saved.difference(keys) if is_pinned(row, saved) else saved | {keys[0]})
 

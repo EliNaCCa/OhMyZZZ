@@ -8,7 +8,7 @@ from .inventory_comparison import attribute_key, match_export
 from .reserve_policy import development, matching_rules, normalized_rule, upgrade_advice
 from .stat_reading import checked_values, format_stats
 from .potential import verdict
-from .store import config, digest, equipment_keys, fingerprint, read, save
+from .store import config, digest, equipment_keys, fingerprint, read, save, saved_keys
 from .trial_history import RECEIPT, submit_trial
 
 
@@ -106,11 +106,11 @@ def finalize(root, receipt, after, *, copy_verified=False):
             moves[old_fp] = new_fp
             save(root/'dismantle-preview.json', batch)
     history = read(root/'markers.json', {})
-    from .marks import owns_spare
-    entry = history.get(old_fp, {})
+    from .marks import marker_record, owns_spare, refile
+    held, entry = marker_record(history, saved_keys(receipt['row']), receipt.get('uid'))
     if (owns_spare(entry, before['observedValues'], uid=receipt.get('uid')) and new_fp not in history
             and not duplicate):
-        history[new_fp] = dict(history.pop(old_fp), spareLock=dict(entry['spareLock'], values=after['observedValues']))
+        refile(history, held, new_fp, dict(entry, spareLock=dict(entry['spareLock'], values=after['observedValues'])))
         save(root/'markers.json', history)
     advice = after_advice(receipt['row'], after, receipt['limits'], receipt['names'])
     reason = verdict(after['level'], rolls(after), receipt['row'].get('upgradeFloor', ()))
@@ -255,7 +255,7 @@ def apply_reading(row, receipt, cfg, names):
 def select_disc(scanner, total, guard, targets, root):
     from .disc_probe import read_selected
     from .equip_targets import warehouse_observations
-    from .marks import owns_spare
+    from .marks import marker_for, owns_spare
     history = read(root/'markers.json', {})
     def confirm(sample):
         row = targets.get(fingerprint(sample))
@@ -265,7 +265,8 @@ def select_disc(scanner, total, guard, targets, root):
         if (not bag_disc(before) or fingerprint(before) != row['fp'] or before['observedValues'] != row['observedValues']
                 or before['lockState'] != sample['lockState']):
             return None
-        managed = owns_spare(history.get(row['fp'], {}), before['observedValues'], uid=row.get('exportUid'))
+        managed = owns_spare(marker_for(history, saved_keys(row), row.get('exportUid')), before['observedValues'],
+                             uid=row.get('exportUid'))
         if before['lockState'] == 'locked' and not managed:
             return None
         if before['lockState'] == 'unlocked' and (managed or row.get('scannedLock') == 'locked'):
@@ -475,15 +476,16 @@ def mark_outgrown(app, scanner, report, row, receipt, guard, batch_id):
     note = receipt['note']
     # Update the one selected piece and use the existing marker's fresh detail checks.
     from .live import Marker
-    from .marks import owns_spare
+    from .marks import marker_for, owns_spare
     from .salvage_audit import disc_shape
     after = receipt['after']
     fp = fingerprint(after)
-    entry = read(app.root/'markers.json', {}).get(fp, {})
+    entry = marker_for(read(app.root/'markers.json', {}), [fp], row.get('exportUid'))
     managed = owns_spare(entry, after['observedValues'], uid=row.get('exportUid'))
     if after['lockState'] == 'locked' and not managed:
         return note
-    revised = dict(row, fp=fp, level=after['level'], rolls=rolls(after), observedValues=after['observedValues'],
+    # finalize filed the upgraded disc's marker under its new fingerprint.
+    revised = dict(row, fp=fp, pinKeys=[fp], level=after['level'], rolls=rolls(after), observedValues=after['observedValues'],
                    reasons=[], review=[], decision='弃置候选', managedSpareLock=managed, outgrown=True)
     updated = dict(report, discs=[revised if r is row else r for r in report['discs']])
     marker = Marker(app, scanner, updated)

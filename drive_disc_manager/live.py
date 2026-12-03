@@ -9,8 +9,8 @@ import cv2
 from one_dragon.base.geometry.point import Point
 from one_dragon.utils import cv2_utils
 from .warehouse import enter_warehouse, warehouse_header
-from .store import digest, fingerprint, read, save, config
-from .marks import mark_action, marker_for, owns_spare
+from .store import digest, fingerprint, read, save, config, saved_keys
+from .marks import mark_action, marker_for, marker_record, owns_spare, refile
 from .scan_marks import mark_hint, observed_header, parse_disc_panel, read_controls
 from .stat_reading import measure
 from .task_order import marker_conflict
@@ -117,7 +117,9 @@ class Marker:
             entry['values'] = self.rows[fp]['observedValues']
         if spare:
             entry['spareLock'] = dict(origin='verified-spare-lock-v1', values=self.rows[fp]['observedValues'])
-        self.history[fp] = entry
+        held, current = marker_record(self.history, saved_keys(self.rows[fp]), self.rows[fp].get('exportUid'))
+        # The disc's record under an older spelling becomes this one; records that disagree stay for review.
+        refile(self.history, () if 'conflict' in current else held, fp, entry)
         save(self.root/'markers.json',self.history)
 
     def change(self, mode, detail, state, spare=False):
@@ -143,8 +145,10 @@ class Marker:
         fp, lock, mark, equipped = detail
         if lock in ('locked', 'unlocked'):
             self.confirmed_locks[fp] = lock == 'locked'
-        entry = marker_for(self.history, fp, row.get('exportUid'))
+        entry = marker_for(self.history, saved_keys(row), row.get('exportUid'))
         history = entry.get('state')
+        if 'conflict' in entry:
+            raise ValueError('这张盘不同读法的标记记录不一致，请先复核')
         if history == 'pending':
             raise ValueError('上次确认附近中断，需要现场对账')
         action = mark_action(mark, history, mode == 'mark')

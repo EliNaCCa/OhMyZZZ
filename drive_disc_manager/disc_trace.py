@@ -86,7 +86,8 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
     original = disc if 'substats' in disc else dict(disc, mainStatKey=row['main'],
                     substats=[dict(key=key, upgrades=n) for key, n in rolls.items()])
     if fingerprint(original) == row['fp']:
-        row['pinKeys'] = pin_keys(original, names, reverse, row['fp'])
+        # One observation with no inventory to count copies: the trace only explains a pin, it acts on nothing.
+        row['pinKeys'] = pin_keys(original, names, reverse, row['fp'], unique=True)
     if is_pinned(row, cfg['pins']):
         reasons.append('手动保护')
     if 'ownerState' in disc:

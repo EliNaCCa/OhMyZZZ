@@ -82,9 +82,9 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             if key and key != raw:
                 reader_owners[raw] = key
         ds = [dict(d, location=reader_owners[d['location']]) if d.get('location') in reader_owners else d for d in ds]
-    from .marks import marker_for, owns_spare, receipts_by_uid, scanned_identities
+    from .marks import marker_for, owns_spare, scanned_identities, uid_index
     history = history or {}
-    uid_receipts = receipts_by_uid(history) if stats_only else {}
+    by_uid = uid_index(history)
     keys, counts = scanned_identities(ds, names)
     reverse = equipment_keys(names)
     def set_key(disc):
@@ -213,27 +213,27 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             why.append(('角色展柜 · ' if d.get('ownerSource') == 'showcase' else '已装备 · ') + label)
         values = checked_values(d, base)
         uid = d['id'] if stats_only else d.get('exportUid')
-        entry = marker_for(history, fp, uid)
-        receipt = uid_receipts.get(uid, {}) if stats_only else entry
-        if stats_only and receipt:
-            entry = receipt  # Preserve the player's later manual unlock or mark reversal across translations.
+        saved = pin_keys(d, names, reverse, fp, unique=counts[fp] == 1)
+        # One record per physical disc, under the spelling of any reader and, with an export UID, any fingerprint.
+        entry = marker_for(history, saved, uid, by_uid)
+        states = set(entry.get('conflict') or (entry.get('state'),))
         has_spare_receipt = (counts[fp] == 1 and d.get('lockState') == 'locked' and d.get('lock') is True
-                             and owns_spare(receipt, values, uid=uid))
+                             and owns_spare(entry, values, uid=uid))
         # The CN export can establish a lock's origin for ranking. Only game
         # controls can authorize its release, through a separate inspection plan.
         managed = has_spare_receipt and (stats_only or (d.get('markState') == 'unmarked' and d.get('trash') is False))
         if d.get('lock') is True and not managed:
             why.append('游戏内已锁定')
-        manual_unlock = entry.get('state') == 'manual-unlock'
+        manual_unlock = 'manual-unlock' in states
         if manual_unlock:
             why.append('手动解锁后保留')
-        if entry.get('state') == 'manual-keep':
+        if 'manual-keep' in states:
             why.append('手动撤销弃置后保留')
         if cfg['protect15'] and d['level']==15:
             why.append('满级盘（+15）')
         row = dict(fp=fp, id=d['id'], set=set_key(d), slot=str(d['slotKey']), main=d['mainStatKey'],
                    level=d['level'], location=d.get('location',''), rolls={s['key']:1+s['upgrades']-base for s in d['substats']}, reasons=why, recommendations=[], explanation=[], review=[], ruleUses=[])
-        row['pinKeys'] = pin_keys(d, names, reverse, fp)
+        row['pinKeys'] = saved
         if stats_only or z.get('source') == 'OhMyZZZ CN':
             row['exportUid'] = d['id']
             row['pinKeys'].insert(0, 'cn-uid/' + d['id'])
@@ -259,9 +259,11 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         row['scannedLock'] = d.get('lockState', 'unknown')
         row['managedSpareLock'] = managed
         row['manualUnlock'] = manual_unlock
-        row['manualKeep'] = entry.get('state') == 'manual-keep'
-        if entry.get('state') in ('released', 'pending'):
+        row['manualKeep'] = 'manual-keep' in states
+        if states & {'released', 'pending'}:
             row['review'].append('上轮标记操作等待现场对账')
+        if 'conflict' in entry:
+            row['review'].append('不同读法的标记记录不一致，留待复核')
         if managed:
             row['explanation'].append('锁定来源 · OhMyZZZ 备用名额')
         if 'observedValues' in d and not row['observedValues']:
