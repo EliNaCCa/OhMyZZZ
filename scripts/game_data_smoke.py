@@ -9,20 +9,25 @@ What must hold. The rule behind all of it: the game's names have ONE source, the
 writes out a name, and what the plugin does write is only how other parties spell things (keys, corrections).
 
   1. the tables come out of four well-formed files: every id -> its Chinese name; the tail is gone
-  2. the key of a suit is its English name in rules_style, for every suit but RULES_KEYS; each entry of
-     RULES_KEYS is a real exception, and no two suits share a key
+  2. the key of a suit is its identity: the shipped keys (assets/suit_keys.json) key the 32 suits the plugin was
+     released with; each is the suit's English name at most cased or punctuated another way; no two fold alike
   3. no table of the game's names is left in the module
-  4. never attached: nothing is named and nothing is invented (a disc is Unknown, a stat is its spelling)
-  5. attached but nothing downloaded: the same. Names are not carried in the plugin.
+  4. never attached: nothing is named and nothing is invented (a stat is its spelling), but every shipped suit is
+     keyed with no network; a disc of a suit beyond them is Unknown; both keep their suit id
+  5. attached but nothing downloaded: the same. Names are not carried in the plugin; keys are.
   6. a store that is not one, or is an old revision (no wind): refused whole, the file on disk untouched
   7. one source, so every path gives the same: the inventory, the showcase reader, the names the page shows
-  8. RULES_KEYS wins over an older copy of the store; the exporter's spellings are turned into real keys;
+  8. the shipped keys win over an older copy of the store; anyone's spelling of a suit is turned into its key;
      account_folder is the one place an account folder is worked out, and it attaches; agents by name
   9. sync writes the file beside the tables and the schema file in the reader folder, and only there
  10. sync_later: returns at once, one download at a time, a failure raises nothing, the names change once it is done
  11. the stat names the plugin shows are the store's; the keys offered to choose from never change
  12. an agent's name by the roster's identity key, for the agents the store names differently from the sheets
  13. a name the host's roster spells wrong is shown as a player read it off the game screen; only the display
+ 14. identity across downloads: a suit keeps its key through a rename and after the store drops it; a newer suit
+     is keyed once; a key that folds onto another is refused whole; a file another process writes is seen at
+     once; a file that is not game data names nothing and keys the shipped suits; sync_later(if_stale=True)
+     waits a day after a good download and RETRY after a failed one, a player's click does not wait
 
     python scripts/game_data_smoke.py <repo>
 """
@@ -94,32 +99,26 @@ check('1 the invisible tail of a name is gone', data['suits']['33700'] == '雪�
 check('1 every key is a string (as it is once saved)', all(isinstance(k, str) for t in game_data.TABLES for k in data[t]))
 check('1 hp% and flat hp are two names', data['stats']['11102'] == '生命值百分比' and data['stats']['11103'] == '生命值')
 
-# 2. the key of a suit. It is the suit's English name run through rules_style; RULES_KEYS holds exactly the suits
-#    for which that would NOT be the rules' spelling (the rules keep a sign or write a small word in lower case).
+# 2. the key of a suit is its identity. The shipped keys key every suit the plugin was released with, so that a
+#    disc of any of them is keyed on a first start with no network, and keep what saved inventories hold.
 in_store = {sid for sid, _, _ in SUITS}
-plain = in_store - set(game_data.RULES_KEYS)
-exceptions = in_store & set(game_data.RULES_KEYS)
-check(f'2 the key of a suit is its English name in rules_style, for every suit but the exceptions ({len(plain)})',
-      all(data['suits_en'][str(sid)] == game_data.rules_style(en) for sid, en, _ in SUITS if sid in plain),
-      [(sid, en, data['suits_en'][str(sid)]) for sid, en, _ in SUITS if sid in plain and data['suits_en'][str(sid)] != game_data.rules_style(en)])
-check(f'2 ...and each of the {len(exceptions)} exceptions in the store is spelled the way the rules spell it',
-      all(data['suits_en'][str(sid)] == game_data.RULES_KEYS[sid] for sid in exceptions),
-      [(sid, data['suits_en'][str(sid)], game_data.RULES_KEYS[sid]) for sid in exceptions if data['suits_en'][str(sid)] != game_data.RULES_KEYS[sid]])
-check('2 every exception is a real one: the rule would spell that suit another way',
-      all(game_data.rules_style(en) != game_data.RULES_KEYS[sid] for sid, en, _ in SUITS if sid in exceptions),
-      [sid for sid, en, _ in SUITS if sid in exceptions and game_data.rules_style(en) == game_data.RULES_KEYS[sid]])
-check('2 ...for one of the two reasons only: a sign the rules keep, or a small word in lower case',
-      all(any(c in key for c in "&'") or any(word in key for word in ('ofthe', 'in', 'Fromthe')) for key in game_data.RULES_KEYS.values()),
-      game_data.RULES_KEYS)
+shipped = game_data.shipped_keys()
+check('2 the shipped keys hold the 32 suits of the store of 2026-12-03', len(shipped) == 32 and min(shipped) == 31000 and max(shipped) == 34400, sorted(shipped))
+check('2 no two shipped keys fold alike, and none is Unknown',
+      len({game_data.fold(key) for key in shipped.values()} | {game_data.fold(game_data.UNKNOWN)}) == len(shipped) + 1)
+check('2 every suit of the store is keyed with its shipped key', all(data['suits_en'][str(sid)] == shipped[sid] for sid in in_store),
+      [(sid, data['suits_en'][str(sid)], shipped[sid]) for sid in in_store if data['suits_en'][str(sid)] != shipped[sid]])
+check('2 ...which is its English name, at most cased or punctuated another way (so suit_key finds it from any spelling)',
+      all(game_data.fold(shipped[sid]) == game_data.fold(en) for sid, en, _ in SUITS), [sid for sid, en, _ in SUITS if game_data.fold(shipped[sid]) != game_data.fold(en)])
+check('2 the keys saved inventories are filed under are kept, where the rules keep a sign or a small word and for 34300',
+      (shipped[32700], shipped[33000], shipped[33200], shipped[33300], shipped[33700], shipped[33800], shipped[34300])
+      == ('Branch&BladeSong', "Phaethon'sMelody", 'KingoftheSummit', "Dawn'sBloom", 'BunnyinWonderland', 'NotesFromtheChained', 'MonumentOfTheStar'))
 check('2 no two suits of the store share a key', len(set(data['suits_en'].values())) == len(data['suits_en']))
-check('2 the rules\' spelling of the four suits they name beyond the old ones comes out of the rule alone',
-      all(k not in game_data.RULES_KEYS.values() for k in ('WhiteWaterBallad', 'FeatheredFate', 'ThornedRose', 'MonumentOfTheStar'))
-      and data['suits_en']['33500'] == 'WhiteWaterBallad' and data['suits_en']['34100'] == 'FeatheredFate')
 
 # 3. the game's names have one source: none of them is written out in the plugin
 check('3 no table of the game\'s names is left in the module (the fixed lists are gone)',
-      not [name for name in ('RULES_SPELLING', 'FIXED_SET_NAMES', 'FALLBACK_STAT_NAMES') if hasattr(game_data, name)])
-check('3 RULES_KEYS holds keys only, and no name', all(ord(c) < 128 for key in game_data.RULES_KEYS.values() for c in key), game_data.RULES_KEYS)
+      not [name for name in ('RULES_SPELLING', 'FIXED_SET_NAMES', 'FALLBACK_STAT_NAMES', 'RULES_KEYS') if hasattr(game_data, name)])
+check('3 the shipped keys are keys only, and no name', all(ord(c) < 128 for key in shipped.values() for c in key), shipped)
 
 with tempfile.TemporaryDirectory() as tmp:
     account = Path(tmp)/'plugin_data'/'drive_disc_manager'/'1'
@@ -127,22 +126,29 @@ with tempfile.TemporaryDirectory() as tmp:
     reader = account.parent/'_reader'
     reader.mkdir()
 
-    # 4. never attached (a tool that never named an account folder): nothing is named, and nothing is invented
+    # 4. never attached (a tool that never named an account folder): nothing is named, and nothing is invented;
+    #    every shipped suit is keyed all the same, which is what a first start with no network needs
     game_data._folder, game_data._data = None, None
-    check('4 never attached: the only suit keys are the six exceptions', game_data.spellings() == game_data.RULES_KEYS, sorted(game_data.spellings()))
+    check('4 never attached: the suits keyed are the shipped ones', dict(game_data.spellings()) == shipped, sorted(game_data.spellings()))
     check('4 never attached: no suit is named', game_data.set_name(32700) is None and game_data.set_names() == {})
     check('4 never attached: no stat is named, and a spelling is shown as itself',
           game_data.stat_labels() == {} and game_data.stat_label('crit_') == 'crit_' and game_data.stat_name(32303) is None)
     check('4 never attached: no agent is named', game_data.agent_name('Anby') is None and game_data.agent_name_of('anby') is None)
-    check('4 never attached: a disc of a suit outside the six exceptions is Unknown and keeps its suit id (it is not keyed by a guess)',
-          (lambda d: (d['setKey'], d.get('suitId')))(cn_equip.to_zood(dict(equip_list=[dict(uid=1, id=31001, suit_id=31000, rarity=4, slot=1, level=0, lock=False, star=0,
-                                                                                          main_property=dict(key=11103, base_value=550, count=1), sub_properties=[])]))['discs'][0])
-          == (cn_equip.UNKNOWN_SET, '31000'))
+
+    def offline(suit_id):
+        disc = cn_equip.to_zood(dict(equip_list=[dict(uid=1, id=suit_id + 1, suit_id=suit_id, rarity=4, slot=1, level=0, lock=False, star=0,
+                                                      main_property=dict(key=11103, base_value=550, count=1), sub_properties=[])]))['discs'][0]
+        return disc['setKey'], disc.get('suitId')
+    check('4 never attached: a disc of a shipped suit is keyed, and keeps its suit id', offline(31000) == ('WoodpeckerElectro', '31000')
+          and offline(34300) == ('MonumentOfTheStar', '34300'), (offline(31000), offline(34300)))
+    check('4 never attached: a disc of a suit beyond them is Unknown and keeps its suit id (it is not keyed by a guess)',
+          offline(34500) == (cn_equip.UNKNOWN_SET, '34500'), offline(34500))
 
     # 5. attached, but nothing downloaded yet: the same as never attached. Names are not carried in the plugin.
     game_data.attach(account)
     game_data._data = None
-    check('5 attached, no download: the same, nothing named', game_data.spellings() == game_data.RULES_KEYS and game_data.set_names() == {} and game_data.stat_labels() == {})
+    check('5 attached, no download: the same, nothing named, the shipped suits keyed',
+          dict(game_data.spellings()) == shipped and game_data.set_names() == {} and game_data.stat_labels() == {})
 
     # 6. a store that is refused whole. Each case is the good store with one thing wrong.
     def attempt(broken, label):
@@ -202,12 +208,13 @@ with tempfile.TemporaryDirectory() as tmp:
     from drive_disc_manager import cn_export, cn_wire, showcase
     from drive_disc_manager.store import account_folder, equipment_names
     suits = game_data.spellings()
-    check('7 with the store: every suit the store names is keyed', set(suits) == in_store, sorted(set(suits) ^ in_store))
+    check('7 with the store: every suit the store names is keyed, and every shipped one', in_store <= set(suits) and set(suits) == set(shipped), sorted(set(suits) ^ set(shipped)))
     check('7 ...and keyed as when the store was built', all(suits[sid] == data['suits_en'][str(sid)] for sid in suits))
     record = dict(uid=501, id=34301, suit_id=34300, rarity=4, slot=1, level=0, lock=False, star=0,
                   main_property=dict(key=11103, base_value=550, count=1), sub_properties=[])
     disc = cn_equip.to_zood(dict(equip_list=[record]))['discs'][0]
-    check('7 a disc of a suit new to the plugin enters the inventory under its key, not as Unknown', disc['setKey'] == 'MonumentOfTheStar' and 'suitId' not in disc, disc)
+    check('7 the disc enters the inventory with both its canonical key and numeric suit identity',
+          disc['setKey'] == 'MonumentOfTheStar' and disc['suitId'] == '34300', disc)
     keyed = {sid: cn_equip.to_zood(dict(equip_list=[dict(record, id=sid + 1, suit_id=sid)]))['discs'][0]['setKey'] for sid in suits}
     check('7 the inventory is written with the store\'s key for every suit', keyed == suits, [(sid, keyed[sid], suits[sid]) for sid in suits if keyed[sid] != suits[sid]])
     check('7 the showcase reader uses the decoder\'s stat table, not a copy of it', showcase.PROPERTIES is cn_wire.PROPERTIES)
@@ -235,20 +242,47 @@ with tempfile.TemporaryDirectory() as tmp:
     dictionary['equipment']['32700']['CHS'] = '折枝剑歌（词典写法）'
     check('7 where they disagree the store\'s name is the one shown', equipment_names(dictionary)['Branch&BladeSong'] == '折枝剑歌')
 
-    # 8. a copy of the store downloaded before a key was put right must not bring the old key back
+    # 8. a copy of the store downloaded before a key was put right must not bring the old key back (this machine's
+    #    own copy of 2026-12-02 holds BranchBladeSong for 32700)
     stale = dict(data, suits_en=dict(data['suits_en'], **{'32700': 'BranchBladeSong'}))
     (reader/'game-data.json').write_text(json.dumps(stale, ensure_ascii=False), encoding='utf-8')
     game_data._data = None
-    check('8 RULES_KEYS wins over an older copy of the store on disk', game_data.suit_spelling(32700) == 'Branch&BladeSong' and game_data.set_names()['Branch&BladeSong'] == '折枝剑歌',
+    check('8 the shipped keys win over an older copy of the store on disk', game_data.suit_spelling(32700) == 'Branch&BladeSong' and game_data.set_names()['Branch&BladeSong'] == '折枝剑歌',
           game_data.suit_spelling(32700))
     check('8 ...and over nothing else: every other key is the file\'s', all(game_data.suit_spelling(sid) == data['suits_en'][str(sid)] for sid in suits if sid != 32700))
 
-    # 8b. the exporter's own spelling of five suits, turned into the key the plugin files a disc under
-    keys = set(suits.values())
-    check('8b each exporter spelling is turned into a key the game\'s data gives', all(target in keys for target in cn_export.SET_KEYS.values()),
-          [(a, b) for a, b in cn_export.SET_KEYS.items() if b not in keys])
-    check('8b ...and none of those spellings is itself a key the game\'s data gives (so this corrects the exporter, not the plugin)',
-          not [a for a in cn_export.SET_KEYS if a in keys], [a for a in cn_export.SET_KEYS if a in keys])
+    # 8b. anyone's spelling of a suit, turned into the key the plugin files a disc under: the five spellings
+    #     zzz-drive-exporter v0.2.1 writes, the rules' spelling of 34300, the scanner's English name
+    aliases = {'BranchBladeSong': 'Branch&BladeSong', 'PhaethonsMelody': "Phaethon'sMelody", 'KingOfTheSummit': 'KingoftheSummit',
+               'DawnsBloom': "Dawn'sBloom", 'BunnyInWonderland': 'BunnyinWonderland', 'MonumentoftheStar': 'MonumentOfTheStar',
+               'Branch & Blade Song': 'Branch&BladeSong'}
+    check('8b each other spelling of a suit is turned into its key', {a: game_data.suit_key(a) for a in aliases} == aliases,
+          {a: game_data.suit_key(a) for a in aliases})
+    check('8b a key is its own key, and a spelling of no suit comes back as it is (Unknown too)',
+          all(game_data.suit_key(key) == key for key in shipped.values()) and game_data.suit_key('Unknown') == 'Unknown'
+          and game_data.suit_key('No Such Suit') == 'No Such Suit')
+    from drive_disc_manager import subscriptions
+    matrix = ('Disc 4,HP,ATK,DEF,CRIT Rate,CRIT DMG,Anomaly Proficiency\nMonument of the Star,0,1,0,2,2,0\n'
+              'Disc 5,HP,ATK,DEF,PEN Ratio,Physical DMG,Fire DMG,Ice DMG,Electric DMG,Ether DMG\nMonument of the Star,0,1,0,1,0,0,0,0,0\n'
+              'Disc 6,HP,ATK,DEF,Anomaly Mastery,Impact,Energy Regen\nMonument of the Star,0,1,0,0,0,1\n')
+    parsed = subscriptions.matrix_fields(matrix)
+    from drive_disc_manager.planner import plan
+    from drive_disc_manager.store import defaults
+    source_key = 'matrix/MonumentoftheStar/4'
+    raw = dict(disc, id='501', setKey='MonumentOfTheStar', suitId='34300', slotKey='4', mainStatKey='crit_',
+               substats=[dict(key=k, upgrades=1) for k in ('atk', 'def', 'hp')])
+    zood = dict(format='ZOOD', version=1, source=cn_export.SOURCE, discs=[raw])
+    stock = cn_export.normalize(zood)
+    cfg = dict(defaults(), includeOwned=False)
+    rules = dict(fields=parsed)
+    row = plan(stock, cfg, rules, names)['discs'][0]
+    check('8b an unchanged source field applies to the canonical suit', row['field'] == source_key and
+          f'套装主词条规则 · {source_key}' in row['recommendations'], row)
+    # The stored spelling remains usable when the source later changes its spelling.
+    renamed = dict(fields={key.replace('MonumentoftheStar', 'MonumentOfTheStar'): values for key, values in parsed.items()})
+    cfg['overrides'][source_key] = dict(mode='only', values=['atk_'])
+    row = plan(stock, cfg, renamed, names)['discs'][0]
+    check('8b a saved override applies across spellings', '个人「只接受」规则排除此主属性' in row['explanation'], row)
 
     # 8c. account_folder: the one place that works out an account folder, and it attaches the game data
     context = type('Context', (), {})()
@@ -418,5 +452,68 @@ with tempfile.TemporaryDirectory() as tmp:
         roster.host_guide_names = real_host
     # the store on disk holds GAME for him now; leave the file as the earlier sections expect nothing more of it
     check('13 the bridge table holds the one confirmed name', game_data.HOST_AGENT_NAMES == {HOST: GAME} and game_data.host_agent_name(GAME) == HOST)
+
+    # 14. identity across downloads. A suit newer than the shipped keys is keyed once, by rules_style, and keeps
+    #     that key: through a rename in the store and after the store stops listing it. The label is the store's.
+    NEWER = (34500, 'Example of Suit', '示例套装')
+    (reader/'game-data.json').unlink(missing_ok=True)
+    maintenance.fetch = fetch_of(store(suits=SUITS + [NEWER]))
+    game_data.sync()
+    check('14 a suit newer than the shipped keys is keyed by its English name in rules_style',
+          game_data.suit_spelling(34500) == 'ExampleOfSuit' and offline(34500) == ('ExampleOfSuit', '34500') and game_data.set_name(34500) == '示例套装')
+    check('14 ...and another party\'s spelling of it finds it', game_data.suit_key('ExampleofSuit') == 'ExampleOfSuit')
+    renamed = [(31000, 'Woodpecker Electro Remix', '啄木鸟电音（新名）')] + [s for s in SUITS if s[0] != 31000] + [(34500, 'Example Suit Renamed', '示例套装（新名）')]
+    maintenance.fetch = fetch_of(store(suits=renamed))
+    game_data.sync()
+    check('14 a renamed suit keeps its key, shipped or not, and is shown under its new name',
+          game_data.suit_spelling(31000) == 'WoodpeckerElectro' and game_data.suit_spelling(34500) == 'ExampleOfSuit'
+          and game_data.set_names()['WoodpeckerElectro'] == '啄木鸟电音（新名）' and game_data.set_names()['ExampleOfSuit'] == '示例套装（新名）')
+    maintenance.fetch = fetch_of(store())
+    game_data.sync()
+    check('14 a suit the store stops listing keeps its key, without a name', game_data.suit_spelling(34500) == 'ExampleOfSuit'
+          and json.loads((reader/'game-data.json').read_text('utf-8'))['suits_en']['34500'] == 'ExampleOfSuit'
+          and game_data.set_name(34500) is None and 'ExampleOfSuit' not in game_data.set_names())
+    on_disk = (reader/'game-data.json').read_bytes()
+    for clash, label in (((34600, 'Example-of SUIT', '撞键'), 'a new suit whose key folds onto a kept one'),
+                         ((34700, 'Swing  Jazz', '撞键'), 'a new suit whose key folds onto a shipped one'),
+                         ((34800, 'Unknown', '未知'), 'a new suit keyed Unknown')):
+        maintenance.fetch = fetch_of(store(suits=SUITS + [clash]))
+        try:
+            game_data.sync()
+            raised = ''
+        except ValueError as exc:
+            raised = str(exc)
+        check(f'14 refused whole: {label}', bool(raised) and (reader/'game-data.json').read_bytes() == on_disk, raised)
+
+    # another process writes the file (a download in the settings page while a run is going): seen at once
+    other = json.loads(on_disk)
+    other['suits_en']['34900'], other['suits']['34900'] = 'OtherProcessSuit', '别的进程'
+    (reader/'game-data.json').write_text(json.dumps(other, ensure_ascii=False), encoding='utf-8')
+    check('14 a file another process wrote is read without being told', game_data.suit_spelling(34900) == 'OtherProcessSuit' and game_data.set_name(34900) == '别的进程')
+    for broken in ('{"suits": []}', 'not json'):
+        (reader/'game-data.json').write_text(broken, encoding='utf-8')
+        check(f'14 a file that is not game data ({broken!r}) names nothing, raises nothing, and the shipped suits are keyed',
+              game_data.set_name(32700) is None and dict(game_data.spellings()) == shipped and offline(31000) == ('WoodpeckerElectro', '31000'))
+
+    # sync_later(if_stale=True): what the plugin calls on its own
+    import time
+    def stamped(age):
+        """The good file, last downloaded `age` seconds ago."""
+        (reader/'game-data.json').write_text(json.dumps(dict(json.loads(on_disk), updated=time.time() - age), ensure_ascii=False), encoding='utf-8')
+    maintenance.fetch = fetch_of(store())
+    downloads.clear()
+    stamped(60)
+    check('14 if_stale: no download while the last good one is less than a day old', game_data.sync_later(if_stale=True) is False and not downloads)
+    stamped(-3600)
+    check('14 if_stale: a stamp in the future is due', game_data.sync_later(if_stale=True) is True and download_done() and downloads)
+    stamped(game_data.STALE + 60)
+    maintenance.fetch = lambda url, maximum: (_ for _ in ()).throw(ValueError('offline'))       # noqa: E731
+    check('14 if_stale: a day-old download is due', game_data.sync_later(if_stale=True) is True and download_done() and game_data._failed_at is not None)
+    check('14 ...and after it failed it is not tried again within RETRY', game_data.sync_later(if_stale=True) is False)
+    check('14 ...but a player\'s click is', game_data.sync_later() is True and download_done())
+    game_data._failed_at -= game_data.RETRY + 1
+    maintenance.fetch = fetch_of(store())
+    check('14 once RETRY has passed it is tried again', game_data.sync_later(if_stale=True) is True and download_done() and game_data._failed_at is None)
+    check('14 ...and that good download makes the next automatic call wait a day', game_data.sync_later(if_stale=True) is False)
 
 print('PASS game data')

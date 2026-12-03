@@ -43,7 +43,7 @@ def matched_piece(entry, discs, wiki):
     slot = template % 10
     label = wiki.get('equipment', {}).get(str(suit), {}).get('EN', {})
     label = label.get('name') if isinstance(label, dict) else label
-    set_key = game_data.suit_spelling(suit) or (label or '').replace(' ', '')
+    set_key = game_data.suit_spelling(suit) or game_data.suit_key(label or '')
     mains = equipment.get('MainPropertyList', equipment.get('MainStatList'))
     subs = equipment['RandomPropertyList']
     if len(mains) != 1 or not isinstance(subs, list):

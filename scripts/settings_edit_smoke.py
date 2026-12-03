@@ -363,6 +363,33 @@ def smoke(home, tmp):
         widget.on_interface_shown()
         finish_preview()
         assert worker.call_count == 1 and widget.report == {} and not (tmp/'2/preview.json').exists()
+
+    from drive_disc_manager import cn_export, game_data
+    account = tmp/'2'
+    context.run_context = SimpleNamespace(is_context_stop=True)
+    save(account/'config.json', dict(config(account), inventorySource='cn_export', auto_sync=False))
+    file = account/'exports'/cn_export.EXPORT_NAME
+    save(file, dict(format='ZOOD', version=1, source=cn_export.SOURCE, discs=[
+        dict(id='501', setKey='Unknown', suitId='39900', slotKey='1', rarity='S', level=0, mainStatKey='hp',
+             lock=False, trash=False, substats=[dict(key=k, upgrades=1) for k in ('atk', 'def', 'crit_')])]))
+    cn_export.refresh(account, lambda: None)
+    before = read(account/cn_export.FILE)
+    assert before['discs'][0]['setKey'] == 'Unknown'
+    widget.reload()
+    data_file = tmp/'_reader'/game_data.FILE
+    data = read(data_file)
+    data['suits_en']['39900'] = 'NewSuit'
+    data['suits']['39900'] = '新套装'
+    data['updated'] += 1
+    save(data_file, data)
+    widget.refresh_new_export()
+    deadline = monotonic()+5
+    while widget.preview_job is not None and monotonic() < deadline:
+        app.processEvents()
+        sleep(.005)
+    after = read(account/cn_export.FILE)
+    assert (widget.rows[0]['id'], widget.rows[0]['set']) == ('501', 'NewSuit'), widget.preview_note.text()
+    assert after['exportStamp'] == before['exportStamp']
     widget.close()
 
 
@@ -371,4 +398,4 @@ if __name__ == '__main__':
     args.add_argument('--home', type=Path, required=True)
     with TemporaryDirectory() as tmp:
         smoke(args.parse_args().home.resolve(), Path(tmp))
-    print('PASS embedded settings: responsive sync, account switch and inherited quota')
+    print('PASS embedded settings: responsive sync, account switch, inherited quota and same-file metadata refresh')

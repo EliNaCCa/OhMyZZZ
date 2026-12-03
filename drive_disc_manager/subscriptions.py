@@ -5,6 +5,7 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
+from . import game_data
 from .maintenance import exclusive
 from .store import config, digest, read, save
 
@@ -237,6 +238,19 @@ def sources():
         fields[key] = sorted(active)
         origins.setdefault(key, []).append(tab)
     return fields, dict(tabs, **{'Drive Disc Guide':reference_gid, 'Prydwen Builds':BUILDS_GID, 'Set+Main':'133245023'}), origins, evidence
+
+
+def matrix_keys(fields):
+    """Index source keys by suit identity without rewriting saved rule IDs or overrides."""
+    result = {}
+    for key in fields:
+        parts = key.split('/')
+        if len(parts) != 3 or parts[0] != 'matrix':
+            continue
+        canonical = 'matrix/' + game_data.suit_key(parts[1]) + '/' + parts[2]
+        if canonical == key or canonical not in result:
+            result[canonical] = key
+    return result
 
 
 def effective(remote, override=None):

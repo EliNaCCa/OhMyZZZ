@@ -13,6 +13,10 @@ from .subscriptions import sync
 
 def rule_snapshot(root, refresh=True):
     warnings = []
+    if refresh and config(root)['auto_sync']:
+        from . import game_data
+        game_data.attach(root)
+        game_data.sync_later(if_stale=True)
     if refresh and config(root)['auto_sync'] and time.time()-read(root/'rules.json',{}).get('updated',0) > 86400:
         try:
             sync(root)
@@ -28,11 +32,6 @@ def rule_snapshot(root, refresh=True):
             sync_tables(root)
         except (ValueError, OSError, HTTPException):
             pass
-        # The same for the game's own names (which set, stat and agent an id is): a new suit is named for the
-        # player as soon as the public store knows it. In the background, so that it does not hold up the start.
-        from . import game_data
-        game_data.attach(root)
-        game_data.sync_later()
     # A player may edit local options while the upstream tables are downloading.
     with exclusive(root/'_rules'):
         return config(root), read(root/'rules.json',{}), warnings

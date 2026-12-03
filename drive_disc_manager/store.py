@@ -79,7 +79,8 @@ def equipment_names(wiki):
     """
     from . import game_data
     names = {}
-    for entry in wiki.get('equipment', {}).values():
+    suit_keys = game_data.spellings()
+    for suit_id, entry in wiki.get('equipment', {}).items():
         if not isinstance(entry, dict):
             continue
         en, zh = entry.get('EN'), entry.get('CHS')
@@ -88,7 +89,8 @@ def equipment_names(wiki):
         if isinstance(zh, dict):
             zh = zh.get('name')
         if isinstance(en, str) and en.strip() and isinstance(zh, str) and zh.strip():
-            names[en.replace(' ', '')] = zh.strip()
+            key = suit_keys.get(int(suit_id)) if str(suit_id).isascii() and str(suit_id).isdecimal() else None
+            names[key or game_data.suit_key(en)] = zh.strip()
     names.update(game_data.set_names())
     return names
 
@@ -104,7 +106,9 @@ def equipment_keys(names):
 
 
 def equipment_key(raw, names, reverse):
-    return raw if raw in names else reverse.get(raw.strip(), raw)
+    from .game_data import suit_key
+    key = suit_key(raw)
+    return key if key != raw or key in names else reverse.get(raw.strip(), raw)
 
 
 def pin_keys(disc, names, reverse, fp):

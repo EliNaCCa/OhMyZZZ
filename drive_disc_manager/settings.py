@@ -501,12 +501,15 @@ class ManagerInterface(BaseInterface):
                 or not self.ctx.run_context.is_context_stop):
             return
         from .cn_export import file_stamp, same_export
+        from .game_data import updated
         try:
             stamp = self.cn_file.stat()
         except OSError:
             return  # The first export may not exist yet. Manual refresh reports the actual path.
-        attempt = self.root, self.cn_file, file_stamp(stamp)
-        if attempt != self.last_export_attempt and not same_export(self.cn_file, stamp, self.cn_last_export):
+        revision = updated()
+        attempt = self.root, self.cn_file, file_stamp(stamp), revision
+        if attempt != self.last_export_attempt and (not same_export(self.cn_file, stamp, self.cn_last_export)
+                or revision != self.cn_last_export.get('gameDataUpdated')):
             self.last_export_attempt = attempt
             self.start_preview(from_game=True)
 
@@ -688,7 +691,7 @@ class ManagerInterface(BaseInterface):
         if cn_export:
             from .cn_export import source_path
             self.cn_file = source_path(self.root, inventory)
-            self.cn_last_export = {k:inventory.get(k) for k in ('exportFile', 'exportStamp', 'exportWrittenNs')}
+            self.cn_last_export = inventory
             self.export_folder.setToolTip(str(self.cn_file.parent))
         wiki = read(wiki_path(), {})
         from .roster import preview_bindings
@@ -1958,10 +1961,7 @@ class ManagerInterface(BaseInterface):
                     sync_tables(root)
                 except Exception as exc:
                     error = f'规则已更新，对照表没有 · {exc}'
-            # The game's own names (which set, stat and agent an id is) come from a public store of the game's data;
-            # updating them with the rules is what names a new suit before a release of the plugin. It is fetched in
-            # the background and not waited for (it takes seconds): the names already on disk are used meanwhile,
-            # and a failure is not reported, because nothing a player does right now depends on the newest ones.
+            # Names update independently of the rule source. A later warehouse read also rechecks saved suit IDs.
             from . import game_data
             game_data.attach(root)
             game_data.sync_later()

@@ -4,12 +4,12 @@ Names never change with a patch or a guide, so they have ONE source here: the pu
 (EnkaNetwork/API-docs, the same store the showcase reader uses), downloaded and used as it is. Nothing in this
 module, or anywhere else in the plugin, writes out a name of a suit, a stat or an agent.
 
-What is written here is only how OTHER parties spell or abbreviate those things, each as a small table that maps
-their writing to the game's own id, so that the rest of the plugin can always work with the game's names:
-  * the key a disc's suit is filed under (RULES_KEYS, rules_style): the published rules' spelling;
+What is written here is only how OTHER parties spell or abbreviate those things, and which key a suit is filed
+under, so that the rest of the plugin can always work with the game's ids and names:
+  * the key a disc's suit is filed under (assets/suit_keys.json, then rules_style for a suit newer than it);
   * a name the host's roster spells wrong (HOST_AGENT_NAMES), read off the game screen by a player.
-The rules subscription, the exporter and the scanner each keep their own abbreviations; those are translated
-into the game's ids where they come in, and are not names.
+The rules subscription, the exporter and the scanner each keep their own spellings of a suit; suit_key turns
+any of them into the key where they come in.
 
 The interface:
     attach(account_folder)   tell this module where the player's files are (the shared folder next to the accounts
@@ -17,7 +17,9 @@ The interface:
                             works out an account folder; a path that can run on its own without one (the live
                             listener, the reader's recovery) does it itself before it names anything.
     sync()                  download the store; the only thing here that reads the network
-    sync_later()            the same in the background, returning at once (what the plugin calls)
+    sync_later(if_stale=)   the same in the background, returning at once (what the plugin calls); if_stale for
+                            the automatic calls: only when the last download is a day old, and not again for a
+                            while after one failed
     set_name(suit_id)       the official Chinese name of a suit, or None when the store on this machine lacks it
     set_names()             {the key a suit is filed under: its Chinese name}, for every suit named here
     stat_name(stat_id)      the same for a stat, by the id the game sends
@@ -26,27 +28,35 @@ The interface:
     agent_name(english)     the same for an agent, by its English name as the store spells it ("Anby", "Soldier 11")
     agent_name_of(key)      the same by the roster's identity key (roster.agent_id of any of an agent's names)
     suit_spelling(suit_id)  the key a disc of the suit is filed under, or None
-    spellings()             {suit id: that key} for every suit the store names on this machine
-    updated()              when the store was last downloaded here, or None if never
+    spellings()             {suit id: that key} for every suit known on this machine, offline ones included
+    suit_key(spelling)      the key for anyone's spelling of a suit ("MonumentoftheStar", "Branch & Blade Song"),
+                            or the spelling itself when no suit is spelled that way
+    updated()              when the store was last downloaded here, or None if never; it changes with every
+                            successful download, in this process or another
 
 So a new suit, stat or agent is named for every player as soon as the store knows it, without a release of this
 plugin. What the store does not have is not guessed: None comes back, a stat is shown as its spelling, a disc of
 an unknown suit as Unknown, and the caller says so.
 
-The file, in the shared reader folder (plugin_data/drive_disc_manager/_reader/game-data.json):
-    suits      {suit id: official Chinese name}
-    suits_en   {suit id: the key the suit is filed under}
+The file, in the shared reader folder (plugin_data/drive_disc_manager/_reader/game-data.json), is read again
+whenever it changes on disk, so a download by another process is seen without a restart:
+    suits      {suit id: official Chinese name}                                    the labels
+    suits_en   {suit id: the key the suit is filed under}, every suit ever keyed     the identity
     stats      {stat id: official Chinese name}
     agents     {the store's English name folded to letters and digits: official Chinese name}
     updated, source
 
 How the key of a suit is made, and the one other thing that is not copied from the store:
 
-  * The key of a suit is its English name with every word capitalised and without spaces or punctuation
-    (rules_style), which is how the published rules spell it. For six suits the rules keep a sign or write a
-    small word in lower case ("KingoftheSummit"); those six are in RULES_KEYS. The key matters: every saved
-    inventory, order binding and fingerprint is filed under it, so RULES_KEYS wins over whatever a copy of the
-    store downloaded earlier may say. Measured on 2026-12-03: of 32 suits no two share a key.
+  * A suit's key is its identity, and it never changes: every saved inventory, order binding and fingerprint is
+    filed under it. The keys of the suits this plugin was released with ship in assets/suit_keys.json, so a disc
+    of any of them is keyed on a first start with no network, and they win over whatever a copy of the store
+    downloaded earlier may say. A suit newer than that file is keyed once, when the store first names it, by its
+    English name in rules_style, and keeps that key in the file from then on: through a rename in the store,
+    and after the store stops listing it. A download that would give two suits keys that differ only in case
+    or punctuation is refused whole: suit_key could not tell them apart.
+  * The name a suit is shown under is a label, the store's, and is read separately from the key: a suit can
+    be keyed with no name (shown as its key) and a renamed suit keeps its key.
   * The key an agent is filed under. The store's English names are given names ("Anby", "Nicole", "Soldier 11");
     the rules use full names ("Anby Demara", "Nicole Demara"). Turning one into the other is the rules' business
     (roster.agent_id does it with the rules' own alias table); this module only files each agent under its store
@@ -58,6 +68,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from types import MappingProxyType
 
 STORE = 'https://raw.githubusercontent.com/EnkaNetwork/API-docs/master/store/zzz/'
 FILES = ('equipments.json', 'property.json', 'avatars.json', 'locs.json')
@@ -65,17 +76,18 @@ FILE = 'game-data.json'
 LANGUAGE = 'zh-cn'
 LIMIT = 4_000_000           # the largest file of the store is 315 KB
 TABLES = ('suits', 'suits_en', 'stats', 'agents')
-# The key a disc's suit is filed under is the suit's English name run through rules_style(). That gives the
-# published rules' own spelling for every suit but these six, where the rules keep a sign ("&", "'") or write a
-# small word in lower case; and it is the rules' spelling that every saved inventory, order binding and
-# fingerprint has been filed under all along. So for these six the key is given here. Measured against the store
-# on 2026-12-03: the rule gives the rules' spelling for the other 26 of the store's 32 suits; no two share a key.
-RULES_KEYS = {32700: 'Branch&BladeSong', 33000: "Phaethon'sMelody", 33200: 'KingoftheSummit', 33300: "Dawn'sBloom",
-              33700: 'BunnyinWonderland', 33800: 'NotesFromtheChained'}
+SUIT_KEYS = Path(__file__).with_name('assets')/'suit_keys.json'
+UNKNOWN = 'Unknown'          # the set of a disc whose suit is not known (cn_equip.UNKNOWN_SET); never a suit's key
 WIND = 32303                 # the store's revision of 2026-10-21 had no wind damage; every later one has it
+STALE = 24*3600              # an automatic download is due when the last good one is a day old
+RETRY = 15*60                # ...and not tried again sooner than this after it failed (monotonic seconds)
 
 _folder = None               # the shared reader folder, set by attach
-_data = None                 # the name tables read from it, or None when there are none yet
+_data = None                 # the tables read from it: None not read yet, False none usable
+_seen = None                 # (mtime_ns, size) of the file _data was read from
+_shipped = None              # the keys of assets/suit_keys.json, read once
+_index = None                # (the tables it was made for, {suit id: key}, {folded key: key})
+_failed_at = None            # time.monotonic() of the last failed background download in this process
 
 
 def fold(text):
@@ -91,21 +103,41 @@ def _text(locs, key):
 
 def rules_style(english):
     """The key of a suit from its English name: each word with a capital first letter, no spaces or punctuation
-    ("White Water Ballad" -> WhiteWaterBallad). This is how the published rules spell a suit, for every suit but
-    the six in RULES_KEYS.
-
-    Measured on 2026-12-03 against the store: it gives the rules' spelling for 26 of the 32 suits, the 4 the rules
-    name beyond the old ones included (WhiteWaterBallad, ShiningAria, FeatheredFate, ThornedRose). A suit the
-    rules have not named yet (the 3.4 release: MonumentOfTheStar, BloodwingNocturne) is keyed this way, and if
-    the rules spell it differently when they name it, it goes into RULES_KEYS: the key must not change.
+    ("White Water Ballad" -> WhiteWaterBallad). It keys a suit newer than assets/suit_keys.json, once; a suit in
+    that file keeps the key given there (the rules keep a sign or a small word in lower case in six of them:
+    "Branch&BladeSong", "KingoftheSummit"). Another party's spelling that differs only in case or punctuation
+    ("MonumentoftheStar" for MonumentOfTheStar) is the same suit to suit_key.
     """
     return re.sub(r'[^A-Za-z0-9]', '', english.title())
 
 
-def build(equipments, properties, avatars, locs):
+def shipped_keys():
+    """{suit id: key} of the suits this plugin was released with (assets/suit_keys.json), read once."""
+    global _shipped
+    if _shipped is None:
+        _shipped = {int(sid): key for sid, key in json.loads(SUIT_KEYS.read_text('utf-8'))['keys'].items()}
+    return _shipped
+
+
+def _identity(saved):
+    """{suit id: key}: the shipped keys, then each key `saved` gives a suit beyond them (a file's suits_en).
+    A saved key that folds onto one already taken is left out: that suit is not keyed rather than keyed as
+    another (only a file of an older release could hold one)."""
+    keys = dict(shipped_keys())
+    taken = {fold(key) for key in keys.values()}
+    for sid, key in sorted(((int(s), k) for s, k in saved.items()), key=lambda item: item[0]):
+        if sid not in keys and isinstance(key, str) and key and fold(key) not in taken:
+            keys[sid] = key
+            taken.add(fold(key))
+    return keys
+
+
+def build(equipments, properties, avatars, locs, saved=None):
     """The name tables out of the store's four files; every key a string, as it is once saved as JSON.
 
-    Raises ValueError naming what the store lacks; nothing half-built is returned.
+    `saved` is the identity of the file this replaces ({suit id: key}): every suit keeps its key, those the store
+    no longer lists included. Raises ValueError naming what the store lacks, or the suit a new key would collide
+    with; nothing half-built is returned.
     """
     for name, document in (('equipments', equipments), ('property', properties), ('avatars', avatars), ('locs', locs)):
         if not isinstance(document, dict):
@@ -113,12 +145,22 @@ def build(equipments, properties, avatars, locs):
     if not isinstance(locs.get(LANGUAGE), dict) or not isinstance(locs.get('en'), dict):
         raise ValueError('游戏数据里没有简体中文')
     zh, en = locs[LANGUAGE], locs['en']
-    suits, keys = {}, {}
+    keys = {str(sid): key for sid, key in _identity(saved or {}).items()}
+    owners = {fold(key): sid for sid, key in keys.items()}
+    suits = {}
     for sid, info in equipments.get('Suits', {}).items():
+        sid = str(int(sid))
         name, english = _text(zh, info.get('Name')), _text(en, info.get('Name'))
-        if name and english:
-            suits[str(int(sid))] = name
-            keys[str(int(sid))] = RULES_KEYS.get(int(sid)) or rules_style(english)
+        if name:
+            suits[sid] = name
+        if sid in keys or not english:
+            continue
+        key = rules_style(english)
+        if not key or fold(key) == fold(UNKNOWN):
+            raise ValueError(f'游戏数据里套装 {sid}（{english}）给不出存盘键')
+        if fold(key) in owners:
+            raise ValueError(f'游戏数据里套装 {sid}（{english}）的键 {key} 和套装 {owners[fold(key)]} 的分不开')
+        keys[sid], owners[fold(key)] = key, sid
     if not suits:
         raise ValueError('游戏数据里没有套装')
     stats = {}
@@ -135,7 +177,7 @@ def build(equipments, properties, avatars, locs):
             agents[fold(english)] = name
     if not agents:
         raise ValueError('游戏数据里没有角色')
-    return dict(suits=suits, suits_en=keys, stats=stats, agents=agents)
+    return dict(suits=suits, suits_en=dict(sorted(keys.items(), key=lambda item: int(item[0]))), stats=stats, agents=agents)
 
 
 def attach(account_folder):
@@ -151,41 +193,62 @@ def _file():
     return _folder/FILE if _folder is not None else None
 
 
+def _read(path):
+    """The tables in a game data file, or None when there is none or it is not one (unreadable, cut short, or
+    missing a table). Such a file names nothing; the shipped keys still key every suit they hold."""
+    try:
+        data = json.loads(path.read_text('utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in TABLES) else None
+
+
 def _tables():
-    """The name tables on disk, read once per process; None when there are none (never attached, never
-    downloaded, or the file cannot be read). A file that is there but is not game data is an error: it is named
-    like one and would be trusted like one."""
-    global _data
-    if _data is None:
-        path = _file()
-        if path is None:
-            return None
-        try:
-            data = json.loads(path.read_text('utf-8'))
-        except (OSError, ValueError):
-            return None
-        if not (isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in TABLES)):
-            raise ValueError(f'{FILE} 读不出来：不是一份游戏数据')
-        _data = data
-    return _data
+    """The name tables on disk; None when there are none (never attached, never downloaded, or not readable).
+    Read again only when the file changed (one stat per call), so a download by another process is seen."""
+    global _data, _seen
+    path = _file()
+    if path is None:
+        return None
+    try:
+        stat = path.stat()
+    except OSError:
+        _data, _seen = None, None
+        return None
+    seen = (stat.st_mtime_ns, stat.st_size)
+    if _data is None or seen != _seen:
+        _data, _seen = _read(path) or False, seen
+    return _data or None
+
+
+def _keys():
+    """({suit id: key}, {folded key: key}) for the tables on disk now, made once per version of the file."""
+    global _index
+    data = _tables()
+    if _index is None or _index[0] is not data:
+        keys = _identity(data['suits_en'] if data else {})
+        _index = (data, MappingProxyType(keys), {fold(key): key for key in keys.values()})
+    return _index[1], _index[2]
 
 
 def spellings():
-    """{suit id: the key a disc of the suit is filed under} for every suit the game's data names on this machine.
-
-    The key is the suit's English name run through rules_style, with RULES_KEYS for the six suits the rules spell
-    another way. RULES_KEYS comes first, always: the key is what a player's saved inventories are filed under, so
-    a copy of the store downloaded before a key was put right must not bring the old one back.
-    """
-    data = _tables()
-    suits = {int(k): v for k, v in data['suits_en'].items() if v} if data else {}
-    suits.update(RULES_KEYS)
-    return suits
+    """{suit id: the key a disc of the suit is filed under} for every suit known on this machine: the shipped keys,
+    with no network, and every suit the downloaded store has keyed since. Read-only."""
+    return _keys()[0]
 
 
 def suit_spelling(suit_id):
-    """The key a disc of the suit is filed under, or None when the game's data on this machine lacks the suit."""
+    """The key a disc of the suit is filed under, or None when the suit is not known on this machine."""
     return spellings().get(suit_id)
+
+
+def suit_key(spelling):
+    """The key of the suit another party spells this way, or `spelling` itself when no known suit is.
+
+    The rules, the exporter and the scanner write a suit's English name their own way ("MonumentoftheStar",
+    "BranchBladeSong", "Branch & Blade Song"); all of them fold (case and punctuation aside) onto the key, and
+    no two keys fold alike. "Unknown" stays "Unknown"."""
+    return _keys()[1].get(fold(spelling), spelling)
 
 
 def set_name(suit_id):
@@ -344,46 +407,61 @@ def sync():
 
     Same rule as the rules subscription: fetch outside the lock, and a download that fails leaves what is on
     disk alone. A store that cannot be read whole (a file missing, no Chinese, a revision older than the wind
-    stat) is refused whole.
+    stat, a new suit whose key another suit's folds onto) is refused whole. The identity is carried over under
+    the lock from the file on disk at that moment, so two processes downloading at once lose no suit's key.
     """
     from . import maintenance
     from .maintenance import exclusive
+    global _data, _failed_at
     documents = {}
     for name in FILES:
         documents[name] = json.loads(maintenance.fetch(STORE + name, LIMIT).decode('utf-8-sig'))
-    data = build(documents['equipments.json'], documents['property.json'], documents['avatars.json'], documents['locs.json'])
-    data.update(updated=time.time(), source=STORE)
     target = _file().parent
     with exclusive(target):
+        saved = _read(target/FILE)
+        data = build(documents['equipments.json'], documents['property.json'], documents['avatars.json'], documents['locs.json'],
+                     saved['suits_en'] if saved else None)
+        data.update(updated=time.time(), source=STORE)
         target.mkdir(parents=True, exist_ok=True)
         temporary = target/(FILE + '.part')
         temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
         temporary.replace(target/FILE)
-    global _data
-    _data = data
+    _data, _failed_at = None, None                      # read back on the next call, with the file's own stamp
     return len(data['suits']), len(data['stats']), len(data['agents'])
 
 
 _refreshing = threading.Lock()
 
 
-def sync_later():
+def sync_later(*, if_stale=False):
     """Download the store in the background and return at once: True when this call started a download, False when
-    one was already running.
+    it did not (one is already running, or if_stale and none is due).
 
-    The store is four files and takes seconds (measured 2026-12-02: 7.7 s on a fair line); nothing a player does
-    right now depends on having the newest of it, so it must not hold up updating the rules or starting a
-    calculation. Whatever is on disk is used meanwhile. A failure is not reported: the next update tries again.
+    if_stale is for the calls the plugin makes on its own: a download is due only when the last good one is
+    STALE old (or never happened, or is stamped in the future), and not within RETRY of one that failed in this
+    process. A player's own click passes nothing and always starts one.
+
+    The store is four files and takes seconds (measured 2026-12-02: 7.7 s on a fair line). Every suit the plugin
+    was released with is keyed without it (assets/suit_keys.json), so it must not hold up updating the rules or
+    starting a calculation: whatever is on disk is used meanwhile, and what it brings (names, a newer suit) is seen
+    by every process once it is written. A failure is not reported: a later call tries again.
     """
     from threading import Thread
+    if if_stale:
+        stamp = updated()
+        if isinstance(stamp, (int, float)) and 0 <= time.time() - stamp < STALE:
+            return False
+        if _failed_at is not None and time.monotonic() - _failed_at < RETRY:
+            return False
     if not _refreshing.acquire(blocking=False):
         return False
 
     def run():
+        global _failed_at
         try:
             sync()
         except Exception:
-            pass
+            _failed_at = time.monotonic()
         finally:
             _refreshing.release()
     Thread(target=run, name='OhMyZZZ game data', daemon=True).start()

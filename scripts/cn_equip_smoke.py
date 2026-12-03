@@ -101,10 +101,22 @@ def main():
     if args.capture and not args.home:
         parser.error('--capture needs the OneDragon folder, where the exporter is installed')
     from drive_disc_manager import cn_equip, cn_reader, game_data
-    from drive_disc_manager.cn_export import normalize
-    from drive_disc_manager.store import save
+    from drive_disc_manager.cn_export import compare, normalize, refresh
+    from drive_disc_manager.store import read, save
 
-    # The game's data has to be there before a disc is keyed: a small copy for the fixture's suits, attached.
+    # A first install has no downloaded game data. Suits whose stable key is built in still keep their identity,
+    # and every numeric suit id is retained whether the suit is known or not.
+    game_data._folder, game_data._data = None, None
+    offline = fixture()
+    offline['equip_list'][0]['suit_id'] = 39900
+    offline_rows = normalize(cn_equip.to_zood(offline))['discs']
+    offline_known = next(d for d in offline_rows if d['id'] == '106')
+    offline_unknown = next(d for d in offline_rows if d['id'] == '101')
+    assert (offline_known['setKey'], offline_known['suitId']) == ("Dawn'sBloom", '33300')
+    assert (offline_unknown['setKey'], offline_unknown['suitId']) == ('Unknown', '39900')
+    print('PASS first offline: supported suit identity and numeric suit ids survive without downloaded data')
+
+    # The game's data has to be there before the other discs are keyed: a small copy for the fixture's suits.
     with TemporaryDirectory() as own:
         game_data_fixture.install(Path(own)/'plugin_data'/'drive_disc_manager'/'1')
 
@@ -141,6 +153,33 @@ def main():
     broken = copy.deepcopy(data)
     broken['equip_list'][5]['sub_properties'][0]['count'] = 7
     refused(lambda: normalize(cn_equip.to_zood(broken)), '强化档数有误')
+    broken = copy.deepcopy(data)
+    del broken['equip_list'][0]['main_property']['key']
+    refused(lambda: normalize(cn_equip.to_zood(broken)), '缺少属性')
+    broken = copy.deepcopy(data)
+    broken['equip_list'][0]['main_property']['key'] = '39901'
+    refused(lambda: normalize(cn_equip.to_zood(broken)), '缺少属性')
+
+    # Unknown numeric properties are aliases, not malformed known data. Their rolls and all known neighbors stay
+    # intact; only values that require knowing the property are left unobserved.
+    unfamiliar = copy.deepcopy(data)
+    unfamiliar['equip_list'][0]['main_property']['key'] = 39901
+    unfamiliar['equip_list'][1]['sub_properties'][0]['key'] = 39902
+    unfamiliar_snapshot = normalize(cn_equip.to_zood(unfamiliar))
+    unfamiliar_discs = {d['id']: d for d in unfamiliar_snapshot['discs']}
+    unknown_main = unfamiliar_discs['101']
+    unknown_sub = unfamiliar_discs['102']
+    assert unknown_main['mainStatKey'] == 'prop39901' and unknown_main['observedValues']['main'] == {}
+    assert unknown_main['substats'] == discs['101']['substats']
+    assert unknown_sub['substats'][0] == dict(key='atk', upgrades=2)  # sorted known neighbor
+    assert next(s for s in unknown_sub['substats'] if s['key'] == 'prop39902')['upgrades'] == 2
+    assert 'prop39902' not in unknown_sub['observedValues']['subs']
+    assert unknown_sub['observedValues']['main'] == discs['102']['observedValues']['main']
+    for uid in ('103', '104', '105', '106'):
+        assert unfamiliar_discs[uid] == discs[uid], f'known neighbor {uid} changed'
+    bad_slot = cn_equip.to_zood(unfamiliar)
+    bad_slot['discs'][0]['slotKey'] = '9'
+    refused(lambda: normalize(bad_slot), '号位和主属性不匹配')
     # A suit this plugin does not know yet is NOT refused any more: one new suit in a game version must not put
     # the whole account beyond reach. The disc is kept as Unknown with its suit id, and nothing else changes.
     broken = copy.deepcopy(data)
@@ -150,7 +189,7 @@ def main():
     odd = next(d for d in kept if d['id'] == '101')
     assert (odd['setKey'], odd['suitId']) == ('Unknown', '39900'), odd
     assert (odd['slotKey'], odd['level'], odd['mainStatKey'], odd['lock']) == ('1', 0, 'hp', True), 'the rest of the disc is intact'
-    assert 'suitId' not in kept[1], 'a disc of a known suit carries no suit id'
+    assert kept[1]['suitId'] == '33700', 'a known suit keeps its numeric identity too'
     assert {d['setKey'] for d in kept if d['id'] != '101'} == {d['setKey'] for d in discs.values() if d['id'] != '101'}
     # and the planner leaves such a disc alone: it is never a discard candidate. Row 102 is unlocked, so without
     # this it would go through the keep-or-discard rules.
@@ -172,8 +211,61 @@ def main():
     # The other discs are decided exactly as they are when every suit is known.
     known = plan(normalize(cn_equip.to_zood(data)), cfg, dict(fields={}, version='test'), equipment_names({}))
     assert {k: v['decision'] for k, v in rows.items() if k != '102'} == {r['id']: r['decision'] for r in known['discs'] if r['id'] != '102'}
+    property_rows = {r['id']: r for r in plan(unfamiliar_snapshot, cfg, dict(fields={}, version='test'),
+                                               equipment_names({}))['discs']}
+    reviewed = property_rows['102']
+    assert reviewed['decision'] == '待复核' and any('prop39902' in item for item in reviewed['review'])
+    assert reviewed.get('upgrade') is None
+    locked_unknown = property_rows['101']
+    assert locked_unknown['decision'] == '保留' and locked_unknown['reasons'] == ['游戏内已锁定']
+    assert any('prop39901' in item for item in locked_unknown['review'])
     print(f'PASS conversion: {len(ROWS)} real disc shapes incl. 3 sets the exporter table lacks or mislabels; '
-          '2 refusals; an unknown suit is kept and set aside; A-rank rule')
+          'strict malformed properties; unknown numeric main/sub properties retained and reviewed; A-rank rule')
+
+    with TemporaryDirectory() as metadata:
+        account = Path(metadata)/'plugin_data'/'drive_disc_manager'/'1'
+        game_data_fixture.install(account)
+        output = account/'exports'/'zzz-drives-zood-v1.json'
+        save(output, cn_equip.to_zood(data))
+        known_spellings = game_data.spellings()
+        # The first read predates suit 33300 in the local game data. The second reads the same file after that data
+        # arrives: no export rewrite, no relogin, and no new export timestamp.
+        with patch.object(game_data, 'spellings', return_value={k: v for k, v in known_spellings.items() if k != 33300}):
+            assert refresh(account, lambda: None) == f'已导入 {len(ROWS)} 张'
+        before = read(account/'cn-inventory.json')
+        was_unknown = next(d for d in before['discs'] if d['id'] == '106')
+        assert (was_unknown['setKey'], was_unknown['suitId']) == ('Unknown', '33300')
+        export_bytes = output.read_bytes()
+        export_stamp = before['exportStamp']
+        saved_bytes = (account/'cn-inventory.json').read_bytes()
+        assert refresh(account, lambda: None) == '套装识别 1 张'
+        recognized = read(account/'cn-inventory.json')
+        now_known = next(d for d in recognized['discs'] if d['id'] == '106')
+        assert (now_known['id'], now_known['setKey'], now_known['suitId']) == ('106', "Dawn'sBloom", '33300')
+        assert output.read_bytes() == export_bytes and recognized['exportStamp'] == export_stamp
+        assert refresh(account, lambda: None) == '驱动盘没有变化'
+        assert output.read_bytes() == export_bytes
+        # A registry timestamp is metadata too: persist it without making the export look freshly written.
+        with patch.object(game_data, 'updated', return_value=recognized['gameDataUpdated'] + 1):
+            assert refresh(account, lambda: None) == '驱动盘没有变化'
+        metadata_refreshed = read(account/'cn-inventory.json')
+        assert metadata_refreshed['gameDataUpdated'] == recognized['gameDataUpdated'] + 1
+        assert metadata_refreshed['exportStamp'] == export_stamp and output.read_bytes() == export_bytes
+        recognized_bytes = (account/'cn-inventory.json').read_bytes()
+
+        upgraded = copy.deepcopy(now_known)
+        upgraded['level'] = 3
+        upgraded['substats'].append(dict(key='hp_', upgrades=1))
+        assert compare([was_unknown], [upgraded]) == '套装识别 1 张，属性变化 1 张'
+
+        # A malformed known property does not replace the last good inventory, even with valid neighboring discs.
+        invalid = cn_equip.to_zood(data)
+        invalid['discs'][0]['mainStatKey'] = 'not-a-property'
+        save(output, invalid)
+        refused(lambda: refresh(account, lambda: None), '号位和主属性不匹配')
+        assert (account/'cn-inventory.json').read_bytes() == recognized_bytes != saved_bytes
+        print('PASS same-file metadata refresh: Unknown recognized with stable UID/suitId/export stamp; '
+              'simultaneous upgrade separate; invalid input leaves inventory unchanged')
 
     with TemporaryDirectory() as tmp:
         account = Path(tmp)/'plugin_data'/'drive_disc_manager'/'1'

@@ -22,6 +22,14 @@ RARITY = {4: 'S', 3: 'A', 2: 'B'}
 UNKNOWN_SET = 'Unknown'
 
 
+def property_key(prop):
+    """The plugin's spelling for a numeric game property, retaining one the decoder does not know yet."""
+    key = prop['key']
+    if type(key) is not int or key <= 0:
+        raise KeyError('key')
+    return PROPERTIES.get(key, f'prop{key}')
+
+
 def read_equip(path):
     """The decoded discs of one capture, checked the way the exporter checks its own decode."""
     with open(path, 'rb') as stream:
@@ -39,9 +47,10 @@ def to_zood(data):
     leaves that field unread and writes a placeholder, which must not pass for "not marked". A record that
     knows the mark is written with markKnown and its trash.
 
-    A disc of a suit this plugin does not know yet (a suit new since the plugin's last release) is kept, as the
-    set UNKNOWN_SET, and keeps its suit id as `suitId`. The planner sets such a disc aside for review and leaves
-    it alone. Refusing the whole inventory over one new suit would put every disc of the account beyond reach.
+    Every valid numeric suit id is kept as `suitId`, whether the suit is known or not. An unknown suit uses
+    UNKNOWN_SET, and an unknown numeric property uses its stable `prop<id>` alias; the planner sets such a disc
+    aside for review and leaves it alone. Refusing the whole inventory over one new suit or property would put
+    every disc of the account beyond reach.
     """
     discs, seen = [], set()
     suits = game_data.spellings()
@@ -55,12 +64,12 @@ def to_zood(data):
                   else dict(trash=False))
         suit_id = record.get('suit_id')
         set_key = suits.get(suit_id, UNKNOWN_SET)
-        unknown = {} if suit_id in suits else dict(suitId=str(suit_id))
+        identity = dict(suitId=str(suit_id)) if type(suit_id) is int and suit_id > 0 else {}
         try:
             discs.append(dict(id=str(uid), setKey=set_key, rarity=RARITY[record['rarity']], slotKey=str(record['slot']),
-                              level=record['level'], mainStatKey=PROPERTIES[record['main_property']['key']],
-                              lock=record.get('lock') is True, location='', **marked, **unknown,
-                              substats=[dict(key=PROPERTIES[sub['key']], upgrades=sub['count'])
+                              level=record['level'], mainStatKey=property_key(record['main_property']),
+                              lock=record.get('lock') is True, location='', **marked, **identity,
+                              substats=[dict(key=property_key(sub), upgrades=sub['count'])
                                         for sub in record['sub_properties']]))
         except (KeyError, TypeError) as exc:
             raise ValueError(f'读取器解出的驱动盘 {uid} 缺少属性（{exc}）') from exc

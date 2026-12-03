@@ -5,8 +5,8 @@ and nothing is written out in the plugin. A smoke that builds the settings page 
 sees every name as its spelling, unless the game's data is there first. This puts it there.
 
 What it holds: the 20 stats the game's traffic carries and 14 suits, with their real names, in the shape of the
-store; the keys of the suits are made by game_data.build() out of the English names, exactly as for a real
-download. It is test data and nothing more: the installed plugin never reads it.
+store; the keys of the suits come from game_data.build() exactly as for a real download (the shipped keys, all
+14 of these being shipped). It is test data and nothing more: the installed plugin never reads it.
 
     from game_data_fixture import install          # in a smoke, once the temporary account exists
     install(account)
@@ -77,7 +77,7 @@ def install(account):
     folder.mkdir(parents=True, exist_ok=True)
     (folder/game_data.FILE).write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     game_data.attach(account)
-    assert game_data.spellings() == {int(k): v for k, v in data['suits_en'].items()} | game_data.RULES_KEYS, game_data.spellings()
+    assert dict(game_data.spellings()) == {int(k): v for k, v in data['suits_en'].items()}, dict(game_data.spellings())
     return data
 
 

@@ -4,22 +4,25 @@ from .optimizer import as_disc, candidate_pool, STATS
 from .allocation import assign_group, group_conflict, reusable_assignments
 from .drive_disc_manager_const import PLUGIN_VERSION
 from .store import digest, equipment_keys, fingerprint, inventory, is_pinned, pin_keys, roll_base
-from .subscriptions import effective, current_conflicts, SLOT_MAIN
+from .subscriptions import effective, current_conflicts, matrix_keys, SLOT_MAIN
 from .reserve_policy import assess_growth, plan_reserves
 from .roster import compile_roster, explain, parse_main, preview_bindings, roster_catalog, scanner_agent_key
 from .stat_reading import MAIN_STAT_NAMES, checked_values
 
 
-def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded):
-    key = 'matrix/'+row['set']+'/'+row['slot']
+def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, matrix, local_matrix):
+    identity = 'matrix/'+row['set']+'/'+row['slot']
+    override_key = local_matrix.get(identity, identity)
+    key = matrix.get(identity, override_key)
     main = row['main']
     fixed = {'1':'hp','2':'atk','3':'def'}.get(row['slot']) == main
-    verified_fixed = fixed and ('matrix/'+row['set']+'/4') in fields
+    fixed_field = 'matrix/'+row['set']+'/4'
+    verified_fixed = fixed and fixed_field in matrix
     if verified_fixed:
         row['recommendations'].append('已知套装固定主属性')
         stat = MAIN_STAT_NAMES[{'1': 'hp', '2': 'atk', '3': 'def'}[row['slot']]]
-        row['ruleUses'].append(('matrix/'+row['set']+'/4', '', f'表里有这套盘，{row["slot"]} 号位固定为{stat}'))
-    override = cfg['overrides'].get(key) or {}
+        row['ruleUses'].append((matrix[fixed_field], '', f'表里有这套盘，{row["slot"]} 号位固定为{stat}'))
+    override = cfg['overrides'].get(override_key) or {}
     allowed = effective(fields.get(key),override)
     known = fields.get(key+'/known',[])
     excluded_locally = (key in fields and override.get('mode') == 'only'
@@ -27,7 +30,7 @@ def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded):
     row['field'] = key
     if main in (allowed or []):
         row['recommendations'].append('套装主词条规则 · '+key)
-    if row['slot'] in '456' or key in fields or key in cfg['overrides']:
+    if row['slot'] in '456' or key in fields or override_key in cfg['overrides']:
         if excluded_locally:
             outcome = '个人「只接受」规则排除此主属性'
             row['explanation'].append(outcome)
@@ -92,6 +95,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     optimizer_names = {d['setKey']:names[set_key(d)] for d in ds if set_key(d) in names}
     base = roll_base(z)
     fields = rules.get('fields',{})
+    matrix, local_matrix = matrix_keys(fields), matrix_keys(cfg['overrides'])
     catalog = roster_catalog(z, fields, cfg, wiki or {}, known_owned)
     by_set, unresolved, excluded = compile_roster(catalog, fields, cfg['overrides'], reverse)
     stock = cfg.get('includeOwned', True)
@@ -279,14 +283,15 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         if d.get('setKey')=='Unknown':
             # Kept on purpose (cn_equip.to_zood): the plugin does not know this suit yet, so it leaves the disc alone.
             suit = d.get('suitId') or '?'
-            row['review'].append(f'插件还不认识这套驱动盘（套装编号 {suit}），等数据更新后再处理')
+            row['review'].append(f'插件还不认识这套驱动盘（套装编号 {suit}），更新游戏数据后请重新读取仓库')
             row['explanation'].append('套装不认识，这张盘不动')
         elif (row['ambiguous'] and not stats_only) or d['rarity']!='S' or not 3<=len(row['rolls'])<=4:
             row['review'].append('身份、品级或副词条待核')
         unknown = [stat for stat in row['rolls'] if stat not in STATS or STATS[stat][1] is None]
         if unknown:
             row['review'].append('无法识别的副词条 · '+'、'.join(unknown))
-        if row['main'] not in STATS or STATS[row['main']][2] is None:
+        unknown_main = row['main'] not in STATS or STATS[row['main']][2] is None
+        if unknown_main:
             row['review'].append('无法识别的主词条 · '+row['main'])
         elif row['main'] not in SLOT_MAIN[row['slot']]:
             row['review'].append(f"{row['slot']} 号位不能出现此主属性 · {row['main']}")
@@ -299,13 +304,15 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         if row['marked']:
             if row['ambiguous']:
                 row.update(decision='待复核',reasons=['游戏已标记弃置，实物属性重复'])
+            elif any(key.startswith('prop') for key in (row['main'], *row['rolls'])) or row['set'] == 'Unknown':
+                row.update(decision='待复核',reasons=['游戏已标记弃置，盘面数据待核'])
             else:
                 row.update(decision='已弃置',reasons=['游戏已标记弃置'],review=[])
             continue
         checks = len(row['review'])
         if stock:
             row['ownedUses'] = {}
-        assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded)
+        assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, matrix=matrix, local_matrix=local_matrix)
         if stock:
             from .owned_stock import describe_stock
             describe_stock(row, owned, all_sets)

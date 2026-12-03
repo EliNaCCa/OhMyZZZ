@@ -105,7 +105,9 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
         catalog = roster_catalog({'discs':[disc]}, fields, cfg, wiki, known_owned)
         if cfg.get('includeOwned', True):
             row['ownedUses'] = {}
-        assess_rules(row, cfg, fields, reverse, *compile_roster(catalog, fields, cfg['overrides'], reverse))
+        from .subscriptions import matrix_keys
+        assess_rules(row, cfg, fields, reverse, *compile_roster(catalog, fields, cfg['overrides'], reverse),
+                     matrix=matrix_keys(fields), local_matrix=matrix_keys(cfg['overrides']))
         if cfg.get('includeOwned', True):
             from .owned_stock import BLANKET, apply_stock, describe_stock
             from .potential import group_key

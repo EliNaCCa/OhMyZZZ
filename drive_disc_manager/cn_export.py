@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 
+from . import game_data
 from .optimizer import STATS, exported_s_main
 from .store import InventoryUnavailable, fingerprint, inventory, read, save
 from .subscriptions import SLOT_MAIN
@@ -16,15 +17,14 @@ EXPORT_NAME = 'zzz-drives-zood-v1.json'
 FOLDER_FILE = 'cn-export-folder.json'
 LEVEL_CAP = {'S': 15, 'A': 12, 'B': 9}
 STAT_KEYS = {'impact_': 'impact', 'enerRegen_': 'energyRegen_'}
-# How zzz-drive-exporter v0.2.1 spells five suits in an export file it wrote itself (read off its executable,
-# 2026-12-03: those five strings are in it, none of the rules' spellings are), turned into the key the plugin
-# files a disc of the suit under. An export the plugin makes itself (cn_equip.to_zood) already carries that key.
-SET_KEYS = {'BranchBladeSong': 'Branch&BladeSong', 'PhaethonsMelody': "Phaethon'sMelody",
-            'KingOfTheSummit': 'KingoftheSummit', 'DawnsBloom': "Dawn'sBloom",
-            'BunnyInWonderland': 'BunnyinWonderland'}
+UNKNOWN_PROPERTY = re.compile(r'prop[1-9][0-9]*')
 
 
-def normalize_disc(raw):
+def unknown_property(key):
+    return UNKNOWN_PROPERTY.fullmatch(key) is not None
+
+
+def normalize_disc(raw, *, suits=None, suit_key=game_data.suit_key):
     if not isinstance(raw, dict):
         raise ValueError('盘的数据格式有误')
     uid = raw.get('id')
@@ -37,7 +37,8 @@ def normalize_disc(raw):
     if not isinstance(name, str) or not name.strip() or not isinstance(raw_main, str):
         raise ValueError('缺少套装或主属性')
     main = STAT_KEYS.get(raw_main, raw_main)
-    if not isinstance(slot, str) or main not in SLOT_MAIN.get(slot, ()):
+    if (not isinstance(slot, str) or slot not in SLOT_MAIN
+            or (main not in SLOT_MAIN[slot] and not unknown_property(main))):
         raise ValueError('号位和主属性不匹配')
     substats = raw.get('substats')
     if not isinstance(substats, list) or len(substats) > 4:
@@ -45,7 +46,8 @@ def normalize_disc(raw):
     rolls = {}
     for sub in substats:
         key = sub.get('key') if isinstance(sub, dict) else None
-        if not isinstance(key, str) or key == main or key in rolls or not STATS.get(key, (None, None))[1]:
+        if (not isinstance(key, str) or key == main or key in rolls
+                or not (STATS.get(key, (None, None))[1] or unknown_property(key))):
             raise ValueError('副词条重复或无法识别')
         count = sub.get('upgrades')
         if type(count) is not int or not 1 <= count <= 6:
@@ -60,22 +62,29 @@ def normalize_disc(raw):
             or type(raw.get('trash')) is not bool or (known is not True and raw['trash'] is not False)):
         raise ValueError('该导出版本的穿戴或标记格式有变化')
     owner = owner.strip()
+    suit_id = raw.get('suitId')
+    valid_suit_id = isinstance(suit_id, str) and re.fullmatch(r'[1-9][0-9]{0,9}', suit_id) is not None
+    if valid_suit_id:
+        name = (game_data.spellings() if suits is None else suits).get(int(suit_id), 'Unknown')
+    else:
+        name = suit_key(name)
     # v0.2.1 writes a blank for every disc. Only a named wearer is evidence.
-    disc = dict(id=uid, setKey=SET_KEYS.get(name, name), slotKey=slot, rarity=rank, level=level,
+    disc = dict(id=uid, setKey=name, slotKey=slot, rarity=rank, level=level,
                 mainStatKey=main, substats=[dict(key=k, upgrades=rolls[k]) for k in sorted(rolls)],
                 location=owner, ownerState='worn' if owner else 'unknown', lock=raw['lock'],
                 lockState='locked' if raw['lock'] else 'unknown',
                 markState=('marked' if raw['trash'] else 'unmarked') if known is True else 'unknown')
     disc['trash'] = disc['markState'] == 'marked'
-    # The suit id stays with a disc whose suit this plugin does not know yet, so that it can be named later.
-    if name == 'Unknown' and isinstance(raw.get('suitId'), str) and re.fullmatch(r'[1-9][0-9]*', raw['suitId']):
-        disc['suitId'] = raw['suitId']
+    # The numeric identity survives both an unknown suit and its later recognition.
+    if valid_suit_id:
+        disc['suitId'] = suit_id
     if rank == 'S':
         from .reserve_policy import development
         if development(level, rolls) is None:
             raise ValueError('强化等级和副词条档数不符')
-        disc['observedValues'] = dict(main={main: exported_s_main(main, level)},
-                                      subs={k: round(STATS[k][1] * v, 4) for k, v in rolls.items()})
+        disc['observedValues'] = dict(
+            main={} if unknown_property(main) else {main: exported_s_main(main, level)},
+            subs={k: round(STATS[k][1] * v, 4) for k, v in rolls.items() if not unknown_property(k)})
     return disc
 
 
@@ -83,7 +92,10 @@ def normalize(data):
     if (not isinstance(data, dict) or data.get('format') != 'ZOOD' or type(data.get('version')) is not int
             or data['version'] != 1 or data.get('source') != SOURCE or not isinstance(data.get('discs'), list)):
         raise ValueError('请选择国服读取器导出的 ZOOD 文件')
-    discs = sorted((normalize_disc(row) for row in data['discs']), key=lambda d: int(d['id']))
+    from functools import cache
+    suits = game_data.spellings()
+    suit_key = cache(game_data.suit_key)
+    discs = sorted((normalize_disc(row, suits=suits, suit_key=suit_key) for row in data['discs']), key=lambda d: int(d['id']))
     if not discs:
         raise ValueError('导出文件里没有驱动盘，请检查读取器')
     owners = [(d['location'].casefold(), d['slotKey']) for d in discs if d['location']]
@@ -101,9 +113,19 @@ def compare(previous, current):
     common = before.keys() & after.keys()
     if not common:
         return f'已导入 {len(after)} 张'
+    recognized = {k for k in common
+                  if before[k].get('setKey') == 'Unknown' and after[k].get('setKey') != 'Unknown'}
+
+    def physically_changed(key):
+        old = before[key]
+        if key in recognized:
+            old = dict(old, setKey=after[key]['setKey'])
+        return fingerprint(old) != fingerprint(after[key])
+
     changed = []
     for name, count in [('新增', len(after.keys() - before.keys())), ('减少', len(before.keys() - after.keys())),
-                        ('属性变化', sum(fingerprint(before[k]) != fingerprint(after[k]) for k in common)),
+                        ('套装识别', len(recognized)),
+                        ('属性变化', sum(physically_changed(k) for k in common)),
                         ('锁定变化', sum(before[k]['lock'] != after[k]['lock'] for k in common)),
                         ('换装', sum(bool(before[k].get('location') and after[k].get('location')) and
                                     before[k]['location'] != after[k]['location'] for k in common)),
@@ -181,7 +203,9 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None):
             raise ValueError('读取器正在写入库存，请稍后刷新')
     if len(payload) > 16_000_000:
         raise ValueError('导出文件过大，请选择 ZOOD 仓库文件')
+    revision = game_data.updated()
     snapshot = normalize(json.loads(payload.decode('utf-8-sig')))
+    snapshot['gameDataUpdated'] = revision
     before, after = previous.get('discs', []), snapshot['discs']
     if before and not manual and {d['id'] for d in before}.isdisjoint(d['id'] for d in after):
         raise ValueError('这份文件与上次没有同一张盘，请在仓库重新选择本账号的导出文件')
@@ -192,7 +216,8 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None):
     if file_stamp(path.stat()) != file_stamp(original):
         raise ValueError('读取器正在更新库存，请稍后刷新')
     if (before == after and same_export(path, original, previous)
-            and previous.get('showcase') == snapshot.get('showcase')):
+            and previous.get('showcase') == snapshot.get('showcase')
+            and previous.get('gameDataUpdated') == snapshot.get('gameDataUpdated')):
         from .disc_order import bind_scan, sync
         from .store import config, equipment_names
         sync(root, previous)
