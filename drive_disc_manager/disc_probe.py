@@ -1,6 +1,5 @@
 """Read one selected disc from an existing game through OneDragon's warehouse scanner."""
 import os
-import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -59,9 +58,9 @@ def interactive_slot():
         lock.Close()
 
 
-def read_selected(scanner, total, guard, *, target=None):
+def read_selected(scanner, total, guard, *, target=None, require_controls=True):
     from one_dragon.utils import cv2_utils
-    from .scan_marks import MarkReader
+    from .scan_marks import MarkReader, reread
     if total == 0:
         raise ValueError('驱动仓库为空')
     ctx = scanner.ctx
@@ -87,13 +86,13 @@ def read_selected(scanner, total, guard, *, target=None):
                  for text, boxes in (ctx.ocr.run_ocr(crop) or {}).items() for b in boxes]
         reader = MarkReader(scanner.drive_disk_scanner.parser, ctx.ocr, screen[985:1070,1050:1920])
         disc = reader.parse_ocr_result(items, crop)
-        raw = ''.join(i['text'] for i in items if i['confidence'] >= .85).replace(' ', '').replace('【', '[').replace('】', ']')
-        slot = re.search(r'\[([1-6])\]', raw)
-        level = re.search(r'(?:等级|Lv[.]?)([0-9]{1,2})/(?:9|12|15)(?![0-9])', raw, re.I)
-        if (not disc or disc.get('setKey') in (None, '', 'Unknown') or not slot or str(disc['slotKey']) != slot[1]
-                or not level or disc['level'] != int(level[1]) or not disc.get('observedValues')
-                or 'unknown' in (disc['markState'],disc['lockState'])):
-            raise ValueError('当前盘的主副词条、锁定或弃置状态未读清')
+        if disc and not disc.get('observedValues'):
+            disc = reread(reader, ctx.ocr, crop, disc) or disc
+        if (not disc or disc.get('setKey') in (None, '', 'Unknown') or not disc.get('observedValues')):
+            set_name = disc.get('setKey') if disc else None
+            raise ValueError(f'当前盘的套装或主副词条未读清（{set_name or "套装未知"}）')
+        if require_controls and 'unknown' in (disc['markState'], disc['lockState']):
+            raise ValueError('当前盘的锁定或弃置状态未读清')
         reading = {k:disc[k] for k in ('setKey','slotKey','level','rarity','mainStatKey','substats','observedValues','markState','lockState','ownerState','location')}
         if 'mainStatValue' in disc:
             reading['mainStatValue'] = disc['mainStatValue']

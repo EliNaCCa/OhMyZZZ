@@ -79,7 +79,13 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False):
             sleep(.35)
             grid._stable_screenshot()
             # Verify the selection at the center of the requested card.
-            disc = read_selected(scanner, total, guard, target=center)
+            try:
+                if exact:
+                    disc = read_selected(scanner, total, guard, target=center, require_controls=False)
+                else:
+                    disc = read_selected(scanner, total, guard, target=center)
+            except ValueError as exc:
+                raise ValueError(f'第 {idx + 1} 张盘 · {exc}') from exc
             if not checked_values(disc, 1):
                 raise ValueError('第 %d 张盘的词条没读清' % (idx + 1))
             discs.append(disc)
