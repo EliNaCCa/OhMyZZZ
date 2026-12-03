@@ -58,6 +58,10 @@ def interactive_slot():
         lock.Close()
 
 
+class SelectionUnconfirmed(ValueError):
+    """The warehouse never showed the target card selected."""
+
+
 def read_selected(scanner, total, guard, *, target=None, require_controls=True, confirm=True):
     """Read the selected disc's panel. confirm=False takes one reading once the selection border is seen at
     target; the caller must already have waited for a stable frame and must check the reading itself."""
@@ -108,7 +112,7 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True, 
             return reading
         first = reading
         time.sleep(.35)
-    raise ValueError('没读清当前盘位的选中框')
+    raise SelectionUnconfirmed('没读清当前盘位的选中框')
 
 
 def game_guard(ctx, session, check_display):

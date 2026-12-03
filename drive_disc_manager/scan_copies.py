@@ -26,7 +26,8 @@ def selected_position(image, target):
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     for contour in contours:
         dx, dy, w, h = cv2.boundingRect(contour)
-        if not (125 <= w <= 138 and 123 <= h <= 138 and abs(dx+w/2-90) <= 16
+        # The border can be 124 px wide on a scrolled card at 1080p.
+        if not (123 <= w <= 138 and 123 <= h <= 138 and abs(dx+w/2-90) <= 16
                 and top + dy + 8 <= y <= top + dy + h - 8):
             continue
         border = mask[dy:dy+h, dx:dx+w] > 0

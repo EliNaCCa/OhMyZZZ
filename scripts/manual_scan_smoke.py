@@ -15,6 +15,7 @@ def check_full_review(tmp):
     """A whole-warehouse review keeps equal-looking discs at their own places and never clicks the bottom row
     before the last screen, which in game scrolls the list on its own."""
     from unittest.mock import Mock
+    from drive_disc_manager.disc_probe import SelectionUnconfirmed
     from one_dragon.base.geometry.point import Point
     from drive_disc_manager.full_review import scan_conflict
     from drive_disc_manager.store import fingerprint, read, save
@@ -34,6 +35,7 @@ def check_full_review(tmp):
     scanner = Obj(ctx=Obj(ocr=None), drive_disk_scanner=grid, _ensure_screen_areas=lambda: None,
                   screenshot=lambda: Obj(shape=(1080, 1920, 3)))
     position, selected = 0, None
+    missed = []
 
     def scroll(delta, _center):
         nonlocal position
@@ -46,11 +48,16 @@ def check_full_review(tmp):
             raise AssertionError('bottom row clicked before the last screen')
         if row == 0 and position:
             raise AssertionError('top edge clicked after the first screen')
+        if position and col == 2 and not missed:
+            missed.append((point.x, point.y, selected))
+            return True
         selected = position + row*9 + col
         return True
 
     def read_card(*_, target, confirm, require_controls):
         assert not confirm and not require_controls
+        if missed and missed[-1] == (target.x, target.y, selected):
+            raise SelectionUnconfirmed('selection stayed on the previous card')
         return dict(discs[selected], fingerprint=fingerprint(discs[selected]))
 
     grid.ctx.controller.scroll.side_effect = scroll
@@ -63,9 +70,13 @@ def check_full_review(tmp):
           patch('drive_disc_manager.recent_discs.newest_first', return_value=True),
           patch('drive_disc_manager.recent_discs.warehouse_header', return_value=('驱动仓库', total)),
           patch('drive_disc_manager.recent_discs.scroll_thumb', side_effect=lambda _: (1, 4+position, 5, 22)),
+          patch('drive_disc_manager.recent_discs.viewport_stamp', side_effect=lambda _, col, thumb=None: (position, col)),
           patch('drive_disc_manager.recent_discs.read_selected', side_effect=read_card),
           patch('drive_disc_manager.recent_discs.sleep')):
         assert scan_conflict(root, scanner, lambda: None) == total
+    assert missed
+    assert sum((call.args[0].x, call.args[0].y) == missed[0][:2] for call in
+               grid.ctx.controller.click.call_args_list) == 4
     saved = read(root/'inventory.json')['discs']
     assert [d['id'] for d in saved] == [f'zzz_disc_{p}' for p in range(1, total+1)]
     assert [d['level'] for d in saved] == [d['level'] for d in discs] and 'fingerprint' not in saved[0]

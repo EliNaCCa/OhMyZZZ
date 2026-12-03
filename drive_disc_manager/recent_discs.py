@@ -1,9 +1,9 @@
 """Read the newest visible discs under the current warehouse filter."""
 from time import sleep, time
 
-from .disc_probe import read_selected
+from .disc_probe import SelectionUnconfirmed, read_selected
 from .manual_equip import guarded_grid
-from .scan_copies import scroll_thumb
+from .scan_copies import scroll_thumb, viewport_stamp
 from .stat_reading import checked_values, format_stats
 from .warehouse import warehouse_header
 from .warehouse_sort import newest_first
@@ -64,6 +64,26 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
             raise ValueError('仓库画面或盘数已变化')
         return shot
 
+    def read_card(grid, shot, point, center, col):
+        options = {'require_controls': False} if exact else {}
+        for attempt in range(2):
+            if not grid.ctx.controller.click(center):
+                raise ValueError('没能选中当前盘位')
+            grid.ctx.controller.mouse_move(Point(40, 182))
+            sleep(.35)
+            grid._stable_screenshot()
+            try:
+                return read_selected(scanner, total, guard, target=center, confirm=confirm, **options)
+            except SelectionUnconfirmed:
+                if attempt:
+                    raise
+                current = frame()
+                before = viewport_stamp(shot, col, current_thumb) if total > SCREEN else None
+                if ((total > SCREEN and (before is None or viewport_stamp(current, col) != before)) or
+                        not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20
+                                for hit in grid._detect_points(current))):
+                    raise
+
     with guarded_grid(scanner.drive_disk_scanner, guard) as grid:
         grid.ctx.controller.scroll(-120, grid._scroll_list_center())
         sleep(.5)
@@ -99,14 +119,8 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                             or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points)):
                         break
                     center = Point(167 + 135*col, 275 + 174*row if first_screen else point.y - 44)
-                    if not grid.ctx.controller.click(center):
-                        raise ValueError('没能选中当前盘位')
-                    grid.ctx.controller.mouse_move(Point(40, 182))
-                    sleep(.35)
-                    grid._stable_screenshot()
                     try:
-                        options = {'require_controls': False} if exact else {}
-                        disc = read_selected(scanner, total, guard, target=center, confirm=confirm, **options)
+                        disc = read_card(grid, shot, point, center, col)
                     except ValueError as exc:
                         raise ValueError(f'已核对 {len(discs)} 张 · {exc}') from exc
                     if not checked_values(disc, 1):
