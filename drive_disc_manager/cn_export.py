@@ -182,6 +182,10 @@ def same_export(path, stat, previous):
             and (stamp is None or tuple(stamp) == file_stamp(stat)))
 
 
+class InventoryConflict(InventoryUnavailable):
+    """A valid login inventory disagreed with the current warehouse."""
+
+
 def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None, game_count=None, verify_new=None):
     """Under the maintenance lock, refresh only the file selected for this account."""
     previous = read(root / FILE, {})
@@ -222,7 +226,7 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None, game_
                 raise InventoryUnavailable('尚未收到本轮完整登录库存')
             count = len(snapshot['discs'])
             if count != game_count:
-                raise InventoryUnavailable(f'本轮读取 {count} 张，游戏仓库 {game_count} 张')
+                raise InventoryConflict(f'本轮读取 {count} 张，游戏仓库 {game_count} 张')
         snapshot['verifiedLogin'] = login
     elif game_count is not None:
         raise InventoryUnavailable('尚未收到本轮完整登录库存')

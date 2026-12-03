@@ -24,3 +24,8 @@ class ManagerFactory(ApplicationFactory):
     def create_run_record(self, instance_idx):
         from .frequency import ManagerRunRecord
         return ManagerRunRecord(self.ctx, instance_idx)
+
+    def before_enter_game(self):
+        # OneDragon calls this in its run thread right before it logs in, and waits for it.
+        from .prelogin import arm
+        arm(self.ctx)

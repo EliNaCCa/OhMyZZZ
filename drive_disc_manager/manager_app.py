@@ -80,8 +80,23 @@ class ManagerApp(ZApplication):
                     due = len(logins) < cfg['networkWeeklyLimit']
                     already_counted = (saved_login and str(candidate) == inventory.get('exportFile')
                                        and saved_login['login'] in logins)
+                    run = saved(self.root) if due and candidate is not None else {}
+                    this_week = run and network_week(run['started'], offset) == week
+                    if this_week and run.get('automatic') and not already_counted and not reason:
+                        from time import monotonic, sleep
+
+                        deadline = monotonic() + 60
+                        while not candidate.is_file() and monotonic() < deadline:
+                            if self.ctx.current_instance_idx != self.account or not self.ctx.run_context.is_context_running:
+                                raise ValueError('任务已停止或账号已切换')
+                            sleep(.5)
+                            path, reason = current_status(self.root)
+                            if path != candidate or reason:
+                                break
+                        if not reason and not candidate.is_file():
+                            reason = '等待本轮登录库存超时'
                     weekly = bool(due and candidate and not reason and candidate.is_file()
-                                  and network_week(saved(self.root)['started'], offset) == week and not already_counted)
+                                  and this_week and not already_counted)
                     if not weekly and not (cfg['applyMarkers'] or cfg['autoUpgrade']):
                         from .recent_discs import daily_read
                         count = daily_read(self, pinned, wiki_path())
@@ -90,7 +105,7 @@ class ManagerApp(ZApplication):
             if current_requested or weekly:
                 if cfg['inventorySource'] != 'cn_export':
                     return self.round_fail('读取方式已切换，请重新读取')
-                from .cn_export import refresh
+                from .cn_export import InventoryConflict, refresh
                 from .cn_reader import current_status
                 from .scanner_status import scanner_status
                 from .warehouse import enter_warehouse
@@ -116,9 +131,22 @@ class ManagerApp(ZApplication):
                 wiki = wiki_path()
                 dictionary = read(wiki, {})
                 names = equipment_names(dictionary) | cfg.get('aliases', {})
-                refresh(self.root, guard_current, path=path, game_count=count,
-                        showcase_uid=cfg.get('showcaseUid', ''), wiki=dictionary,
-                        verify_new=lambda before, after: verify_new_discs(scanner, guard_current, before, after, names))
+                def verify_increment(before, after):
+                    try:
+                        return verify_new_discs(scanner, guard_current, before, after, names)
+                    except ValueError as exc:
+                        guard_current()
+                        raise InventoryConflict(str(exc)) from exc
+
+                try:
+                    refresh(self.root, guard_current, path=path, game_count=count,
+                            showcase_uid=cfg.get('showcaseUid', ''), wiki=dictionary, verify_new=verify_increment)
+                except InventoryConflict as exc:
+                    if not cfg['autoFullReview']:
+                        raise
+                    from .full_review import scan_conflict
+                    total = scan_conflict(self.root, scanner, guard_current)
+                    return self.round_fail(f'{exc} · 已完成全仓复核 {total} 张，保留上次国服库存')
                 preview(self.root, wiki, snapshot=pinned, triage_only=True)
                 from .frequency import record_calibration
                 record_calibration(self.root, read(self.root/'cn-inventory.json')['verifiedLogin'],

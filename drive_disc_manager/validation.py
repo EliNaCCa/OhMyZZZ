@@ -16,6 +16,8 @@ def validate(value):
             raise ValueError('运行次数可填 1 到 99')
     if type(cfg['networkWeeklyLimit']) is not int or not 0 <= cfg['networkWeeklyLimit'] <= 99:
         raise ValueError('每周国服校准次数可填 0 到 99')
+    if type(cfg['autoFullReview']) is not bool:
+        raise ValueError('冲突时自动全仓复核应为布尔值')
     for key in ('reserve_rules','profiles','pins','roster'):
         if not isinstance(cfg[key],list): raise ValueError(key+' 应为数组')
     from .roster import agent_id

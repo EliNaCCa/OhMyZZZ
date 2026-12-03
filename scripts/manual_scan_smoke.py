@@ -36,6 +36,18 @@ def smoke(home, tmp):
               get_config=lambda *_:scanner.config, get_application=lambda *_:scanner)
     ctx = Obj(current_instance_idx=1, get_plugin_data_dir=lambda _:root.parent, ready_for_application=True,
               run_context=run, controller=Obj(game_win=Obj(active=lambda:None)))
+    from drive_disc_manager.full_review import scan_conflict
+    conflict_root = tmp/'review'/'1'
+    save(conflict_root/'cn-inventory.json', {'discs': ['previous']})
+    def export_review(_scanner, guard):
+        guard()
+        save(tmp/'.debug/inventory_exports/inventory_review.json', snapshot)
+        return Obj(success=True)
+    with (patch('drive_disc_manager.full_review.capture_marks', return_value=nullcontext()),
+          patch('drive_disc_manager.full_review.checked_scan', side_effect=export_review)):
+        assert scan_conflict(conflict_root, scanner, lambda: None) == 1
+    assert read(conflict_root/'inventory.json')['discs'] == [disc]
+    assert read(conflict_root/'cn-inventory.json') == {'discs': ['previous']}
     manager = Obj(group=SCAN_GROUP, ctx=ctx, account=1, root=root, round_success=lambda msg:msg,
                   round_fail=lambda msg:(_ for _ in ()).throw(AssertionError(msg)))
     started, release = Event(), Event()

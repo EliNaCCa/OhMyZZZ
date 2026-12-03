@@ -167,8 +167,12 @@ def start(root, is_cn, *, output_path=None):
     return pid
 
 
-def start_current(root, is_cn):
-    """Give the managed reader a private output directory for this login."""
+def start_current(root, is_cn, *, automatic=False):
+    """Give the managed reader a private output directory for this login.
+
+    `automatic` marks a reader OneDragon armed itself right before its own login, so the run that follows
+    knows to wait for this login's inventory instead of asking the player to open the reader.
+    """
     from threading import Thread
     from uuid import uuid4
 
@@ -178,6 +182,10 @@ def start_current(root, is_cn):
     with exclusive(root.parent/'_maintenance'):
         start(root, is_cn, output_path=(root/'cn-reading'/uuid4().hex/'native.json').resolve())
         record = saved(root)
+        if automatic:
+            # Saved before the listener takes its copy: it stops as soon as the saved record differs.
+            record = dict(record, automatic=True)
+            save(root.parent/'_reader'/STATE, record)
     output = Path(record['currentFile'])
     failure = output.with_name('failure.json')
     deadline = time.monotonic() + WAIT_MINUTES * 60
@@ -191,10 +199,27 @@ def start_current(root, is_cn):
                 save(failure, {'reason': reason if reason and reason != '已导出库存' else '等待本轮完整登录库存超时'})
         except Exception as exc:
             save(failure, {'reason': str(exc) or type(exc).__name__})
+        finally:
+            if automatic:
+                _stop_automatic_reader(record)
 
     Thread(target=listen, name='OhMyZZZ current inventory', daemon=True).start()
     return record
 
+
+def _stop_automatic_reader(record):
+    import psutil
+    from logging import getLogger
+
+    try:
+        proc = psutil.Process(record['pid'])
+        if proc.create_time() >= record['started'] and proc.name().casefold() == 'zzz-drive-exporter.exe':
+            proc.terminate()
+            proc.wait(timeout=5)
+    except psutil.NoSuchProcess:
+        pass
+    except (psutil.AccessDenied, psutil.TimeoutExpired) as exc:
+        getLogger(__name__).warning('无法结束本轮国服读取器 · %s', exc)
 
 def current_status(root):
     record = saved(root)

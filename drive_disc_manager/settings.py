@@ -229,6 +229,7 @@ class ManagerInterface(BaseInterface):
         self.flags = {}
         for key, icon, title, hint in [
             ('run_scanner', FluentIcon.SEARCH, '整理前刷新驱动仓库', '关闭后用上次读取的库存生成筛选结果。'),
+            ('autoFullReview', FluentIcon.SEARCH, '冲突时自动全仓复核', '国服库存与现场读数不一致时，自动扫描整个驱动仓库。'),
             ('applyMarkers', FluentIcon.FILTER, '自动标记驱动盘', '要留的锁定，要拆的标记为弃置。'),
             ('autoUpgrade', FluentIcon.UP, '试强化潜力盘', '每升 3 级比较一次，还能超过同类成品就继续升。'),
             ('protect15', FluentIcon.ACCEPT, '保留满级盘（+15）', None),
@@ -770,6 +771,7 @@ class ManagerInterface(BaseInterface):
         self.last_seen_title, can_recount = show_observations(self.last_seen, self.fill, self.root, not self.rows and not self.report, self.agent_labels)
         self.recount_account = self.root if can_recount else None
         for key,toggle in self.flags.items(): toggle.setValue(bool(self.cfg.get(key)), emit_signal=False)
+        self.flags['autoFullReview'].setVisible(cn_export)
         for key in ('protect15', 'protectNaturalCrit'):
             self.flags[key].setVisible(not self.cfg.get('includeOwned', True))
         self.auto_sync.setChecked(self.cfg['auto_sync'])

@@ -216,9 +216,17 @@ def check_weekly(manager, root, cfg, disc):
     supply('first', now-1)
     with (patch('time.time', return_value=now),
           patch('drive_disc_manager.warehouse.enter_warehouse', return_value=2) as warehouse,
-          patch('drive_disc_manager.recent_discs.daily_read', return_value=3)):
+          patch('drive_disc_manager.recent_discs.daily_read', return_value=3),
+          patch('drive_disc_manager.full_review.scan_conflict', return_value=2) as review):
         assert '游戏仓库 2 张' in manager.manage_inventory()
         assert calibrated_logins(root, week) == []
+        review.assert_not_called()
+        old_inventory = (root/'cn-inventory.json').read_bytes()
+        save(root/'config.json', dict(cfg, autoFullReview=True))
+        assert '已完成全仓复核 2 张' in manager.manage_inventory()
+        review.assert_called_once()
+        assert (root/'cn-inventory.json').read_bytes() == old_inventory and calibrated_logins(root, week) == []
+        save(root/'config.json', cfg)
         warehouse.return_value = 1
         assert '本轮库存 1 张' in manager.manage_inventory()
         supply('second', now)
