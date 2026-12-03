@@ -476,7 +476,7 @@ def check_cross_screen(example):
     grid._resolve_grid.return_value = offsets, ''
     scanner = SimpleNamespace(ctx=SimpleNamespace(ocr=None), drive_disk_scanner=grid,
                               screenshot=lambda: SimpleNamespace(shape=(1080, 1920, 3)))
-    position, selected, reads, advance = 0, 0, [], 27
+    position, selected, reads, advance = 0, 0, [], 18
     def scroll(delta, _center):
         nonlocal position
         position = 0 if delta < 0 else position + advance
@@ -495,11 +495,11 @@ def check_cross_screen(example):
           patch('drive_disc_manager.recent_discs.scroll_thumb', side_effect=lambda _: (1, 4+position, 5, 22)),
           patch('drive_disc_manager.recent_discs.read_selected', side_effect=read_card),
           patch('drive_disc_manager.recent_discs.sleep')):
-        for count, turns in ((36, 0), (37, 1), (65, 2)):
+        for count, turns in ((27, 0), (36, 1), (37, 1), (65, 3)):
             reads.clear()
             ordered = list(reversed(discs))
             assert verify_new_discs(scanner, lambda: None, ordered[:-count], ordered, {}) == [d['id'] for d in discs[:count]]
-            assert reads[-1] == count-1 and set(reads) == set(range(count)) and position == turns*27
+            assert reads[-1] == count-1 and set(reads) == set(range(count)) and position == turns*18
         # A daily pass reads through the known old prefix, even when it begins on page two.
         old = dict(warehouseCount=total-38, discs=[dict(discs[38], fingerprint='old-a'),
                                                   dict(discs[39], fingerprint='old-b'), discs[40]])
