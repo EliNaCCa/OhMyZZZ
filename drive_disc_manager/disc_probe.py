@@ -39,7 +39,10 @@ def interactive_slot():
         import yaml
         # The supervisor uses this default when no executable override is configured.
         march = settings.get('March7Executable')
-        source = Path(march).parent/'config.yaml' if march else Path('E:/Program Files/March7thAssistant/config.yaml')
+        install = Path(march).parent if march else Path('E:/Program Files/March7thAssistant')
+        source = install/'userdata'/'config.yaml'
+        if not source.is_file():
+            source = install/'config.yaml'
         tasks = yaml.safe_load(source.read_text('utf-8-sig'))['scheduled_tasks']
         starts = [tuple(map(int, task['time'].split(':'))) for task in tasks
                   if task.get('enabled', True) and task.get('trigger_mode', 'time') == 'time']
