@@ -14,6 +14,8 @@ def smoke(home):
 
     repo = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(repo), str(home/'src'), str(home/'plugins')]
+    sys.path.insert(0, str(Path(__file__).resolve().parent))     # the smokes' shared helpers (this folder)
+    import game_data_fixture
     from one_dragon.utils import os_utils
     from one_dragon.base.geometry.rectangle import Rect
     from one_dragon.base.matcher.ocr.onnx_ocr_matcher import OnnxOcrMatcher, OnnxOcrParam
@@ -36,6 +38,7 @@ def smoke(home):
     assert ocr.is_file_existed() and ocr.init_model()
     with TemporaryDirectory() as fixture:
         root = Path(fixture)
+        game_data_fixture.install(root)          # the names the plan shows are the game's own data
         os_utils.set_work_dir(fixture)
         (root/'plugin_data/wiki_data').mkdir(parents=True)
         shutil.copyfile(dictionary, root/'plugin_data/wiki_data/zzz_translation.json')

@@ -508,8 +508,9 @@ def follow(root, stop, *, on_login=None, on_report=None, on_unknown=None, exe=No
     """
     root = Path(root)
     versions = load_tables(root)
-    # A suit named by the game's data since this plugin's release is written with its name: tell game_data where
-    # the player's files are, as the two never meet otherwise (this path does not go through the rules update).
+    # The listener runs on its own (a tool may call follow() without the settings page or a run ever having
+    # been there to work out the account folder), and it writes the inventory with the game's own suit keys:
+    # so it tells the game's names where the player's files are itself.
     from . import game_data
     game_data.attach(root)
     live = LiveInventory()

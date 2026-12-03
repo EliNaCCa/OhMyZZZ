@@ -6,10 +6,9 @@ from .reserve_policy import DEFAULT_STATS
 
 
 # The sub stats a purpose can rank, in the order they are listed in the editor: the same ten as before. Each is
-# shown under the name the game's data gives it.
+# shown under its official Chinese name (game_data).
 SUBSTAT_KEYS = ('crit_', 'crit_dmg_', 'anomProf', 'pen', 'atk_', 'atk', 'hp_', 'hp', 'def_', 'def')
-FLAT_STAT_NAMES = {'atk': '攻击力', 'hp': '生命值', 'def': '防御力'}
-SUBSTAT_NAMES = game_data.StatNames(fixed=FLAT_STAT_NAMES, keys=SUBSTAT_KEYS)
+SUBSTAT_NAMES = game_data.StatNames(keys=SUBSTAT_KEYS)
 
 
 def ranking_label(purpose, stats):

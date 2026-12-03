@@ -78,5 +78,8 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--home', required=True, type=Path)
     args = parser.parse_args()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))     # the smokes' shared helpers (this folder)
+    import game_data_fixture
     with TemporaryDirectory() as folder:
+        game_data_fixture.install(Path(folder)/'1')      # the names the plan shows are the game's own data
         smoke(args.home.resolve(), Path(folder)/'1')

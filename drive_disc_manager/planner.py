@@ -7,7 +7,7 @@ from .store import digest, equipment_keys, fingerprint, inventory, is_pinned, pi
 from .subscriptions import effective, current_conflicts, SLOT_MAIN
 from .reserve_policy import assess_growth, plan_reserves
 from .roster import compile_roster, explain, parse_main, preview_bindings, roster_catalog, scanner_agent_key
-from .stat_reading import checked_values
+from .stat_reading import MAIN_STAT_NAMES, checked_values
 
 
 def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded):
@@ -17,7 +17,7 @@ def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded):
     verified_fixed = fixed and ('matrix/'+row['set']+'/4') in fields
     if verified_fixed:
         row['recommendations'].append('已知套装固定主属性')
-        stat = {'1':'生命值', '2':'攻击力', '3':'防御力'}[row['slot']]
+        stat = MAIN_STAT_NAMES[{'1': 'hp', '2': 'atk', '3': 'def'}[row['slot']]]
         row['ruleUses'].append(('matrix/'+row['set']+'/4', '', f'表里有这套盘，{row["slot"]} 号位固定为{stat}'))
     override = cfg['overrides'].get(key) or {}
     allowed = effective(fields.get(key),override)

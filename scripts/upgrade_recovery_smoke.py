@@ -20,6 +20,7 @@ def smoke(directory, *, incremental, unchanged=False):
     from drive_disc_manager.upgrade import RECEIPT
 
     root = directory/'1'
+    game_data_fixture.install(root)      # the names a note shows are the game's own data: it has to be there
     os_utils.set_work_dir(str(directory))
     cfg = dict(config(root), inventorySource='cn_export' if incremental else 'ocr', auto_sync=False,
                autoUpgrade=not unchanged, applyMarkers=True, protectNaturalCrit=False, includeOwned=False,
@@ -131,7 +132,9 @@ def smoke(directory, *, incremental, unchanged=False):
 
 
 if __name__ == '__main__':
-    home = Path(sys.argv[1]); sys.path[:0] = [str(Path(__file__).resolve().parents[1]),str(home/'src'),str(home/'plugins')]
+    home = Path(sys.argv[1]); sys.path[:0] = [str(Path(__file__).resolve().parents[1]),str(home/'src'),str(home/'plugins'),
+                                          str(Path(__file__).resolve().parent)]     # the last: the smokes' shared helpers
+    import game_data_fixture
     with TemporaryDirectory() as tmp:
         for incremental, unchanged in [(False,False),(True,False),(True,True)]:
             smoke(Path(tmp)/f'{incremental}-{unchanged}',incremental=incremental,unchanged=unchanged)

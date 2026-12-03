@@ -3,12 +3,12 @@ from one_dragon.base.operation.application_run_record import AppRunRecord
 from one_dragon.utils.os_utils import get_sunday_dt
 
 from .drive_disc_manager_const import APP_ID
-from .store import config
+from .store import account_folder, config
 
 
 class ManagerRunRecord(AppRunRecord):
     def __init__(self, ctx, account):
-        self.root = ctx.get_plugin_data_dir(APP_ID)/str(account)
+        self.root = account_folder(ctx, account)
         super().__init__(APP_ID, account, ctx.game_account_config.game_refresh_hour_offset)
 
     def counts(self, day):

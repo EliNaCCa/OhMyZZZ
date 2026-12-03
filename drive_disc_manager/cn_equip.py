@@ -3,38 +3,23 @@
 zzz-drive-exporter v0.2.1 decodes the login response correctly, but its own export is fragile: it gives up
 on the whole export as soon as one set is missing from the set table it was built with, and it reports
 that only in a console window that closes with it. The disc data does not depend on that table, so the
-plugin reads the decoded result itself. Field rules follow the exporter's build_zood; the set table
-follows what the game showed for this account (docs/player-requirements.md, 库存数据流 1).
+plugin reads the decoded result itself. Field rules follow the exporter's build_zood; the suit a disc belongs
+to is keyed the way the published rules spell it, which is game_data's business (game_data.spellings).
 """
 import json
 import re
 from datetime import datetime
 
 from . import game_data
-from .showcase import PROPERTIES
+from .cn_wire import PROPERTIES
 
 
 EQUIP_NAME = 'equip.json'
 CAPTURE_PREFIX = 'zzz-exporter-capture-'
 RARITY = {4: 'S', 3: 'A', 2: 'B'}
-# Spelled the way the published rules spell them, so one set is one key everywhere in the plugin.
-# The 26 suits this plugin knew on 2026-11-30; a suit newer than these is named by the game's own data
-# (game_data.set_name / suit_spelling), which every account downloads and which names a new suit without a
-# release of this plugin.
-SETS = game_data.RULES_SPELLING
 # The set of a disc whose suit this plugin does not know yet. The scanner uses the same name when it cannot read
 # a set, and the planner already sets such discs aside for review.
 UNKNOWN_SET = 'Unknown'
-
-
-def known_suits():
-    """{suit id: setKey} of every suit this plugin can name: the ones it always knew and the ones the game's data
-    names on this machine."""
-    suits = dict(SETS)
-    for suit_id, spelling in game_data.spellings().items():
-        if spelling:
-            suits[suit_id] = spelling
-    return suits
 
 
 def read_equip(path):
@@ -59,7 +44,7 @@ def to_zood(data):
     it alone. Refusing the whole inventory over one new suit would put every disc of the account beyond reach.
     """
     discs, seen = [], set()
-    suits = known_suits()
+    suits = game_data.spellings()
     for record in data['equip_list']:
         uid = record.get('uid')
         if type(uid) is not int or not 0 < uid < 2**64 or uid in seen:

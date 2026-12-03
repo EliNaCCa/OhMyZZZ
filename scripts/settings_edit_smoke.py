@@ -10,6 +10,9 @@ from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))     # the smokes' shared helpers (this folder)
+import game_data_fixture
+
 
 def smoke(home, tmp):
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
@@ -24,6 +27,7 @@ def smoke(home, tmp):
     app = QApplication([])
     os_utils.set_work_dir(str(home))
     account = tmp/'1'
+    game_data_fixture.install(account)      # the names the page shows are the game's own data: it has to be there
     key = 'matrix/SwingJazz/5'
     save(account/'rules.json', dict(fields={key:['atk_']}, version='fixture'))
     context = SimpleNamespace(current_instance_idx=1, get_plugin_data_dir=lambda _:tmp)

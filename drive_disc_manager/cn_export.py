@@ -16,6 +16,9 @@ EXPORT_NAME = 'zzz-drives-zood-v1.json'
 FOLDER_FILE = 'cn-export-folder.json'
 LEVEL_CAP = {'S': 15, 'A': 12, 'B': 9}
 STAT_KEYS = {'impact_': 'impact', 'enerRegen_': 'energyRegen_'}
+# How zzz-drive-exporter v0.2.1 spells five suits in an export file it wrote itself (read off its executable,
+# 2026-12-03: those five strings are in it, none of the rules' spellings are), turned into the key the plugin
+# files a disc of the suit under. An export the plugin makes itself (cn_equip.to_zood) already carries that key.
 SET_KEYS = {'BranchBladeSong': 'Branch&BladeSong', 'PhaethonsMelody': "Phaethon'sMelody",
             'KingOfTheSummit': 'KingoftheSummit', 'DawnsBloom': "Dawn'sBloom",
             'BunnyInWonderland': 'BunnyinWonderland'}

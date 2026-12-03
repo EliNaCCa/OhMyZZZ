@@ -6,6 +6,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))     # the smokes' shared helpers (this folder)
+import game_data_fixture
+
 
 def smoke(home, tmp):
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
@@ -18,6 +21,7 @@ def smoke(home, tmp):
     app = QApplication([])
     os_utils.set_work_dir(str(tmp))
     ctx = SimpleNamespace(current_instance_idx=1, get_plugin_data_dir=lambda _:tmp/'accounts')
+    game_data_fixture.install(tmp/'accounts'/'1')     # the names the page shows are the game's own data: it has to be there
     widget = ManagerInterface(ctx)
     widget.on_interface_shown()
     nav = widget.navigation

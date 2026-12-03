@@ -4,7 +4,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import sys
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(sys.argv[1])/'src')]
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(sys.argv[1])/'src'),
+            str(Path(__file__).resolve().parent)]        # the last one: the smokes' shared helpers
+import game_data_fixture
 
 from drive_disc_manager.cn_export import normalize_disc
 from drive_disc_manager.planner import plan
@@ -24,7 +26,9 @@ def stock(discs):
 
 
 with TemporaryDirectory() as tmp:
-    root=Path(tmp)/'1'; cfg=dict(config(root), autoUpgrade=True, applyMarkers=True, includeOwned=False, reserve=1)
+    root=Path(tmp)/'1'
+    game_data_fixture.install(root)        # the names a note shows are the game's own data: it has to be there
+    cfg=dict(config(root), autoUpgrade=True, applyMarkers=True, includeOwned=False, reserve=1)
     save(root/'config.json',cfg)
     app=SimpleNamespace(root=root, account=1,ctx=SimpleNamespace(current_instance_idx=1,
                         controller=SimpleNamespace(game_win=SimpleNamespace(is_win_active=True)),

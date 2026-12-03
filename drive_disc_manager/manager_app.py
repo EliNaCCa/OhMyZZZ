@@ -4,7 +4,7 @@ from one_dragon.utils import os_utils
 from zzz_od.application.zzz_application import ZApplication
 from .drive_disc_manager_const import APP_ID, APP_NAME
 from .service import preview, rule_snapshot
-from .store import InventoryUnavailable, import_inventory, read
+from .store import InventoryUnavailable, account_folder, import_inventory, read
 from .manual_equip import MANUAL_GROUP, SCAN_GROUP, SelectionChanged, checked_scan, manual_request, verify_selection
 
 
@@ -18,7 +18,7 @@ class ManagerApp(ZApplication):
     def __init__(self,ctx,instance_idx,group_id):
         self.account = instance_idx
         self.group = group_id
-        self.root = ctx.get_plugin_data_dir(APP_ID)/str(instance_idx)
+        self.root = account_folder(ctx, instance_idx)
         super().__init__(ctx,APP_ID,op_name=APP_NAME,need_check_game_win=False)
         if group_id in (MANUAL_GROUP, SCAN_GROUP):
             self.run_record = None

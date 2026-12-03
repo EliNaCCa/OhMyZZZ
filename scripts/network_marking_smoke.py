@@ -90,5 +90,8 @@ def smoke(root):
 if __name__ == '__main__':
     home = Path(sys.argv[1])
     sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(home/'src'), str(home/'plugins')]
+    sys.path.insert(0, str(Path(__file__).resolve().parent))     # the smokes' shared helpers (this folder)
+    import game_data_fixture
     with TemporaryDirectory() as temp:
+        game_data_fixture.install(Path(temp)/'1')      # the names the plan shows are the game's own data
         smoke(Path(temp)/'1')

@@ -6,7 +6,7 @@ from PySide6.QtCore import Signal, Qt, QSignalBlocker, QTimer
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QWidget,
     QTableWidgetItem,QFileDialog,QInputDialog,QMessageBox,QAbstractItemView,QStackedWidget)
-from .store import read,save,config,import_inventory,digest,equipment_names,equipment_keys,snapshot_path,preview_path
+from .store import account_folder, read,save,config,import_inventory,digest,equipment_names,equipment_keys,snapshot_path,preview_path
 from .store import is_pinned, known_agents, toggle_pin
 from .service import preview
 from .subscriptions import sync, current_conflicts, can_merge, effective, field_tabs, resolve_conflict, save_config, save_config_draft, save_field_override
@@ -128,6 +128,8 @@ class ManagerInterface(BaseInterface):
         self.auto_sync.clicked.connect(lambda checked:self.set_flag('auto_sync',checked))
         self.rule_stamp = BodyLabel(); self.rule_stamp.setWordWrap(True)
         bar.addWidget(self.auto_sync); bar.addWidget(self.rule_stamp,1)
+        self.game_data_note = BodyLabel(); self.game_data_note.setWordWrap(True); self.game_data_note.hide()
+        box.addWidget(self.game_data_note)
         bar = QHBoxLayout(); box.addLayout(bar)
         self.rule_search = LineEdit(); self.rule_search.setPlaceholderText('搜索角色、套装、号位或来源'); self.rule_search.setClearButtonEnabled(True)
         self.only_conflicts = CheckBox('只看冲突'); self.rule_total = BodyLabel()
@@ -384,7 +386,7 @@ class ManagerInterface(BaseInterface):
 
     def on_interface_shown(self):
         # OneDragon caches embedded pages by navigation stack, not by account.
-        root = self.ctx.get_plugin_data_dir(APP_ID) / str(self.ctx.current_instance_idx)
+        root = account_folder(self.ctx, self.ctx.current_instance_idx)
         if root != getattr(self, 'root', None):
             self.equip_review = None
             self.detail_recent_index = None
@@ -740,6 +742,13 @@ class ManagerInterface(BaseInterface):
         revision = self.rules.get('version', '')
         self.rule_stamp.setText('上次更新 · '+stamp)
         self.rule_stamp.setToolTip(revision)
+        # The names the page shows are the game's own data; while it has not been downloaded there are none, and
+        # the page says so instead of leaving the player with English keys and no word.
+        from . import game_data
+        note = game_data.missing_note()
+        self.game_data_note.setText(note)
+        self.game_data_note.setVisible(bool(note))
+        self.game_data_note.setToolTip('游戏数据下载于 '+game_data.when() if game_data.when() else '')
         self.coverage = {tuple(group[k] for k in SELECTORS):group for group in self.report.get('reserveCoverage',[])}
         conflicts=self.conflicts=current_conflicts(self.rules,self.cfg['overrides']); fields=self.rules.get('fields',{})
         self.keys=sorted((set(fields)|set(self.cfg['overrides']))-{k for k in fields if k.endswith('/known')},key=lambda k:(k not in conflicts,k))

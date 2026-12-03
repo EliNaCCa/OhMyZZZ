@@ -5,20 +5,24 @@ No network and no account. The store's four files are built here with the SHAPE 
 carry an invisible tail ("雪兔梦游仙境 "); the English name of a suit is not spelled the way the published rules
 spell it; a stat that a revision of the store lacked (wind damage).
 
-What must hold:
+What must hold. The rule behind all of it: the game's names have ONE source, the store; nothing in the plugin
+writes out a name, and what the plugin does write is only how other parties spell things (keys, corrections).
 
   1. the tables come out of four well-formed files: every id -> its Chinese name; the tail is gone
-  2. the English spelling of the 26 suits the plugin always knew never changes, whatever the store does
-  3. a suit the plugin did not know (and the rules name) is spelled the way the rules spell it
-  4. a suit nobody names yet is still named in Chinese, and spelled, so it enters the inventory
-  5. without a download: only the 26, exactly as before; set_name says None for the others
+  2. the key of a suit is its English name in rules_style, for every suit but RULES_KEYS; each entry of
+     RULES_KEYS is a real exception, and no two suits share a key
+  3. no table of the game's names is left in the module
+  4. never attached: nothing is named and nothing is invented (a disc is Unknown, a stat is its spelling)
+  5. attached but nothing downloaded: the same. Names are not carried in the plugin.
   6. a store that is not one, or is an old revision (no wind): refused whole, the file on disk untouched
-  7. cn_equip.known_suits: the 26 with no download, the store's suits with one, the old spellings unchanged
-  8. agents: filed by the name the store gives, found through roster.agent_id (a rule's full name)
+  7. one source, so every path gives the same: the inventory, the showcase reader, the names the page shows
+  8. RULES_KEYS wins over an older copy of the store; the exporter's spellings are turned into real keys;
+     account_folder is the one place an account folder is worked out, and it attaches; agents by name
   9. sync writes the file beside the tables and the schema file in the reader folder, and only there
  10. sync_later: returns at once, one download at a time, a failure raises nothing, the names change once it is done
- 11. the stat names the plugin shows: the old ones with no store, the store's own with one, the keys never change
+ 11. the stat names the plugin shows are the store's; the keys offered to choose from never change
  12. an agent's name by the roster's identity key, for the agents the store names differently from the sheets
+ 13. a name the host's roster spells wrong is shown as a player read it off the game screen; only the display
 
     python scripts/game_data_smoke.py <repo>
 """
@@ -80,7 +84,7 @@ def build(files):
 
 print(f'a store made here: {len(SUITS)} suits, {len(STATS)} stats, {len(AGENTS)} agents')
 
-# 1. (the store's own text of 33700 carries a tail: the module must give the name without it)
+# 1. the tables come out of the four files: every id -> its Chinese name; a name's invisible tail is gone
 data = build(store())
 wrong_suits = [(sid, data['suits'].get(str(sid)), zh.strip()) for sid, _, zh in SUITS if data['suits'].get(str(sid)) != zh.strip()]
 wrong_stats = [(pid, data['stats'].get(str(pid)), zh) for pid, _, zh in STATS if data['stats'].get(str(pid)) != zh]
@@ -90,15 +94,32 @@ check('1 the invisible tail of a name is gone', data['suits']['33700'] == '雪�
 check('1 every key is a string (as it is once saved)', all(isinstance(k, str) for t in game_data.TABLES for k in data[t]))
 check('1 hp% and flat hp are two names', data['stats']['11102'] == '生命值百分比' and data['stats']['11103'] == '生命值')
 
-# 2. and 3.
-known = {sid for sid, _, _ in SUITS} & set(game_data.RULES_SPELLING)
-check(f'2 the {len(known)} suits the plugin always knew keep their spelling', all(data['suits_en'][str(sid)] == game_data.RULES_SPELLING[sid] for sid in known),
-      [(sid, data['suits_en'][str(sid)], game_data.RULES_SPELLING[sid]) for sid in known if data['suits_en'][str(sid)] != game_data.RULES_SPELLING[sid]])
-# the store's names of these would be folded differently without the fixed list: prove the list matters
-check('2 ... which the store\'s own English names would not give', any(game_data.rules_style(en) != game_data.RULES_SPELLING[sid] for sid, en, _ in SUITS if sid in known))
-check('3 a suit the rules name is spelled as they spell it', data['suits_en']['33500'] == 'WhiteWaterBallad' and data['suits_en']['34100'] == 'FeatheredFate')
-# 4.
-check('4 a suit nobody names yet is named in Chinese and spelled', data['suits']['34300'] == '星之碑' and data['suits_en']['34300'] == 'MonumentOfTheStar')
+# 2. the key of a suit. It is the suit's English name run through rules_style; RULES_KEYS holds exactly the suits
+#    for which that would NOT be the rules' spelling (the rules keep a sign or write a small word in lower case).
+in_store = {sid for sid, _, _ in SUITS}
+plain = in_store - set(game_data.RULES_KEYS)
+exceptions = in_store & set(game_data.RULES_KEYS)
+check(f'2 the key of a suit is its English name in rules_style, for every suit but the exceptions ({len(plain)})',
+      all(data['suits_en'][str(sid)] == game_data.rules_style(en) for sid, en, _ in SUITS if sid in plain),
+      [(sid, en, data['suits_en'][str(sid)]) for sid, en, _ in SUITS if sid in plain and data['suits_en'][str(sid)] != game_data.rules_style(en)])
+check(f'2 ...and each of the {len(exceptions)} exceptions in the store is spelled the way the rules spell it',
+      all(data['suits_en'][str(sid)] == game_data.RULES_KEYS[sid] for sid in exceptions),
+      [(sid, data['suits_en'][str(sid)], game_data.RULES_KEYS[sid]) for sid in exceptions if data['suits_en'][str(sid)] != game_data.RULES_KEYS[sid]])
+check('2 every exception is a real one: the rule would spell that suit another way',
+      all(game_data.rules_style(en) != game_data.RULES_KEYS[sid] for sid, en, _ in SUITS if sid in exceptions),
+      [sid for sid, en, _ in SUITS if sid in exceptions and game_data.rules_style(en) == game_data.RULES_KEYS[sid]])
+check('2 ...for one of the two reasons only: a sign the rules keep, or a small word in lower case',
+      all(any(c in key for c in "&'") or any(word in key for word in ('ofthe', 'in', 'Fromthe')) for key in game_data.RULES_KEYS.values()),
+      game_data.RULES_KEYS)
+check('2 no two suits of the store share a key', len(set(data['suits_en'].values())) == len(data['suits_en']))
+check('2 the rules\' spelling of the four suits they name beyond the old ones comes out of the rule alone',
+      all(k not in game_data.RULES_KEYS.values() for k in ('WhiteWaterBallad', 'FeatheredFate', 'ThornedRose', 'MonumentOfTheStar'))
+      and data['suits_en']['33500'] == 'WhiteWaterBallad' and data['suits_en']['34100'] == 'FeatheredFate')
+
+# 3. the game's names have one source: none of them is written out in the plugin
+check('3 no table of the game\'s names is left in the module (the fixed lists are gone)',
+      not [name for name in ('RULES_SPELLING', 'FIXED_SET_NAMES', 'FALLBACK_STAT_NAMES') if hasattr(game_data, name)])
+check('3 RULES_KEYS holds keys only, and no name', all(ord(c) < 128 for key in game_data.RULES_KEYS.values() for c in key), game_data.RULES_KEYS)
 
 with tempfile.TemporaryDirectory() as tmp:
     account = Path(tmp)/'plugin_data'/'drive_disc_manager'/'1'
@@ -106,12 +127,22 @@ with tempfile.TemporaryDirectory() as tmp:
     reader = account.parent/'_reader'
     reader.mkdir()
 
-    # 5. no download
+    # 4. never attached (a tool that never named an account folder): nothing is named, and nothing is invented
+    game_data._folder, game_data._data = None, None
+    check('4 never attached: the only suit keys are the six exceptions', game_data.spellings() == game_data.RULES_KEYS, sorted(game_data.spellings()))
+    check('4 never attached: no suit is named', game_data.set_name(32700) is None and game_data.set_names() == {})
+    check('4 never attached: no stat is named, and a spelling is shown as itself',
+          game_data.stat_labels() == {} and game_data.stat_label('crit_') == 'crit_' and game_data.stat_name(32303) is None)
+    check('4 never attached: no agent is named', game_data.agent_name('Anby') is None and game_data.agent_name_of('anby') is None)
+    check('4 never attached: a disc of a suit outside the six exceptions is Unknown and keeps its suit id (it is not keyed by a guess)',
+          (lambda d: (d['setKey'], d.get('suitId')))(cn_equip.to_zood(dict(equip_list=[dict(uid=1, id=31001, suit_id=31000, rarity=4, slot=1, level=0, lock=False, star=0,
+                                                                                          main_property=dict(key=11103, base_value=550, count=1), sub_properties=[])]))['discs'][0])
+          == (cn_equip.UNKNOWN_SET, '31000'))
+
+    # 5. attached, but nothing downloaded yet: the same as never attached. Names are not carried in the plugin.
     game_data.attach(account)
     game_data._data = None
-    check('5 with no download: only the suits the plugin always knew', game_data.spellings() == game_data.RULES_SPELLING)
-    check('5 ... and no Chinese name', game_data.set_name(33800) is None and game_data.stat_name(32303) is None and game_data.agent_name('Anby') is None)
-    check('5 a suit that was never known has no spelling either', game_data.suit_spelling(34300) is None)
+    check('5 attached, no download: the same, nothing named', game_data.spellings() == game_data.RULES_KEYS and game_data.set_names() == {} and game_data.stat_labels() == {})
 
     # 6. a store that is refused whole. Each case is the good store with one thing wrong.
     def attempt(broken, label):
@@ -128,7 +159,7 @@ with tempfile.TemporaryDirectory() as tmp:
     attempt({'equipments.json': []}, 'a file that is not a table')
     old = store(stats=STATS[:3])                         # the revision of 2026-10-21: no wind damage
     message = attempt({'property.json': old['property.json'], 'locs.json': old['locs.json']}, 'a revision without the wind stat')
-    check('6 ... and it says it is an old revision', '旧版本' in message, message)
+    check('6 ...and it says it is an old revision', '旧版本' in message, message)
     no_zh = store()
     no_zh['locs.json'] = {'en': no_zh['locs.json']['en']}
     attempt({'locs.json': no_zh['locs.json']}, 'a store with no Simplified Chinese')
@@ -155,43 +186,84 @@ with tempfile.TemporaryDirectory() as tmp:
 
 
     fake_fetch = fetch_of(store())
-
-
     maintenance.fetch = fake_fetch
-    try:
-        game_data._data = None
-        (reader/'wire_schemas.download.json').write_text('{}', encoding='utf-8')        # the other subscription's file
-        held = game_data.sync()
-    finally:
-        pass
+    game_data._data = None
+    (reader/'wire_schemas.download.json').write_text('{}', encoding='utf-8')        # the other subscription's file
+    held = game_data.sync()
     check('9 sync reads the four files of the store', [u.rsplit('/', 1)[1] for u in downloads] == list(game_data.FILES) and all(u.startswith(game_data.STORE) for u in downloads))
-    check('9 ... and writes one file beside the schema file, leaving that file as it was',
+    check('9 ...and writes one file beside the schema file, leaving that file as it was',
           sorted(p.name for p in reader.iterdir()) == ['apply.lock', 'game-data.json', 'wire_schemas.download.json']
           and (reader/'wire_schemas.download.json').read_text('utf-8') == '{}' and not list(reader.glob('*.part')),
           sorted(p.name for p in reader.iterdir()))
     check('9 it reports what it holds', held == (len(SUITS), len(STATS), len(AGENTS)), held)
     check('9 the names are read back from the file', game_data.set_name(34300) == '星之碑' and game_data.stat_name(32303) == '风属性伤害加成' and game_data.updated() is not None)
 
-    # 7. the plugin's own use of it
-    suits = cn_equip.known_suits()
-    check('7 with the store: the plugin knows the suits it always knew and the suits the store names',
-          set(suits) == set(game_data.RULES_SPELLING) | {sid for sid, _, _ in SUITS},
-          sorted(set(suits) ^ (set(game_data.RULES_SPELLING) | {sid for sid, _, _ in SUITS})))
-    check('7 ... and the suits it always knew are spelled as before', all(suits[sid] == spelling for sid, spelling in game_data.RULES_SPELLING.items() if sid in suits))
+    # 7. the plugin's own use of it: one source, so every path gives the same key and the same name
+    from drive_disc_manager import cn_export, cn_wire, showcase
+    from drive_disc_manager.store import account_folder, equipment_names
+    suits = game_data.spellings()
+    check('7 with the store: every suit the store names is keyed', set(suits) == in_store, sorted(set(suits) ^ in_store))
+    check('7 ...and keyed as when the store was built', all(suits[sid] == data['suits_en'][str(sid)] for sid in suits))
     record = dict(uid=501, id=34301, suit_id=34300, rarity=4, slot=1, level=0, lock=False, star=0,
                   main_property=dict(key=11103, base_value=550, count=1), sub_properties=[])
     disc = cn_equip.to_zood(dict(equip_list=[record]))['discs'][0]
-    check('7 a disc of a suit new to the plugin enters the inventory under its name, not as Unknown', disc['setKey'] == 'MonumentOfTheStar' and 'suitId' not in disc, disc)
-    (reader/'game-data.json').unlink()
-    game_data._data = None
-    disc = cn_equip.to_zood(dict(equip_list=[record]))['discs'][0]
-    check('7 without the store the same disc is Unknown and keeps its suit id', disc['setKey'] == cn_equip.UNKNOWN_SET and disc.get('suitId') == '34300', disc)
+    check('7 a disc of a suit new to the plugin enters the inventory under its key, not as Unknown', disc['setKey'] == 'MonumentOfTheStar' and 'suitId' not in disc, disc)
+    keyed = {sid: cn_equip.to_zood(dict(equip_list=[dict(record, id=sid + 1, suit_id=sid)]))['discs'][0]['setKey'] for sid in suits}
+    check('7 the inventory is written with the store\'s key for every suit', keyed == suits, [(sid, keyed[sid], suits[sid]) for sid in suits if keyed[sid] != suits[sid]])
+    check('7 the showcase reader uses the decoder\'s stat table, not a copy of it', showcase.PROPERTIES is cn_wire.PROPERTIES)
+    # one showcase entry per suit, each of which must match the inventory's disc of that suit (as to_zood makes it).
+    # A template id is suit * 100 + rank * 10 + slot (rank 4 is S): + 41 is an S-rank disc for slot 1.
+    showcase_keys = {}
+    for n, sid in enumerate(sorted(suits)):
+        uid = str(5000 + n)
+        entry = dict(Equipment=dict(Uid=uid, Id=sid + 41, Slot=1, Level=0, MainPropertyList=[dict(PropertyId=11103)], RandomPropertyList=[]), Slot=1)
+        disc = cn_equip.to_zood(dict(equip_list=[dict(record, uid=int(uid), id=sid + 41, suit_id=sid)]))['discs'][0]
+        showcase_keys[sid] = showcase.matched_piece(entry, {uid: disc}, {}) is not None
+    check('7 the showcase reader keys a suit by the same table', all(showcase_keys.values()), [sid for sid, ok in showcase_keys.items() if not ok])
+    # ...and it is the key that decides: the same entry under another key does not match
+    other = next(key for key in suits.values() if key != suits[34300])
+    check('7 (the same entry with a disc keyed another way does not match)',
+          showcase.matched_piece(dict(Equipment=dict(Uid='1', Id=34341, Slot=1, Level=0, MainPropertyList=[dict(PropertyId=11103)], RandomPropertyList=[]), Slot=1),
+                                 {'1': dict(disc, setKey=other)}, {}) is None)
+    names = equipment_names({})
+    check('7 the suit names the page shows are the store\'s', names == game_data.set_names() and names['Branch&BladeSong'] == '折枝剑歌', names.get('Branch&BladeSong'))
+    check('7 ...one name per suit', len(set(names.values())) == len(names))
+    dictionary = {'equipment': {'32700': {'EN': 'Branch & Blade Song', 'CHS': '折枝剑歌'}, '34400': {'EN': 'Bloodwing Nocturne', 'CHS': '赤翼夜曲'}}}
+    with_dictionary = equipment_names(dictionary)
+    check('7 the scanner\'s dictionary names a suit the same way where both have it', with_dictionary['Branch&BladeSong'] == '折枝剑歌')
+    check('7 ...and names the suits the store on this machine does not have (an older store, a newer dictionary)', with_dictionary['BloodwingNocturne'] == '赤翼夜曲')
+    dictionary['equipment']['32700']['CHS'] = '折枝剑歌（词典写法）'
+    check('7 where they disagree the store\'s name is the one shown', equipment_names(dictionary)['Branch&BladeSong'] == '折枝剑歌')
 
-    # 8. agents
+    # 8. a copy of the store downloaded before a key was put right must not bring the old key back
+    stale = dict(data, suits_en=dict(data['suits_en'], **{'32700': 'BranchBladeSong'}))
+    (reader/'game-data.json').write_text(json.dumps(stale, ensure_ascii=False), encoding='utf-8')
     game_data._data = None
+    check('8 RULES_KEYS wins over an older copy of the store on disk', game_data.suit_spelling(32700) == 'Branch&BladeSong' and game_data.set_names()['Branch&BladeSong'] == '折枝剑歌',
+          game_data.suit_spelling(32700))
+    check('8 ...and over nothing else: every other key is the file\'s', all(game_data.suit_spelling(sid) == data['suits_en'][str(sid)] for sid in suits if sid != 32700))
+
+    # 8b. the exporter's own spelling of five suits, turned into the key the plugin files a disc under
+    keys = set(suits.values())
+    check('8b each exporter spelling is turned into a key the game\'s data gives', all(target in keys for target in cn_export.SET_KEYS.values()),
+          [(a, b) for a, b in cn_export.SET_KEYS.items() if b not in keys])
+    check('8b ...and none of those spellings is itself a key the game\'s data gives (so this corrects the exporter, not the plugin)',
+          not [a for a in cn_export.SET_KEYS if a in keys], [a for a in cn_export.SET_KEYS if a in keys])
+
+    # 8c. account_folder: the one place that works out an account folder, and it attaches the game data
+    context = type('Context', (), {})()
+    context.get_plugin_data_dir = lambda app_id: Path(tmp)/'plugin_data'/app_id
+    game_data._folder, game_data._data = None, None
+    root = account_folder(context, 1)
+    check('8c account_folder gives the account\'s folder', root == account and root.name == '1', root)
+    check('8c ...and attaches the game data on the way, so every caller that uses it has the names',
+          game_data._folder == reader and game_data.set_name(32700) == '折枝剑歌', (game_data._folder, game_data.set_name(32700)))
+
+    # 8d. agents
     (reader/'game-data.json').write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    game_data._data = None
     check('8 an agent is found by its store name', game_data.agent_name('Soldier 11') == '「11号」')
-    check('8 ... and through the rules\' own aliases', game_data.agent_name(roster.agent_id('Anby Demara')) == '安比' and game_data.agent_name(roster.agent_id('Soldier 11 (Harin)')) == '「11号」')
+    check('8 ...and through the rules\' own aliases', game_data.agent_name(roster.agent_id('Anby Demara')) == '安比' and game_data.agent_name(roster.agent_id('Soldier 11 (Harin)')) == '「11号」')
     check('8 an agent nobody knows is None', game_data.agent_name('Nobody') is None)
 
     # 10. the background download: what the settings page and the start of a calculation call
@@ -236,9 +308,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check('10 a call while nothing is running starts one again', game_data.sync_later() is True and download_done())
     check('10 a download that fails raises nothing and leaves the file as it was', game_data.set_name(34300) == '星之碑')
 
-    # 11. the stat names the plugin shows. stat_reading is imported directly. The two editors are windows: their
-    # files start with "from PySide6 ...", which CI does not have, so the two UI packages are stood in for by
-    # modules whose every name is a dummy class. What is read below is still the editors' own tables.
+    # 11. the stat names the plugin shows come from the game's data and from nowhere else. stat_reading is
+    # imported directly. The two editors are windows: their files start with "from PySide6 ...", which CI does
+    # not have, so the two UI packages are stood in for by modules whose every name is a dummy class. What is
+    # read below is still the editors' own tables.
     from unittest.mock import MagicMock
     from drive_disc_manager import stat_reading
     with patch.dict(sys.modules, {'PySide6': MagicMock(), 'PySide6.QtCore': MagicMock(), 'PySide6.QtWidgets': MagicMock(),
@@ -246,29 +319,38 @@ with tempfile.TemporaryDirectory() as tmp:
         from drive_disc_manager import purpose_editor, reserve_presets
     (reader/'game-data.json').unlink()
     game_data._data = None
-    old_main = {'hp_': '生命值百分比', 'atk_': '攻击力百分比', 'crit_': '暴击率', 'impact': '冲击力', 'fire_dmg_': '火属性伤害', 'wind_dmg_': '风属性伤害'}
-    check('11 with no store: the names the plugin always showed', all(stat_reading.MAIN_STAT_NAMES[k] == v for k, v in old_main.items()),
-          {k: stat_reading.MAIN_STAT_NAMES[k] for k in old_main})
-    check('11 ... and format_stats the same', stat_reading.format_stats({'hp_': 24, 'atk': 19}) == '生命值百分比 24%、攻击力 19'
-          and stat_reading.format_stats({'fire_dmg_': 10}, signed=True) == '火属性伤害 +10%')
-    check('11 the keys offered to choose from do not depend on the store', list(stat_reading.MAIN_STAT_NAMES) == list(stat_reading.FALLBACK_STAT_KEYS)
+    # no store: nothing is named; every stat is shown as its spelling, with its unit
+    check('11 with no store every stat is shown as its spelling, and nothing is made up',
+          list(stat_reading.MAIN_STAT_NAMES.values()) == list(stat_reading.MAIN_STAT_KEYS)
+          and reserve_presets.STAT_NAMES['atk'] == 'atk' and purpose_editor.SUBSTAT_NAMES['pen'] == 'pen')
+    check('11 ... in a disc\'s line too', stat_reading.format_stats({'hp_': 24, 'atk': 19}) == 'hp_ 24%、atk 19'
+          and stat_reading.format_stats({'fire_dmg_': 10}, signed=True) == 'fire_dmg_ +10%')
+    check('11 the keys offered to choose from do not depend on the store', list(stat_reading.MAIN_STAT_NAMES) == list(stat_reading.MAIN_STAT_KEYS)
           and list(purpose_editor.SUBSTAT_NAMES) == list(purpose_editor.SUBSTAT_KEYS))
-    (reader/'game-data.json').write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')      # the store: 4 stats, 2 agents
+    (reader/'game-data.json').write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')      # the store: 4 stats
     game_data._data = None
-    check('11 with the store: a stat it names is named as the store names it (wind)', stat_reading.MAIN_STAT_NAMES['wind_dmg_'] == '风属性伤害加成'
+    # the store made here names 4 stats: percent hp, flat hp, crit rate, wind bonus
+    check('11 with the store: a stat it names is named as it names it (wind)', stat_reading.MAIN_STAT_NAMES['wind_dmg_'] == '风属性伤害加成'
           and stat_reading.format_stats({'wind_dmg_': 30}) == '风属性伤害加成 30%')
-    check('11 ... and one it does not name keeps the plugin\'s name', stat_reading.MAIN_STAT_NAMES['fire_dmg_'] == '火属性伤害'
-          and stat_reading.MAIN_STAT_NAMES['lumiflux_dmg_'] == '流光伤害')
+    check('11 ...percent and flat are two names', stat_reading.MAIN_STAT_NAMES['hp_'] == '生命值百分比' and reserve_presets.STAT_NAMES['hp'] == '生命值'
+          and purpose_editor.SUBSTAT_NAMES['hp_'] == '生命值百分比')
+    check('11 ...and one it does not name is shown as its spelling, not under a name the plugin made up',
+          stat_reading.MAIN_STAT_NAMES['fire_dmg_'] == 'fire_dmg_' and stat_reading.MAIN_STAT_NAMES['lumiflux_dmg_'] == 'lumiflux_dmg_',
+          (stat_reading.MAIN_STAT_NAMES['fire_dmg_'], stat_reading.MAIN_STAT_NAMES['lumiflux_dmg_']))
     check('11 the three tables name a spelling alike', all(stat_reading.MAIN_STAT_NAMES[k] == reserve_presets.STAT_NAMES[k] == purpose_editor.SUBSTAT_NAMES[k]
           for k in set(stat_reading.MAIN_STAT_NAMES) & set(reserve_presets.STAT_NAMES) & set(purpose_editor.SUBSTAT_NAMES)))
     check('11 an unknown spelling is shown as it is, never blank', stat_reading.MAIN_STAT_NAMES['no_such_stat'] == 'no_such_stat'
           and stat_reading.format_stats({'no_such_stat': 1}) == 'no_such_stat 1' and purpose_editor.SUBSTAT_NAMES.get('no_such_stat') == 'no_such_stat')
-    check('11 the flat stats are not renamed by a store that has no name for them', reserve_presets.STAT_NAMES['atk'] == '攻击力'
-          and purpose_editor.SUBSTAT_NAMES['pen'] == '穿透值', (reserve_presets.STAT_NAMES['atk'], purpose_editor.SUBSTAT_NAMES['pen']))
+    check('11 the editors hold no name of their own: their tables are the module\'s, asked when read',
+          not hasattr(purpose_editor, 'FLAT_STAT_NAMES') and not hasattr(reserve_presets, 'FLAT_STAT_NAMES')
+          and isinstance(reserve_presets.STAT_NAMES, game_data.StatNames) and isinstance(purpose_editor.SUBSTAT_NAMES, game_data.StatNames))
+    (reader/'game-data.json').unlink()
+    game_data._data = None
+    check('11 ...so when the store is gone their names are gone with it', reserve_presets.STAT_NAMES['atk'] == 'atk')
 
     # 12. an agent's name by the roster's identity key. The store files "Soldier 0 Anby"; the sheets write
     # "Anby: Soldier 0", and a player's saved lists hold the identity key of the latter.
-    (reader/'game-data.json').unlink()
+    (reader/'game-data.json').unlink(missing_ok=True)
     forms = store(agents=[(1011, 'Avatar_Female_Size02_Anbi', 'Anby', '安比'), (1201, 'Avatar_Female_Soldier0', 'Soldier 0 Anby', '零号·安比'),
                           (1301, 'Avatar_Male_Starlight', 'Starlight Billy', '星徽·比利'), (1401, 'Avatar_Female_Jane', 'Jane', '简')])
     game_data._data = None

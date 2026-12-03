@@ -5,19 +5,9 @@ import re
 import time
 from collections import Counter
 
+from . import game_data
+from .cn_wire import PROPERTIES      # the game's own stat ids: one table, the decoder's
 from .store import fingerprint
-
-
-PROPERTIES = {11102:'hp_', 11103:'hp', 12102:'atk_', 12103:'atk', 12202:'impact',
-              13102:'def_', 13103:'def', 20103:'crit_', 21103:'crit_dmg_', 23103:'pen_',
-              23203:'pen', 30502:'energyRegen_', 31203:'anomProf', 31402:'anomMas_',
-              31503:'physical_dmg_', 31603:'fire_dmg_', 31703:'ice_dmg_', 31803:'electric_dmg_',
-              31903:'ether_dmg_', 32303:'wind_dmg_'}
-# Suit IDs newer than inventory_scan's translation dictionary. 33700-34000 are as the game labels them on a CN
-# account: every disc of those suits matched, stat for stat, a disc the warehouse OCR showed under that name
-# (2026-11-30). 34100 and 34200 that account does not hold; they are the upstream table's names, unchecked.
-EXTRA_SETS = {33700:'BunnyinWonderland', 33800:'NotesFromtheChained', 33900:'WutheringSalon',
-              34000:'TheSkyAblaze', 34100:'FeatheredFate', 34200:'ThornedRose'}
 
 
 def valid_uid(value):
@@ -53,7 +43,7 @@ def matched_piece(entry, discs, wiki):
     slot = template % 10
     label = wiki.get('equipment', {}).get(str(suit), {}).get('EN', {})
     label = label.get('name') if isinstance(label, dict) else label
-    set_key = EXTRA_SETS.get(suit) or (label or '').replace(' ', '')
+    set_key = game_data.suit_spelling(suit) or (label or '').replace(' ', '')
     mains = equipment.get('MainPropertyList', equipment.get('MainStatList'))
     subs = equipment['RandomPropertyList']
     if len(mains) != 1 or not isinstance(subs, list):

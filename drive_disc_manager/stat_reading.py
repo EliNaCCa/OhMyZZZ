@@ -5,15 +5,15 @@ from decimal import Decimal
 
 from . import game_data
 
-# The stat spellings this plugin names for a main stat, in the order they were listed before the names came from
-# the game's data: the keys of MAIN_STAT_NAMES are these and only these, so that what is offered to choose from
-# does not change when the game's data brings a stat this plugin has not dealt with yet.
-FALLBACK_STAT_KEYS = ('hp_', 'atk_', 'def_', 'crit_', 'crit_dmg_', 'anomProf', 'pen_', 'impact', 'energyRegen_',
-                      'anomMas_', 'physical_dmg_', 'fire_dmg_', 'ice_dmg_', 'electric_dmg_', 'ether_dmg_', 'wind_dmg_',
-                      'lumiflux_dmg_')
+# The spellings a main stat can have, in the order they are offered to choose from: what a disc can carry minus
+# the stats that are only ever sub stats. This is a list of spellings, not of names: each is named by the game's
+# own data (game_data), and offered whether or not that data names it on this machine.
+MAIN_STAT_KEYS = ('hp_', 'atk_', 'def_', 'crit_', 'crit_dmg_', 'anomProf', 'pen_', 'impact', 'energyRegen_',
+                  'anomMas_', 'physical_dmg_', 'fire_dmg_', 'ice_dmg_', 'electric_dmg_', 'ether_dmg_', 'wind_dmg_',
+                  'lumiflux_dmg_')
 
 
-MAIN_STAT_NAMES = game_data.StatNames(keys=FALLBACK_STAT_KEYS)
+MAIN_STAT_NAMES = game_data.StatNames(keys=MAIN_STAT_KEYS)
 
 
 def compact(text):

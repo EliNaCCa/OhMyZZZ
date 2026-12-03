@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))     # the smokes' shared helpers (this folder)
+import game_data_fixture
 from drive_disc_manager.engine import NAME, VERSION, managed
 from drive_disc_manager.optimizer import loopback_json, saved_targets, candidate_pool, select_candidate
 from drive_disc_manager.service import preview
@@ -81,6 +83,7 @@ def smoke_contested_shortlist(endpoint, pieces):
 def smoke(source):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)/'1'
+        game_data_fixture.install(root)          # the names the plan shows are the game's own data
         if source:
             cached = root.parent/'_optimizer'/VERSION/NAME
             cached.parent.mkdir(parents=True)

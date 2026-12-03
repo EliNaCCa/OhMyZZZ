@@ -15,9 +15,9 @@ from .subscriptions import SLOT_MAIN
 
 
 # The names of the main stats, for showing and for the list offered when no slot is chosen: the same spellings as
-# before, with the three flat ones added; each is named as the game's data names it.
-FLAT_STAT_NAMES = {'hp': '生命值', 'atk': '攻击力', 'def': '防御力'}
-STAT_NAMES = game_data.StatNames(fixed=FLAT_STAT_NAMES, keys=[*MAIN_STAT_NAMES, *FLAT_STAT_NAMES])
+# before, with the three flat ones added; each is shown under its official Chinese name (game_data).
+FLAT_STATS = ('hp', 'atk', 'def')
+STAT_NAMES = game_data.StatNames(keys=[*MAIN_STAT_NAMES, *FLAT_STATS])
 
 
 def scope_name(scope, names):

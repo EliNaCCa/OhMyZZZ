@@ -6,9 +6,24 @@ from collections import Counter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .drive_disc_manager_const import APP_ID
+
 
 class InventoryUnavailable(ValueError):
     """No current reader export is available for this run."""
+
+
+def account_folder(ctx, index):
+    """The folder of one account under this plugin's data folder.
+
+    This is the one place that works it out, and it tells the game's names (game_data) where the player's files
+    are: the game data lives in the folder shared by the accounts, so every caller that learns an account folder
+    here has the names, whichever way it came in (the settings page, a run, the run record).
+    """
+    from . import game_data
+    root = ctx.get_plugin_data_dir(APP_ID)/str(index)
+    game_data.attach(root)
+    return root
 
 
 def digest(value):
@@ -57,11 +72,13 @@ def roll_base(z):
 
 
 def equipment_names(wiki):
-    """Map a scanner setKey to its Chinese name in flat and localized wiki exports."""
-    # Missing from inventory_scan 1.4.7. Exact names share a Suit ID in Enka's ZZZ store.
-    names = {'BunnyinWonderland':'雪兔梦游仙境', 'NotesFromtheChained':'囚徒手记',
-             'WutheringSalon':'呼啸沙龙', 'TheSkyAblaze':'拂晓行纪',
-             'FeatheredFate':'谶羽之誓', 'ThornedRose':'荆棘玫瑰'}
+    """Map a suit's key to its Chinese name: the game's own names (game_data) over the scanner dictionary's.
+
+    The dictionary is what the scanner reads the warehouse with; the game's names come first wherever both
+    have the suit, and name the suits the dictionary does not know yet.
+    """
+    from . import game_data
+    names = {}
     for entry in wiki.get('equipment', {}).values():
         if not isinstance(entry, dict):
             continue
@@ -72,6 +89,7 @@ def equipment_names(wiki):
             zh = zh.get('name')
         if isinstance(en, str) and en.strip() and isinstance(zh, str) and zh.strip():
             names[en.replace(' ', '')] = zh.strip()
+    names.update(game_data.set_names())
     return names
 
 

@@ -197,8 +197,8 @@ def recover(root, since):
     if offer is None:
         return False
     kind, found = offer
-    # A suit named by the game's data since this plugin's release is written with its name: tell game_data where
-    # the player's files are.
+    # The inventory is written with the game's own suit keys; this path may run without the settings page or a
+    # run having worked out the account folder, so it tells the game's names where the player's files are itself.
     from . import game_data
     game_data.attach(root)
     # A capture that got the complete response but ended before the exporter decoded it. The exporter's

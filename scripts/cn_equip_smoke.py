@@ -30,7 +30,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# the plugin (the repository root), and the smokes' own shared helpers (this folder): the latter is not on the
+# path when a step is run with runpy, as scripts/ci_step.py does
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+import game_data_fixture
 
 
 def disc(uid, template, level, lock, main, subs):
@@ -60,8 +63,6 @@ def fixture():
     return dict(source='fixture', schema='CNPRODWin3.3.0', command_id_hex='0x06D0', message_index=1,
                 direction='20501-51186', body_len=83178, xorpad=None,
                 suit_ids=sorted({r['suit_id'] for r in rows}), equip_count=len(rows), equip_list=rows)
-
-
 def write_capture(root, name, data=None, *, complete=True, decoded=False, equip=None):
     """A capture folder laid out as the exporter lays one out. `equip` overrides the decoded file's bytes."""
     run = root/'cn-captures'/name
@@ -99,9 +100,13 @@ def main():
     args = parser.parse_args()
     if args.capture and not args.home:
         parser.error('--capture needs the OneDragon folder, where the exporter is installed')
-    from drive_disc_manager import cn_equip, cn_reader
+    from drive_disc_manager import cn_equip, cn_reader, game_data
     from drive_disc_manager.cn_export import normalize
     from drive_disc_manager.store import save
+
+    # The game's data has to be there before a disc is keyed: a small copy for the fixture's suits, attached.
+    with TemporaryDirectory() as own:
+        game_data_fixture.install(Path(own)/'plugin_data'/'drive_disc_manager'/'1')
 
     data = fixture()
     # Every real disc followed these; the fixture keeps to them.
@@ -172,6 +177,7 @@ def main():
 
     with TemporaryDirectory() as tmp:
         account = Path(tmp)/'plugin_data'/'drive_disc_manager'/'1'
+        game_data_fixture.install(account)          # the same data for the account the recovery paths use
         state = account.parent/'_reader'/cn_reader.STATE
         output = account/'exports'/'zzz-drives-zood-v1.json'
         output.parent.mkdir(parents=True)
