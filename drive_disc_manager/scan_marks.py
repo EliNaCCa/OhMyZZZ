@@ -32,6 +32,30 @@ def observed_grade(items):
     return observed_header(items)[2]
 
 
+def parse_disc_panel(parser, items):
+    from .game_data import set_names
+    from .stat_reading import compact
+
+    parsed = [dict(item, text=item['text'].replace('【', '[').replace('】', ']')) for item in items]
+    disc = parser.parse_ocr_result(parsed, None)
+    if disc is None:
+        return None
+    titles = {match[1] for item in items if item.get('confidence', 0) >= .85
+              if (match := re.fullmatch(r'(.+)\[[1-6]\]', compact(item['text'])))}
+    if len(titles) == 1:
+        title = titles.pop()
+        matches = [key for key, label in set_names().items() if compact(label) == title]
+        if len(matches) == 1:
+            disc['setKey'] = matches[0]
+    from .stat_reading import main_stat_label, valid_slot_main
+    # The scanner can fall back to HP% for elemental bonuses its dictionary lacks.
+    shown = main_stat_label(items, parser)
+    if shown and shown != disc['mainStatKey'] and valid_slot_main(dict(disc, mainStatKey=shown)):
+        disc['mainStatKey'] = shown
+        disc['substats'] = parser._parse_substats(parser._sort_ocr_items(parsed), shown)
+    return disc
+
+
 class MarkReader:
     def __init__(self, parser, ocr, footer, cell=None, text_cache=None, controls=None):
         self.parser = parser
@@ -42,22 +66,9 @@ class MarkReader:
         self.controls = controls
 
     def parse_ocr_result(self, items, image):
-        # The host's spelling dictionary mutates its input. Preserve raw value tokens.
-        parsed_items = [dict(i, text=i['text'].replace('【','[').replace('】',']')) for i in items]
-        result = self.parser.parse_ocr_result(parsed_items, None)
+        result = parse_disc_panel(self.parser, items)
         if result is None:
             return None
-        from .stat_reading import main_stat_label, valid_slot_main
-        # The scanner's parser names a main stat by substring and falls back to HP% when nothing matches,
-        # so a stat it has no entry for (wind damage on slot 5) is reported as HP%. It then drops any substat
-        # equal to that main stat. Trust the game's own main-stat line when it clearly names a stat that fits
-        # the slot, and read the substats again under the corrected name. The value check below still applies.
-        shown = main_stat_label(items, self.parser)
-        if shown and shown != result['mainStatKey'] and valid_slot_main(dict(result, mainStatKey=shown)):
-            result['mainStatKey'] = shown
-            # The parser sorts OCR items into reading order before its first pass but not inside _parse_substats,
-            # and OCR can list both labels of two same-named lines before their values. Sort the same way first.
-            result['substats'] = self.parser._parse_substats(self.parser._sort_ocr_items(parsed_items), shown)
         from .disc_owner import read_owner
         result['ownerState'], result['location'] = read_owner(image, getattr(self.parser, 'icon_matcher', None))
         mark, lock = read_controls(self.ocr, self.footer, self.controls)

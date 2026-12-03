@@ -7,7 +7,7 @@ from one_dragon.base.geometry.point import Point
 from zzz_od.operation.back_to_normal_world import BackToNormalWorld
 
 from .store import equipment_names, fingerprint, read
-from .scan_marks import observed_grade
+from .scan_marks import observed_grade, parse_disc_panel
 from .stat_reading import measure
 
 
@@ -125,8 +125,7 @@ class EquipUI:
         level = re.search(r'(?:等级|Lv\.?)(\d{1,2})/15',raw,re.I)
         if not slot or int(slot[1]) != target['slot'] or not level or '主属性' not in raw or '副属性' not in raw:
             return None
-        for i in data: i['text'] = i['text'].replace('【','[').replace('】',']')
-        disc = self.parser.parse_ocr_result([dict(i) for i in data], None)
+        disc = parse_disc_panel(self.parser, data)
         if not disc or observed_grade(data) != 'S' or disc['level'] != int(level[1]): return None
         disc['observedValues'] = measure(data, disc, self.parser)
         return disc, raw

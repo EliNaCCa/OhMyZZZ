@@ -49,7 +49,7 @@ def smoke(home):
                               ocr=ocr, screen_loader=SimpleNamespace(get_area=lambda *_:area))
         app = SimpleNamespace(root=root, account=1, ctx=ctx)
         scanner = SimpleNamespace(drive_disk_scanner=SimpleNamespace(parser=parser))
-        sample = dict(id='1', setKey=parser.translation_service.translate_equipment('谶羽之誓','EN').replace(' ',''),
+        sample = dict(id='1', setKey='FeatheredFate',
                       slotKey='5',level=3,rarity='S',mainStatKey='atk_',
                       substats=[dict(key=k, upgrades=1) for k in ('atk','crit_','def_','hp')])
         fp = fingerprint(sample)

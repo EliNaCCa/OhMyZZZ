@@ -11,7 +11,7 @@ from one_dragon.utils import cv2_utils
 from .warehouse import enter_warehouse, warehouse_header
 from .store import digest, fingerprint, read, save, config
 from .marks import mark_action, marker_for, owns_spare
-from .scan_marks import mark_hint, observed_header, read_controls
+from .scan_marks import mark_hint, observed_header, parse_disc_panel, read_controls
 from .stat_reading import measure
 from .task_order import marker_conflict
 
@@ -82,8 +82,7 @@ class Marker:
         slot, level, rank = observed_header(items)
         if slot is None or level is None or rank is None or ('主属性' not in texts and 'MainStat' not in texts):
             return None
-        parsed_items = [dict(i, text=i['text'].replace('【','[').replace('】',']')) for i in items]
-        disc = self.parser.parse_ocr_result(parsed_items, None)
+        disc = parse_disc_panel(self.parser, items)
         if not disc or str(disc['slotKey']) != slot:
             return None
         disc.update(rarity=rank, level=level)
