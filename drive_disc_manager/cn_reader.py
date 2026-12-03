@@ -121,7 +121,7 @@ def elevated():
         kernel32.CloseHandle(token)
 
 
-def start(root, is_cn):
+def start(root, is_cn, *, output_path=None):
     """Launch the exporter for this account, then the player logs in within WAIT_MINUTES.
 
     The exporter needs administrator rights to listen to the game's traffic. OneDragon started by a scheduled
@@ -130,6 +130,10 @@ def start(root, is_cn):
     """
     exe = executable(root.parent/'_reader')
     output, args = arguments(root, exe)
+    if output_path is not None:
+        args[args.index('--output') + 1] = str(output_path)
+        args[args.index(CALCULATOR_OUTPUT) + 1] = str(output_path.with_name('calculator.json'))
+        output = output_path
     output.parent.mkdir(parents=True, exist_ok=True)
     (root/'cn-captures').mkdir(parents=True, exist_ok=True)
     for pid, account in running():
@@ -156,8 +160,51 @@ def start(root, is_cn):
         detail = '已取消管理员确认。读取器需要管理员权限才能监听登录通信' if exc.winerror == 1223 else '无法启动国服读取器 · ' + str(exc.strerror or exc)
         raise ValueError(detail) from exc
     pid = win32process.GetProcessId(info['hProcess'])
-    save(root.parent/'_reader'/STATE, dict(account=root.name, pid=pid, started=started, status='waiting', inherited=inherited))
+    record = dict(account=root.name, pid=pid, started=started, status='waiting', inherited=inherited)
+    if output_path is not None:
+        record['currentFile'] = str(output.with_name('inventory.json'))
+    save(root.parent/'_reader'/STATE, record)
     return pid
+
+
+def start_current(root, is_cn):
+    """Give the managed reader a private output directory for this login."""
+    from threading import Thread
+    from uuid import uuid4
+
+    from .cn_live import follow
+    from .maintenance import exclusive
+
+    with exclusive(root.parent/'_maintenance'):
+        start(root, is_cn, output_path=(root/'cn-reading'/uuid4().hex/'native.json').resolve())
+        record = saved(root)
+    output = Path(record['currentFile'])
+    failure = output.with_name('failure.json')
+    deadline = time.monotonic() + WAIT_MINUTES * 60
+
+    def listen():
+        try:
+            follow(root, lambda: time.monotonic() >= deadline or saved(root) != record,
+                   inventory_file=output, since=record['started'])
+            if not output.is_file() and saved(root) == record:
+                reason = outcome(root, record['pid'], output.with_name('native.json'))
+                save(failure, {'reason': reason if reason and reason != '已导出库存' else '等待本轮完整登录库存超时'})
+        except Exception as exc:
+            save(failure, {'reason': str(exc) or type(exc).__name__})
+
+    Thread(target=listen, name='OhMyZZZ current inventory', daemon=True).start()
+    return record
+
+
+def current_status(root):
+    record = saved(root)
+    if record.get('account') != root.name or not record.get('currentFile'):
+        return None, ''
+    output = Path(record['currentFile'])
+    reason = read(output.with_name('failure.json'), {}).get('reason', '')
+    if not reason and not output.is_file() and time.time() >= record['started'] + WAIT_MINUTES * 60:
+        reason = '等待本轮完整登录库存超时'
+    return output, reason
 
 
 def outcome(root, pid, output):

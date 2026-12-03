@@ -390,6 +390,52 @@ def smoke(home, tmp):
     after = read(account/cn_export.FILE)
     assert (widget.rows[0]['id'], widget.rows[0]['set']) == ('501', 'NewSuit'), widget.preview_note.text()
     assert after['exportStamp'] == before['exportStamp']
+
+    from time import time
+    from drive_disc_manager import cn_reader
+    pending = (account/'cn-reading'/'round'/'inventory.json').resolve()
+    state = account.parent/'_reader'/cn_reader.STATE
+    started_at = time() - 10
+    record = dict(account=account.name, currentFile=str(pending), started=started_at)
+    save(state, dict(record, started=started_at-cn_reader.WAIT_MINUTES*60))
+    widget.refresh_cn_reader()
+    assert '上次库存' in widget.cn_inventory_status.text() and '超时' in widget.cn_inventory_status.text()
+    save(state, record)
+    raw = read(file)
+    raw['discs'].append(dict(raw['discs'][0], id='502'))
+    raw['loginInventory'] = dict(account='2', login='current', started=started_at + 1)
+    save(pending, raw)
+    widget.refresh_cn_reader()
+    assert '请点「读取仓库」' in widget.cn_inventory_status.text()
+
+    def check_live(ctx, instance, *, current_inventory):
+        assert current_inventory and instance == 2 and ctx is context
+        cn_export.refresh(account, lambda: None, path=pending, game_count=warehouse_total)
+        from drive_disc_manager.service import preview
+        preview(account, refresh=False, triage_only=True)
+
+    def verify():
+        widget.scan_button.click()
+        deadline = monotonic()+5
+        while widget.preview_job is not None and monotonic() < deadline:
+            app.processEvents()
+            sleep(.005)
+        assert widget.preview_job is None
+
+    with patch('drive_disc_manager.manual_equip.run_scan_preview', side_effect=check_live):
+        warehouse_total = 3
+        verify()
+        assert '游戏仓库 3 张' in widget.preview_note.text() and '上次库存' in widget.cn_inventory_status.text()
+        assert read(account/cn_export.FILE) == after
+        warehouse_total = 2
+        for stale in (dict(raw['loginInventory'], account='1'), dict(raw['loginInventory'], started=started_at-1)):
+            save(pending, dict(raw, loginInventory=stale))
+            verify()
+            assert read(account/cn_export.FILE) == after and '上次库存' in widget.cn_inventory_status.text()
+        save(pending, raw)
+        verify()
+    assert '本轮库存 · 2 张' in widget.cn_inventory_status.text(), widget.preview_note.text()
+    assert {row['id'] for row in widget.rows} == {'501', '502'}
     widget.close()
 
 
@@ -398,4 +444,4 @@ if __name__ == '__main__':
     args.add_argument('--home', type=Path, required=True)
     with TemporaryDirectory() as tmp:
         smoke(args.parse_args().home.resolve(), Path(tmp))
-    print('PASS embedded settings: responsive sync, account switch, inherited quota and same-file metadata refresh')
+    print('PASS embedded settings, same-file metadata refresh, current inventory verification and previous inventory fallback')

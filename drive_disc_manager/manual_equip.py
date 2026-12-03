@@ -50,8 +50,9 @@ def run_confirmed(ctx, request):
     return _run_interactive(ctx, request, MANUAL_GROUP, '换装')
 
 
-def run_scan_preview(ctx, account):
-    return _run_interactive(ctx, {'account': account}, SCAN_GROUP, '扫描预览')
+def run_scan_preview(ctx, account, *, current_inventory=False):
+    action = '核对本轮库存' if current_inventory else '扫描预览'
+    return _run_interactive(ctx, {'account': account, 'currentInventory': current_inventory}, SCAN_GROUP, action)
 
 
 def _run_interactive(ctx, request, group, action):

@@ -67,6 +67,8 @@ class ManagerInterface(BaseInterface):
         bar = QHBoxLayout(); box.addLayout(bar)
         self.scan_button = self.button(bar,'扫描仓库',self.start_game_scan,primary=True)
         self.scan_button.setToolTip('更新库存并计算留盘建议')
+        self.cn_inventory_status = BodyLabel()
+        box.addWidget(self.cn_inventory_status)
         self.calculate_buttons = [self.button(bar,'重新计算',self.start_preview)]
         bar.addStretch()
         self.detail_button = self.button(bar,'盘详情',self.open_disc_detail)
@@ -538,8 +540,8 @@ class ManagerInterface(BaseInterface):
         from .reader_region import cn_client
         self.check_account(self.root)
         if self.cfg['inventorySource'] == 'cn_export':
-            cn_reader.start(self.root, lambda: cn_client(self.ctx))
-            self.set_status(cn_reader.hint())
+            cn_reader.start_current(self.root, lambda: cn_client(self.ctx))
+            self.set_status('请登录游戏，等库存就绪后点「读取仓库」核对。')
             return
         if cn_client(self.ctx) or self.cfg['inventorySource'] != 'network':
             self.reload()
@@ -551,6 +553,10 @@ class ManagerInterface(BaseInterface):
         """While this account's exporter is waiting, report when it exports or stops."""
         from . import cn_reader
         if self.cfg.get('inventorySource') != 'cn_export':
+            return
+        path, _ = cn_reader.current_status(self.root)
+        if path is not None:
+            self.show_cn_inventory_status()
             return
         record = cn_reader.saved(self.root)
         if (record.get('account') != self.root.name or record.get('status') != 'waiting' or not record.get('pid')
@@ -564,6 +570,22 @@ class ManagerInterface(BaseInterface):
         result = cn_reader.close(self.root, record['pid'])
         if result and result != '已导出库存':
             self.set_status(result)
+
+    def show_cn_inventory_status(self):
+        from datetime import datetime
+        from .cn_reader import current_status
+        path, reason = current_status(self.root)
+        inventory = self.cn_last_export
+        written = inventory.get('exportWrittenNs')
+        stamp = datetime.fromtimestamp(written / 1e9).strftime('%m-%d %H:%M') if written else ''
+        verified = path is not None and str(path) == inventory.get('exportFile') and inventory.get('verifiedLogin')
+        if verified:
+            text = f'本轮库存 · {len(inventory["discs"])} 张 · {stamp}'
+        else:
+            text = f'上次库存 · {len(inventory["discs"])} 张 · {stamp}' if written else '尚无已保存库存'
+            if path is not None:
+                text += ' · ' + (reason or ('请点「读取仓库」核对本轮库存' if path.is_file() else '等待本轮登录库存'))
+        self.cn_inventory_status.setText(text)
 
     def acknowledge_salvage(self, root, batch, inventory):
         from .salvage_audit import close_reviewed
@@ -688,11 +710,13 @@ class ManagerInterface(BaseInterface):
                     or str(request['account']) != self.root.name):
                 self.equip_review = None
         inventory = read(snapshot_path(self.root,self.cfg), {})
+        self.cn_inventory_status.setVisible(cn_export)
         if cn_export:
             from .cn_export import source_path
             self.cn_file = source_path(self.root, inventory)
             self.cn_last_export = inventory
             self.export_folder.setToolTip(str(self.cn_file.parent))
+            self.show_cn_inventory_status()
         wiki = read(wiki_path(), {})
         from .roster import preview_bindings
         self.preview_bindings = preview_bindings(self.cfg['profiles'], wiki)
@@ -1593,9 +1617,18 @@ class ManagerInterface(BaseInterface):
             ready, reason = scanner_status(self.ctx, account)
             if not ready:
                 raise ValueError(reason)
+        if self.cfg['inventorySource'] == 'cn_export':
+            from .cn_reader import current_status
+            path, reason = current_status(self.root)
+            if path is not None:
+                if reason or not path.is_file():
+                    self.set_status(reason or '尚未收到本轮完整登录库存')
+                    return
+                self.start_preview(from_game=True, current_inventory=True)
+                return
         self.start_preview(from_game=True)
 
-    def start_preview(self, *, import_path=None, reuse_allocations=False, from_game=False, builds=False):
+    def start_preview(self, *, import_path=None, reuse_allocations=False, from_game=False, builds=False, current_inventory=False):
         account = self.root
         self.check_account(account)
         if self.preview_job is not None:
@@ -1605,7 +1638,7 @@ class ManagerInterface(BaseInterface):
         network = from_game and source == 'network'
         cn_import = source == 'cn_export' and (from_game or import_path is not None)
         self.preview_job = account
-        self.scanning_game = from_game and source == 'ocr'
+        self.scanning_game = current_inventory or (from_game and source == 'ocr')
         self.preview_refresh_accounts.discard(account)
         self.show_preview_job()
         self.apply_button.setEnabled(False)
@@ -1613,7 +1646,10 @@ class ManagerInterface(BaseInterface):
         def worker():
             error = ''
             try:
-                if network or cn_import:
+                if current_inventory:
+                    from .manual_equip import run_scan_preview
+                    run_scan_preview(self.ctx, int(account.name), current_inventory=True)
+                elif network or cn_import:
                     from .maintenance import exclusive
                     from .service import rule_snapshot
                     def same_account():

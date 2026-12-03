@@ -74,7 +74,8 @@ with TemporaryDirectory() as tmp, ExitStack() as stack:
     # Clicking goes through the page's own handler, which turns a refusal into a warning.
     def click():
         before = len(launched), len(warnings)
-        widget.reader_open.clicked.emit()
+        with patch('threading.Thread.start'):
+            widget.reader_open.clicked.emit()
         return len(launched)-before[0], len(warnings)-before[1]
 
     # The exporter needs administrator rights. Whether a prompt appears depends only on whether OneDragon already
@@ -94,24 +95,26 @@ with TemporaryDirectory() as tmp, ExitStack() as stack:
     assert started == 1 and failed == 0 and launched[-1]['lpVerb'] == 'runas', 'without rights the exporter must be asked for'
     assert launched[-1]['fMask'] == shellcon.SEE_MASK_NOCLOSEPROCESS and read(state_file)['inherited'] is False
     print('PASS OneDragon without the rights: the exporter is asked for them (the consent prompt), as before')
-    # Both ways carry the same command line: only how the rights arrive differs.
-    assert len({entry['lpParameters'] for entry in launched}) == 1 and len(launched) == 2, launched
+    assert len(launched) == 2
     parameters = launched[-1]['lpParameters']
     both_ways = len(launched)
-    output = account/'exports'/EXPORT_NAME
+    record = read(state_file)
+    output = Path(record['currentFile']).with_name('native.json')
+    assert output.parent.parent == account/'cn-reading'
+    assert str(output) not in launched[0]['lpParameters']
     # The option NAMES are the exporter's, taken from the module so that this test cannot carry its own copy of
     # them: a wrong name written into both places would agree with itself. Whether the exporter accepts them is
     # judged by the exporter itself in reader_arguments_smoke.py. Here only the values are checked.
     for flag, value in ((cn_reader.CAPTURE_ROOT, account/'cn-captures'), ('--output', output),
-                        (cn_reader.CALCULATOR_OUTPUT, output.with_name('zzz-drives-zzz-calculator-v1.json'))):
+                        (cn_reader.CALCULATOR_OUTPUT, output.with_name('calculator.json'))):
         assert flag in parameters, flag
         assert subprocess.list2cmdline([str(value)]) in parameters, flag
     assert '--force' in parameters and str(account) in parameters
     assert output.parent.is_dir() and (account/'cn-captures').is_dir() and not output.exists()
-    record = read(state_file)
+    assert cn_reader.current_status(account) == (output.with_name('inventory.json'), '')
     assert (record['account'], record['pid'], record['status']) == ('1', PID, 'waiting')
     # The page itself is never shown offscreen, so "not explicitly hidden" is the observable fact.
-    assert cn_reader.hint()[:6] in widget.status.text() and not widget.status.isHidden()
+    assert '请登录游戏' in widget.status.text() and not widget.status.isHidden()
 
     # Waiting: nothing is exported, the exporter runs, and polling keeps the state.
     assert cn_reader.waiting(account, PID) and cn_reader.outcome(account, PID, output) == ''
@@ -123,6 +126,13 @@ with TemporaryDirectory() as tmp, ExitStack() as stack:
     os.utime(output, (stale, stale))
     assert cn_reader.outcome(account, PID, output) == '', 'a stale export was accepted'
     widget.refresh_cn_reader()
+    # Test the legacy path with state created by an older installation.
+    record.pop('currentFile')
+    save(state_file, record)
+    output = account/'exports'/EXPORT_NAME
+    output.parent.mkdir(exist_ok=True)
+    output.write_text('{"format":"ZOOD"}', encoding='utf-8')
+    os.utime(output, (stale, stale))
     assert read(state_file)['status'] == 'waiting', 'a stale export was reported as success'
 
     # Another account's exporter blocks a new capture before any prompt.

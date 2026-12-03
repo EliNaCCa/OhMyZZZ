@@ -63,6 +63,27 @@ class ManagerApp(ZApplication):
             align_source(self.ctx, self.root)
             pinned = rule_snapshot(self.root, refresh=not interactive)
             cfg = pinned[0]
+            if scan_only and request.get('currentInventory'):
+                if cfg['inventorySource'] != 'cn_export':
+                    return self.round_fail('读取方式已切换，请重新读取')
+                from .cn_export import refresh
+                from .cn_reader import current_status
+                from .scanner_status import scanner_status
+                from .warehouse import enter_warehouse
+
+                path, reason = current_status(self.root)
+                if reason or path is None or not path.is_file():
+                    return self.round_fail(reason or '尚未收到本轮完整登录库存')
+                ready, reason = scanner_status(self.ctx, self.account)
+                if not ready:
+                    return self.round_fail(reason)
+                scanner = self.ctx.run_context.get_application('inventory_scan', self.account, 'one_dragon')
+                scanner._ensure_screen_areas()
+                count = enter_warehouse(scanner, self.guard_game)
+                refresh(self.root, self.guard_game, path=path, game_count=count,
+                        showcase_uid=cfg.get('showcaseUid', ''), wiki=read(wiki_path(), {}))
+                preview(self.root, wiki_path(), snapshot=pinned, triage_only=True)
+                return self.round_success(f'本轮库存 {count} 张 · 预览已保存')
             if self.group == MANUAL_GROUP:
                 from .store import digest
                 if digest(cfg) != request['configuration'] or request['rules'] != pinned[1].get('version'):

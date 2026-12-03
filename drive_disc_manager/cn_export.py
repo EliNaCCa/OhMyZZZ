@@ -182,7 +182,7 @@ def same_export(path, stat, previous):
             and (stamp is None or tuple(stamp) == file_stamp(stat)))
 
 
-def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None):
+def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None, game_count=None):
     """Under the maintenance lock, refresh only the file selected for this account."""
     previous = read(root / FILE, {})
     started = time.time()
@@ -204,10 +204,31 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None):
     if len(payload) > 16_000_000:
         raise ValueError('导出文件过大，请选择 ZOOD 仓库文件')
     revision = game_data.updated()
-    snapshot = normalize(json.loads(payload.decode('utf-8-sig')))
+    data = json.loads(payload.decode('utf-8-sig'))
+    snapshot = normalize(data)
+    if 'loginInventory' in data:
+        login = data['loginInventory']
+        if not isinstance(login, dict) or login.get('account') != root.name:
+            raise InventoryUnavailable('登录库存不属于当前一条龙账号')
+        if game_count is None:
+            if not same_export(path, original, previous) or previous.get('verifiedLogin') != login:
+                raise InventoryUnavailable('请从仓库页核对本轮库存')
+        else:
+            from .cn_reader import saved
+            run = saved(root)
+            if (run.get('account') != root.name or run.get('currentFile') != str(path)
+                    or type(login.get('started')) not in (int, float)
+                    or not run.get('started', float('inf')) <= login['started'] <= time.time()):
+                raise InventoryUnavailable('尚未收到本轮完整登录库存')
+            count = len(snapshot['discs'])
+            if count != game_count:
+                raise InventoryUnavailable(f'本轮读取 {count} 张，游戏仓库 {game_count} 张')
+        snapshot['verifiedLogin'] = login
+    elif game_count is not None:
+        raise InventoryUnavailable('尚未收到本轮完整登录库存')
     snapshot['gameDataUpdated'] = revision
     before, after = previous.get('discs', []), snapshot['discs']
-    if before and not manual and {d['id'] for d in before}.isdisjoint(d['id'] for d in after):
+    if before and (not manual or game_count is not None) and {d['id'] for d in before}.isdisjoint(d['id'] for d in after):
         raise ValueError('这份文件与上次没有同一张盘，请在仓库重新选择本账号的导出文件')
     if showcase_uid:
         from .showcase import read_showcase
@@ -217,14 +238,15 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None):
         raise ValueError('读取器正在更新库存，请稍后刷新')
     if (before == after and same_export(path, original, previous)
             and previous.get('showcase') == snapshot.get('showcase')
+            and previous.get('verifiedLogin') == snapshot.get('verifiedLogin')
             and previous.get('gameDataUpdated') == snapshot.get('gameDataUpdated')):
         from .disc_order import bind_scan, sync
         from .store import config, equipment_names
         sync(root, previous)
-        # An unchanged inventory can still be what a finished warehouse scan has been waiting for.
-        bind_scan(root, previous, equipment_names(wiki or {}) | config(root).get('aliases', {}))
-        (root / FOLDER_FILE).unlink(missing_ok=True)
-        audit_export(root, previous, started)
+        if game_count is None:
+            bind_scan(root, previous, equipment_names(wiki or {}) | config(root).get('aliases', {}))
+            (root / FOLDER_FILE).unlink(missing_ok=True)
+            audit_export(root, previous, started)
         return '驱动盘没有变化'
     message = compare(before, after)
     old_show, new_show = previous.get('showcase') or {}, snapshot.get('showcase') or {}
@@ -239,9 +261,10 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None):
     from .disc_order import bind_scan, sync
     from .store import config, equipment_names
     sync(root, snapshot)
-    bind_scan(root, snapshot, equipment_names(wiki or {}) | config(root).get('aliases', {}))
-    (root / FOLDER_FILE).unlink(missing_ok=True)
-    audit_export(root, snapshot, started)
+    if game_count is None:
+        bind_scan(root, snapshot, equipment_names(wiki or {}) | config(root).get('aliases', {}))
+        (root / FOLDER_FILE).unlink(missing_ok=True)
+        audit_export(root, snapshot, started)
     return message
 
 

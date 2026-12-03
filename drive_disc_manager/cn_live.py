@@ -471,7 +471,7 @@ class LoginFinder:
             cn_pad.save(capture.parent, capture, pad)
 
 
-def current(root, exe=None, capturing=lambda: False, finder=None):
+def current(root, exe=None, capturing=lambda: False, finder=None, *, since=None):
     """The latest login to follow: (capture, key), or (None, None) while there is none.
 
     The newest capture folder first, judged by LoginFinder. When the exporter ran and stopped before saving its
@@ -479,7 +479,10 @@ def current(root, exe=None, capturing=lambda: False, finder=None):
     given it runs only when `capturing()` is False. Without `exe` the plugin's own recovery is all there is.
     """
     finder = finder or LoginFinder()
+    from .cn_equip import started_at
     for capture in reversed(capture_folders(root)):
+        if since is not None and (started_at(capture) or 0) < since:
+            break
         found = finder.find(capture)
         if found:
             return capture, found[0]
@@ -490,7 +493,8 @@ def current(root, exe=None, capturing=lambda: False, finder=None):
     return None, None
 
 
-def follow(root, stop, *, on_login=None, on_report=None, on_unknown=None, exe=None, capturing=lambda: False, poll=0.5):
+def follow(root, stop, *, on_login=None, on_report=None, on_unknown=None, exe=None, capturing=lambda: False,
+           poll=0.5, inventory_file=None, since=None):
     """As long as stop() is False: follow the latest login, apply its disc reports, keep the ZOOD file current.
 
     Restarts where it left off: a listener started again during a login picks up that login's capture and reads
@@ -513,11 +517,14 @@ def follow(root, stop, *, on_login=None, on_report=None, on_unknown=None, exe=No
     # so it tells the game's names where the player's files are itself.
     from . import game_data
     game_data.attach(root)
+    from .cn_export import EXPORT_NAME
+    from .cn_equip import started_at
+    output = inventory_file or root/'exports'/EXPORT_NAME
     live = LiveInventory()
     finder = LoginFinder()
     told = set()
     while not stop():
-        capture, pad = current(root, exe, capturing, finder)
+        capture, pad = current(root, exe, capturing, finder, since=since)
         for name, (unknown_pad, plain) in finder.unknown.items():
             if name not in told:
                 told.add(name)
@@ -532,7 +539,12 @@ def follow(root, stop, *, on_login=None, on_report=None, on_unknown=None, exe=No
             if discs:
                 live.follow(capture, pad, discs, schema)
                 # A new login is a whole new inventory: the file must say so at once, before any disc report comes.
-                _write(root/'exports'/'zzz-drives-zood-v1.json', to_zood(live.discs.values()))
+                inventory = to_zood(live.discs.values())
+                if since is not None:
+                    inventory['loginInventory'] = dict(account=root.name, started=started_at(capture), login=capture.name)
+                    _write(output, inventory)
+                    return live
+                _write(output, inventory)
                 wrote = True
                 if on_login:
                     on_login(capture.name, len(live.discs))
@@ -542,7 +554,7 @@ def follow(root, stop, *, on_login=None, on_report=None, on_unknown=None, exe=No
                 for capture_name, number, before, after in applied:
                     out.write(json.dumps(dict(login=live.capture.name, capture=capture_name, message=number,
                                               before=before, after=after), ensure_ascii=False) + '\n')
-            _write(root/'exports'/'zzz-drives-zood-v1.json', to_zood(live.discs.values()))
+            _write(output, to_zood(live.discs.values()))
             if on_report:
                 for capture_name, number, before, after in applied:
                     on_report(number, before, after)
