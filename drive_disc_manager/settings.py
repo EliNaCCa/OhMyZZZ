@@ -581,6 +581,8 @@ class ManagerInterface(BaseInterface):
         verified = path is not None and str(path) == inventory.get('exportFile') and inventory.get('verifiedLogin')
         if verified:
             text = f'本轮库存 · {len(inventory["discs"])} 张 · {stamp}'
+            if 'ocrNewUids' in inventory:
+                text += f' · 增量 OCR 核对 {len(inventory["ocrNewUids"])} 张'
         else:
             text = f'上次库存 · {len(inventory["discs"])} 张 · {stamp}' if written else '尚无已保存库存'
             if path is not None:

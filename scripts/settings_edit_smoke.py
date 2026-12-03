@@ -408,9 +408,18 @@ def smoke(home, tmp):
     widget.refresh_cn_reader()
     assert '请点「读取仓库」' in widget.cn_inventory_status.text()
 
+    from drive_disc_manager.recent_discs import verify_new_discs
+    observed = []
+
+    def read_new(_scanner, total, _guard, count, *, exact):
+        assert (total, count, exact) == (2, 1, True)
+        return observed
+
     def check_live(ctx, instance, *, current_inventory):
         assert current_inventory and instance == 2 and ctx is context
-        cn_export.refresh(account, lambda: None, path=pending, game_count=warehouse_total)
+        with patch('drive_disc_manager.recent_discs.read_front_row', side_effect=read_new):
+            cn_export.refresh(account, lambda: None, path=pending, game_count=warehouse_total,
+                              verify_new=lambda old, new: verify_new_discs(None, lambda: None, old, new, {}))
         from drive_disc_manager.service import preview
         preview(account, refresh=False, triage_only=True)
 
@@ -434,8 +443,27 @@ def smoke(home, tmp):
             assert read(account/cn_export.FILE) == after and '上次库存' in widget.cn_inventory_status.text()
         save(pending, raw)
         verify()
+        assert '只读清 0 张' in widget.preview_note.text() and read(account/cn_export.FILE) == after
+        expected = cn_export.normalize(raw)['discs'][-1]
+        observed[:] = [dict(expected, level=1)]
+        verify()
+        assert '第 1 张盘与国服库存不符' in widget.preview_note.text() and read(account/cn_export.FILE) == after
+        observed[:] = [expected]
+        verify()
     assert '本轮库存 · 2 张' in widget.cn_inventory_status.text(), widget.preview_note.text()
     assert {row['id'] for row in widget.rows} == {'501', '502'}
+    assert '增量 OCR 核对 1 张' in widget.cn_inventory_status.text()
+    assert read(account/cn_export.FILE)['ocrNewUids'] == ['502']
+    cn_export.refresh(account, lambda: None, path=pending, game_count=2,
+                      verify_new=lambda *_: (_ for _ in ()).throw(AssertionError('same export reread')))
+    assert verify_new_discs(None, None, [], [expected], {}) is None
+    assert verify_new_discs(None, None, [expected], [expected], {}) == []
+    try:
+        verify_new_discs(None, None, [expected], [expected, *(dict(expected, id=str(i)) for i in range(600, 637))], {})
+    except ValueError as exc:
+        assert '超过增量 OCR' in str(exc)
+    else:
+        raise AssertionError('oversized delta allowed')
     widget.close()
 
 

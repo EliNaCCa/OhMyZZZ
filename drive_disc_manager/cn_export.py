@@ -182,7 +182,7 @@ def same_export(path, stat, previous):
             and (stamp is None or tuple(stamp) == file_stamp(stat)))
 
 
-def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None, game_count=None):
+def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None, game_count=None, verify_new=None):
     """Under the maintenance lock, refresh only the file selected for this account."""
     previous = read(root / FILE, {})
     started = time.time()
@@ -230,15 +230,23 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None, game_
     before, after = previous.get('discs', []), snapshot['discs']
     if before and (not manual or game_count is not None) and {d['id'] for d in before}.isdisjoint(d['id'] for d in after):
         raise ValueError('这份文件与上次没有同一张盘，请在仓库重新选择本账号的导出文件')
+    same_source = same_export(path, original, previous)
+    if same_source and 'ocrNewUids' in previous:
+        snapshot['ocrNewUids'] = previous['ocrNewUids']
+    elif verify_new is not None:
+        verified = verify_new(before, after)
+        if verified is not None:
+            snapshot['ocrNewUids'] = verified
     if showcase_uid:
         from .showcase import read_showcase
         snapshot['showcase'] = read_showcase(showcase_uid, after, wiki or {}, previous.get('showcase', {}))
     check_account()
     if file_stamp(path.stat()) != file_stamp(original):
         raise ValueError('读取器正在更新库存，请稍后刷新')
-    if (before == after and same_export(path, original, previous)
+    if (before == after and same_source
             and previous.get('showcase') == snapshot.get('showcase')
             and previous.get('verifiedLogin') == snapshot.get('verifiedLogin')
+            and previous.get('ocrNewUids') == snapshot.get('ocrNewUids')
             and previous.get('gameDataUpdated') == snapshot.get('gameDataUpdated')):
         from .disc_order import bind_scan, sync
         from .store import config, equipment_names

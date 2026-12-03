@@ -31,10 +31,10 @@ def leave_disc_detail(scanner, guard):
         sleep(.7)
 
 
-def read_front_row(scanner, total, guard, count, *, previous=None):
+def read_front_row(scanner, total, guard, count, *, previous=None, exact=False):
     from one_dragon.base.geometry.point import Point
-    if type(count) is not int or not 1 <= count <= 9:
-        raise ValueError('一次可以看 1 到 9 张盘')
+    if type(count) is not int or not 1 <= count <= (36 if exact else 9):
+        raise ValueError('超出一次可读取的盘位数量')
     if total == 0:
         return []
     old = previous or {}
@@ -90,6 +90,34 @@ def read_front_row(scanner, total, guard, count, *, previous=None):
         if not discs:
             raise ValueError('没读到第一张盘')
         return discs
+
+
+def verify_new_discs(scanner, guard, previous, current, names):
+    """Verify the acquisition-order prefix against the new UIDs before publishing."""
+    from .inventory_comparison import attribute_key
+    from .store import equipment_keys
+
+    if not previous:
+        return None
+    old_ids = {disc['id'] for disc in previous}
+    wanted = [disc for disc in current if disc['id'] not in old_ids]
+    if not wanted:
+        return []
+    count = len(wanted)
+    if count > 36:
+        raise ValueError(f'新增 {count} 张，超过增量 OCR 的一屏范围')
+    # CN normalization orders the inventory by increasing UID.
+    if current[-count:] != wanted:
+        raise ValueError('新增盘不在获得顺序的最前面，请复核库存')
+    observed = read_front_row(scanner, len(current), guard, count, exact=True)
+    if len(observed) != count:
+        raise ValueError(f'新增 {count} 张，增量 OCR 只读清 {len(observed)} 张')
+    reverse = equipment_keys(names)
+    for pos, (actual, expected) in enumerate(zip(observed, reversed(wanted)), 1):
+        if (attribute_key(actual, 1, names, reverse) != attribute_key(expected, 1, names, reverse)
+                or actual.get('observedValues') != expected.get('observedValues')):
+            raise ValueError(f'增量 OCR 第 {pos} 张盘与国服库存不符')
+    return [disc['id'] for disc in reversed(wanted)]
 
 
 def daily_read(app, pinned, wiki):

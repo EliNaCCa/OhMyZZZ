@@ -80,9 +80,15 @@ class ManagerApp(ZApplication):
                 scanner = self.ctx.run_context.get_application('inventory_scan', self.account, 'one_dragon')
                 scanner._ensure_screen_areas()
                 count = enter_warehouse(scanner, self.guard_game)
+                from .recent_discs import verify_new_discs
+                from .store import equipment_names
+                wiki = wiki_path()
+                dictionary = read(wiki, {})
+                names = equipment_names(dictionary) | cfg.get('aliases', {})
                 refresh(self.root, self.guard_game, path=path, game_count=count,
-                        showcase_uid=cfg.get('showcaseUid', ''), wiki=read(wiki_path(), {}))
-                preview(self.root, wiki_path(), snapshot=pinned, triage_only=True)
+                        showcase_uid=cfg.get('showcaseUid', ''), wiki=dictionary,
+                        verify_new=lambda before, after: verify_new_discs(scanner, self.guard_game, before, after, names))
+                preview(self.root, wiki, snapshot=pinned, triage_only=True)
                 return self.round_success(f'本轮库存 {count} 张 · 预览已保存')
             if self.group == MANUAL_GROUP:
                 from .store import digest
