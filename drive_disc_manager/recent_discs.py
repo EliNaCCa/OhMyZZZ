@@ -33,68 +33,95 @@ def leave_disc_detail(scanner, guard):
 
 def read_front_row(scanner, total, guard, count, *, previous=None, exact=False):
     from one_dragon.base.geometry.point import Point
-    if type(count) is not int or not 1 <= count <= (36 if exact else 9):
+    from .warehouse_seats import COLUMNS, ROWS, SCREEN, STEP
+
+    if type(count) is not int or not 1 <= count <= (max(total, 1) if exact else 9):
         raise ValueError('超出一次可读取的盘位数量')
     if total == 0:
         return []
     old = previous or {}
     baseline = old.get('warehouseCount')
-    gain = total - baseline if type(baseline) is int else 0
-    # In daily mode a disposal can hide a drop in the net count. Look for
-    # the previous leading pair as well. This only bounds a read-only list.
-    initial = min(total, 36, max(count, gain))
-    anchor = [d.get('fingerprint') for d in old.get('discs', [])[:2]]
-    if len(anchor) != 2 or not all(anchor) or anchor[0] == anchor[1]:
+    gain = max(0, total - baseline) if type(baseline) is int else 0
+    initial = min(total, max(count, gain))
+    anchor = [d.get('fingerprint') for d in old.get('discs', [])[:3]]
+    if len(anchor) < 2 or not all(anchor) or len(set(anchor)) != len(anchor):
         anchor = []
-    limit = min(total, 36) if anchor else initial
+    limit = min(total, initial + SCREEN) if anchor else initial
     if not newest_first(scanner, total, guard):
         raise ValueError('这次没能确认哪一端是最新的盘')
+
+    def frame():
+        guard()
+        shot = scanner.screenshot()
+        if shot is None or shot.shape[:2] != (1080, 1920) or warehouse_header(scanner.ctx.ocr, shot) != ('驱动仓库', total):
+            raise ValueError('仓库画面或盘数已变化')
+        return shot
 
     with guarded_grid(scanner.drive_disk_scanner, guard) as grid:
         grid.ctx.controller.scroll(-120, grid._scroll_list_center())
         sleep(.5)
-        guard()
-        shot = scanner.screenshot()
-        if shot is None or shot.shape[:2] != (1080, 1920) or warehouse_header(scanner.ctx.ocr, shot) != ('驱动仓库', total):
-            raise ValueError('请打开驱动仓库后再读')
-        if total > 36:
-            thumb = scroll_thumb(shot)
-            if thumb is None or thumb[1] > 7:
-                raise ValueError('没读到仓库顶部的滚动条')
-        points = grid._detect_points(shot)
-        if not points:
-            raise ValueError('没读到当前筛选下的盘位')
-        rows, _ = grid._resolve_grid(points)
         discs = []
-        cells = [(r, c, point) for r, line in enumerate(rows[:4]) for c, point in enumerate(line[:9])]
-        overlap = None
-        for idx, (page_row, col, point) in enumerate(cells[:limit]):
-            center = Point(167 + 135 * col, 275 + 174 * page_row)
-            if (idx != page_row * 9 + col or abs(point.x - center.x) >= 20 or abs(point.y - center.y - 44) >= 20
-                    or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points)):
-                break
-            if not grid.ctx.controller.click(point):
-                raise ValueError('没能选中第 %d 张盘' % (idx + 1))
-            grid.ctx.controller.mouse_move(Point(40, 182))
-            sleep(.35)
-            grid._stable_screenshot()
-            # Verify the selection at the center of the requested card.
-            try:
-                if exact:
-                    disc = read_selected(scanner, total, guard, target=center, require_controls=False)
-                else:
-                    disc = read_selected(scanner, total, guard, target=center)
-            except ValueError as exc:
-                raise ValueError(f'第 {idx + 1} 张盘 · {exc}') from exc
-            if not checked_values(disc, 1):
-                raise ValueError('第 %d 张盘的词条没读清' % (idx + 1))
-            discs.append(disc)
-            if anchor and len(discs) - 2 >= gain and overlap is None and [d['fingerprint'] for d in discs[-2:]] == anchor:
-                overlap = len(discs) - 2
-            if overlap is not None and len(discs) >= initial:
-                return discs[:max(initial, overlap)]
-        if not discs:
-            raise ValueError('没读到第一张盘')
+        start = 0
+        last_start = max(0, ((total-1)//COLUMNS - ROWS + 1)*COLUMNS)
+        thumb = None
+        while len(discs) < limit:
+            shot = frame()
+            current_thumb = scroll_thumb(shot) if total > SCREEN else None
+            if total > SCREEN and (current_thumb is None or (not discs and current_thumb[1] > 7)
+                                   or (thumb is not None and current_thumb[1] <= thumb[1])):
+                raise ValueError(f'仓库滚动位置未确认，已核对 {len(discs)} 张')
+            thumb = current_thumb
+            points = grid._detect_points(shot)
+            if not points:
+                raise ValueError('没读到当前筛选下的盘位')
+            rows, _ = grid._resolve_grid(points)
+            # A standard scroll advances up to three rows. Near the bottom it can advance less.
+            starts = [0] if not discs else [i for i in range(start+COLUMNS, start+STEP+1, COLUMNS)
+                                            if i < len(discs) and i <= last_start]
+            seen = []
+            for row, line in enumerate(rows[:ROWS]):
+                for col, point in enumerate(line[:COLUMNS]):
+                    offset = row*COLUMNS + col
+                    if (offset != len(seen) or point is None
+                            or abs(point.x - (167 + 135*col)) >= 20
+                            or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points)):
+                        break
+                    if not grid.ctx.controller.click(point):
+                        raise ValueError('没能选中当前盘位')
+                    grid.ctx.controller.mouse_move(Point(40, 182))
+                    sleep(.35)
+                    grid._stable_screenshot()
+                    try:
+                        options = {'require_controls': False} if exact else {}
+                        center = Point(167 + 135*col, point.y - 44)
+                        disc = read_selected(scanner, total, guard, target=center, **options)
+                    except ValueError as exc:
+                        raise ValueError(f'已核对 {len(discs)} 张 · {exc}') from exc
+                    if not checked_values(disc, 1):
+                        raise ValueError(f'已核对 {len(discs)} 张 · 当前盘词条没读清')
+                    seen.append(disc)
+                    starts = [i for i in starts if i+offset >= len(discs)
+                              or disc['fingerprint'] == discs[i+offset]['fingerprint']]
+                    if not starts:
+                        raise ValueError(f'仓库翻页后重叠盘位对不上，已核对 {len(discs)} 张')
+                    if len(starts) != 1 or starts[0]+len(seen) < len(discs):
+                        continue
+                    start = starts[0]
+                    for item in seen[len(discs)-start:]:
+                        discs.append(item)
+                        if (anchor and len(discs) >= initial and len(discs)-len(anchor) >= gain
+                                and [d['fingerprint'] for d in discs[-len(anchor):]] == anchor):
+                            return discs[:max(initial, len(discs)-len(anchor))]
+                        if len(discs) >= limit:
+                            if anchor:
+                                raise ValueError('连续旧盘未对上，请核对仓库或更新国服库存')
+                            return discs
+                if len(seen) != (row+1)*COLUMNS:
+                    break
+            if len(starts) != 1 or len(seen) != SCREEN:
+                raise ValueError(f'仓库盘位未读齐，已核对 {len(discs)} 张')
+            grid.ctx.controller.scroll(3, grid._scroll_list_center())
+            sleep(.55)
         return discs
 
 
@@ -110,8 +137,6 @@ def verify_new_discs(scanner, guard, previous, current, names):
     if not wanted:
         return []
     count = len(wanted)
-    if count > 36:
-        raise ValueError(f'新增 {count} 张，超过增量 OCR 的一屏范围')
     # CN normalization orders the inventory by increasing UID.
     if current[-count:] != wanted:
         raise ValueError('新增盘不在获得顺序的最前面，请复核库存')

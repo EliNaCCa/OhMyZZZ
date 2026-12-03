@@ -458,13 +458,60 @@ def smoke(home, tmp):
                       verify_new=lambda *_: (_ for _ in ()).throw(AssertionError('same export reread')))
     assert verify_new_discs(None, None, [], [expected], {}) is None
     assert verify_new_discs(None, None, [expected], [expected], {}) == []
-    try:
-        verify_new_discs(None, None, [expected], [expected, *(dict(expected, id=str(i)) for i in range(600, 637))], {})
-    except ValueError as exc:
-        assert '超过增量 OCR' in str(exc)
-    else:
-        raise AssertionError('oversized delta allowed')
+    check_cross_screen(expected)
     widget.close()
+
+
+def check_cross_screen(example):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from one_dragon.base.geometry.point import Point
+    from drive_disc_manager.recent_discs import read_front_row, verify_new_discs
+
+    total = 85
+    discs = [dict(example, id=str(i+1), fingerprint=str(i//2)) for i in range(total)]
+    grid = Mock()
+    offsets = [[Point(167+135*c, 319+174*r) for c in range(9)] for r in range(4)]
+    grid._detect_points.return_value = [point for row in offsets for point in row]
+    grid._resolve_grid.return_value = offsets, ''
+    scanner = SimpleNamespace(ctx=SimpleNamespace(ocr=None), drive_disk_scanner=grid,
+                              screenshot=lambda: SimpleNamespace(shape=(1080, 1920, 3)))
+    position, selected, reads, advance = 0, 0, [], 27
+    def scroll(delta, _center):
+        nonlocal position
+        position = 0 if delta < 0 else position + advance
+    def click(point):
+        nonlocal selected
+        selected = position + (point.y-319)//174*9 + (point.x-167)//135
+        return True
+    def read_card(*_, **_options):
+        reads.append(selected)
+        return discs[selected]
+    grid.ctx.controller.scroll.side_effect = scroll
+    grid.ctx.controller.click.side_effect = click
+    with (patch('drive_disc_manager.recent_discs.guarded_grid', return_value=nullcontext(grid)),
+          patch('drive_disc_manager.recent_discs.newest_first', return_value=True),
+          patch('drive_disc_manager.recent_discs.warehouse_header', return_value=('驱动仓库', total)),
+          patch('drive_disc_manager.recent_discs.scroll_thumb', side_effect=lambda _: (1, 4+position, 5, 22)),
+          patch('drive_disc_manager.recent_discs.read_selected', side_effect=read_card),
+          patch('drive_disc_manager.recent_discs.sleep')):
+        for count, turns in ((36, 0), (37, 1), (65, 2)):
+            reads.clear()
+            ordered = list(reversed(discs))
+            assert verify_new_discs(scanner, lambda: None, ordered[:-count], ordered, {}) == [d['id'] for d in discs[:count]]
+            assert reads[-1] == count-1 and set(reads) == set(range(count)) and position == turns*27
+        # A daily pass reads through the known old prefix, even when it begins on page two.
+        old = dict(warehouseCount=total-38, discs=[dict(discs[38], fingerprint='old-a'),
+                                                  dict(discs[39], fingerprint='old-b'), discs[40]])
+        discs[38:40] = old['discs'][:2]
+        assert read_front_row(scanner, total, lambda: None, 3, previous=old) == discs[:38]
+        advance = 36
+        try:
+            read_front_row(scanner, total, lambda: None, 37, exact=True)
+        except ValueError as exc:
+            assert '重叠盘位' in str(exc)
+        else:
+            raise AssertionError('a skipped row was accepted')
 
 
 if __name__ == '__main__':
