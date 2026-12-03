@@ -82,16 +82,19 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
             if not points:
                 raise ValueError('没读到当前筛选下的盘位')
             rows, _ = grid._resolve_grid(points)
-            # Clicking the bottom row can scroll the game automatically. Advance two rows
-            # after reading three so the next screen still has a verified overlap.
-            starts = [0] if not discs else [i for i in (start+COLUMNS, start+2*COLUMNS)
-                                            if i < len(discs) and i <= last_start]
             first_screen = not discs
+            # The game can recenter a selected edge card. Whole reviews advance one row
+            # at a time so the middle rows still overlap without clicking the top edge.
+            advance = 2 if confirm else 1
+            skip = COLUMNS if not confirm and not first_screen else 0
+            starts = [0] if first_screen else [i for i in range(start+COLUMNS, start+advance*COLUMNS+1, COLUMNS)
+                                               if i+skip < len(discs) and i <= last_start]
             seen = []
-            for row, line in enumerate(rows[:ROWS]):
+            for row in range(skip//COLUMNS, min(len(rows), ROWS)):
+                line = rows[row]
                 for col, point in enumerate(line[:COLUMNS]):
                     offset = row*COLUMNS + col
-                    if (offset != len(seen) or point is None
+                    if (offset != skip + len(seen) or point is None
                             or abs(point.x - (167 + 135*col)) >= 20
                             or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points)):
                         break
@@ -113,11 +116,11 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                               or disc['fingerprint'] == discs[i+offset]['fingerprint']]
                     if not starts:
                         raise ValueError(f'仓库翻页后重叠盘位对不上，已核对 {len(discs)} 张')
-                    if len(starts) != 1 or starts[0]+len(seen) < len(discs):
+                    if len(starts) != 1 or starts[0]+skip+len(seen) < len(discs):
                         continue
                     start = starts[0]
                     # Read the bottom row only when the list cannot advance further.
-                    for item in seen[len(discs)-start:]:
+                    for item in seen[len(discs)-start-skip:]:
                         discs.append(item)
                         if (anchor and len(discs) >= initial and len(discs)-len(anchor) >= gain
                                 and [d['fingerprint'] for d in discs[-len(anchor):]] == anchor):
@@ -126,11 +129,11 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                             if anchor:
                                 raise ValueError('连续旧盘未对上，请核对仓库或更新国服库存')
                             return discs
-                if len(seen) != (row+1)*COLUMNS or (row == ROWS-2 and start < last_start):
+                if skip+len(seen) != (row+1)*COLUMNS or (row == ROWS-2 and start < last_start):
                     break
-            if len(starts) != 1 or len(seen) != (SCREEN-COLUMNS if start < last_start else SCREEN):
+            if len(starts) != 1 or skip+len(seen) != (SCREEN-COLUMNS if start < last_start else SCREEN):
                 raise ValueError(f'仓库盘位未读齐，已核对 {len(discs)} 张')
-            grid.ctx.controller.scroll(2, grid._scroll_list_center())
+            grid.ctx.controller.scroll(advance, grid._scroll_list_center())
             sleep(.55)
         return discs
 

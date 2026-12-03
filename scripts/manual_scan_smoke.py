@@ -44,6 +44,8 @@ def check_full_review(tmp):
         row, col = (point.y-275)//174, (point.x-167)//135
         if row == 3 and position < last_start:
             raise AssertionError('bottom row clicked before the last screen')
+        if row == 0 and position:
+            raise AssertionError('top edge clicked after the first screen')
         selected = position + row*9 + col
         return True
 
