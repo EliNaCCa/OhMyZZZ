@@ -1,9 +1,11 @@
-"""Arm the managed CN reader right before OneDragon logs in, when this week's calibration is due.
+"""Arm the managed CN reader before OneDragon logs in, when this week's calibration is due.
 
-OneDragon calls the factory's before_enter_game in its run thread once the game window is up and before it
-clicks to log in, and waits for it to return. Starting the reader here means it is already listening when the
-login sends the inventory: no second login, no race with the login. Every reason not to arm is logged and the
-run goes on; OhMyZZZ then falls back to the daily read.
+OneDragon calls the factory's before_enter_game in its run thread once per login, and waits for it: before it
+starts the game process when it opens and logs in, and before it logs out when it switches to this account. The
+reader has to be started before the game process: on 2026-12-03 two readers started right after the game process
+had launched, listening about 20 s before OneDragon clicked to enter, held only the first 10 messages of the login
+and no inventory, while readers started before the game read the whole login. Every reason not to arm is logged
+and the run goes on; OhMyZZZ then falls back to the daily read.
 """
 import time
 
@@ -57,10 +59,15 @@ def arm(ctx):
     from . import cn_reader
     from .maintenance import Deferred
 
+    if cn_reader.following(root):
+        # Only one reader captures at a time: this account logging in again (the game reopened mid-run) keeps it.
+        log.info('OhMyZZZ 本周国服校准：本账号的读取器已在监听，继续登录')
+        return
     if not cn_reader.elevated():
         # Asking for rights would hold the login until someone answers the consent prompt.
         log.warning('OhMyZZZ 本周国服校准：一条龙没有管理员权限，登录前不启动读取器')
         return
+    cn_reader.retire(root)
     try:
         record = cn_reader.start_current(root, lambda: cn_client(ctx), automatic=True)
     except (ValueError, Deferred) as exc:

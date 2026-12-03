@@ -58,7 +58,9 @@ def interactive_slot():
         lock.Close()
 
 
-def read_selected(scanner, total, guard, *, target=None, require_controls=True):
+def read_selected(scanner, total, guard, *, target=None, require_controls=True, confirm=True):
+    """Read the selected disc's panel. confirm=False takes one reading once the selection border is seen at
+    target; the caller must already have waited for a stable frame and must check the reading itself."""
     from one_dragon.utils import cv2_utils
     from .scan_marks import MarkReader, reread
     if total == 0:
@@ -98,6 +100,8 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True):
             reading['mainStatValue'] = disc['mainStatValue']
         reading['fingerprint'] = fingerprint(disc)
         guard()
+        if not confirm:
+            return reading
         if first is not None:
             if reading != first:
                 raise ValueError('两次单盘读数不一致')

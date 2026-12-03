@@ -31,7 +31,14 @@ def leave_disc_detail(scanner, guard):
         sleep(.7)
 
 
-def read_front_row(scanner, total, guard, count, *, previous=None, exact=False):
+def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, confirm=True):
+    """Read the newest `count` discs by place, newest first; exact allows any count up to the whole warehouse.
+
+    Three rows are read per screen and the list advances two, so each screen's first row must match discs
+    already read before anything new is kept: equal-looking discs stay separate places. The bottom row is
+    read only on the last screen, because clicking it scrolls the game's list on its own.
+    confirm=False takes one panel reading per disc instead of two equal ones.
+    """
     from one_dragon.base.geometry.point import Point
     from .warehouse_seats import COLUMNS, ROWS, SCREEN
 
@@ -96,7 +103,7 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False):
                     grid._stable_screenshot()
                     try:
                         options = {'require_controls': False} if exact else {}
-                        disc = read_selected(scanner, total, guard, target=center, **options)
+                        disc = read_selected(scanner, total, guard, target=center, confirm=confirm, **options)
                     except ValueError as exc:
                         raise ValueError(f'已核对 {len(discs)} 张 · {exc}') from exc
                     if not checked_values(disc, 1):

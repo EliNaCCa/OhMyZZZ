@@ -26,6 +26,6 @@ class ManagerFactory(ApplicationFactory):
         return ManagerRunRecord(self.ctx, instance_idx)
 
     def before_enter_game(self):
-        # OneDragon calls this in its run thread right before it logs in, and waits for it.
+        # OneDragon calls this in its run thread before it starts the game or switches account, and waits for it.
         from .prelogin import arm
         arm(self.ctx)

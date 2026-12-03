@@ -28,6 +28,8 @@ CALCULATOR_OUTPUT = '--calculator-output'
 # One login usually suffices. On a failed single-session recovery the exporter
 # asks the player to log in a second time, so allow for that fallback.
 WAIT_MINUTES = 20
+# The pids of the automatic readers whose login this process is still following.
+_followed = set()
 
 
 def executable(root):
@@ -201,10 +203,29 @@ def start_current(root, is_cn, *, automatic=False):
             save(failure, {'reason': str(exc) or type(exc).__name__})
         finally:
             if automatic:
+                _followed.discard(record['pid'])
                 _stop_automatic_reader(record)
 
+    if automatic:
+        _followed.add(record['pid'])
     Thread(target=listen, name='OhMyZZZ current inventory', daemon=True).start()
     return record
+
+
+def following(root):
+    """True while this process follows the automatic reader armed for this account's login and it still waits."""
+    record = saved(root)
+    return (record.get('pid') in _followed and record.get('account') == root.name
+            and waiting(root, record['pid']))
+
+
+def retire(root):
+    """Stop the reader armed automatically for an earlier login: another account's before a switch, or one an
+    earlier OneDragon left running. Nothing reads that login any more, and start() refuses while it runs.
+    A reader the player started is left alone."""
+    record = saved(root)
+    if record.get('automatic'):
+        _stop_automatic_reader(record)
 
 
 def _stop_automatic_reader(record):

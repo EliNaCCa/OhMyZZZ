@@ -334,3 +334,18 @@ with TemporaryDirectory() as tmp:
     general = plan(stock([miss]), dict(crit_only, reserve=1), rules, {})['discs'][0]
     assert general['decision'] == '保留' and '备用 · 通用' in general['reasons']
     print('PASS +3 without crit misses both spare uses; +3 with crit stays as a spare')
+
+    from drive_disc_manager.disc_order import SCAN
+    from drive_disc_manager.upgrade import select_disc
+    save(root/SCAN, dict(account=root.name, status='complete', total=55, rows={'37':fresh}))
+    target = dict(fp=fingerprint(fresh), observedValues=fresh['observedValues'])
+    with (patch('drive_disc_manager.upgrade.read_at_position', return_value=fresh) as jump,
+          patch('drive_disc_manager.disc_probe.read_selected', return_value=fresh),
+          patch('drive_disc_manager.equip_targets.warehouse_observations') as traverse):
+        assert select_disc(None, 55, lambda:None, {target['fp']:target}, root)[1] == fresh
+        assert jump.call_args.args[-1] == 37
+        traverse.assert_not_called()
+        jump.return_value = tied
+        traverse.side_effect = lambda *_, **__: (disc for disc in ())
+        assert select_disc(None, 55, lambda:None, {target['fp']:target}, root) is None
+    print('PASS acquisition position shortcut and mismatched disc rejection')

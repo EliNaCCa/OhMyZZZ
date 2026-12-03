@@ -269,7 +269,8 @@ def replay_recent_window(record):
     grid._resolve_grid.return_value = rows, ''
     scanner = NS(ctx=NS(ocr=None), screenshot=lambda:np.zeros((1080,1920,3), dtype=np.uint8), drive_disk_scanner=grid)
     checked = []
-    def read_card(scanner, total, guard, *, target):
+    def read_card(scanner, total, guard, *, target, confirm):
+        assert confirm
         idx = len(checked)
         assert (target.x,target.y) == (points[idx].x, points[idx].y-44)
         checked.append(cards[idx])
