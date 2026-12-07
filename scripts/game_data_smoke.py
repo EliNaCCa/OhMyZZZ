@@ -499,7 +499,12 @@ with tempfile.TemporaryDirectory() as tmp:
     import time
     def stamped(age):
         """The good file, last downloaded `age` seconds ago."""
-        (reader/'game-data.json').write_text(json.dumps(dict(json.loads(on_disk), updated=time.time() - age), ensure_ascii=False), encoding='utf-8')
+        import os
+        path = reader/'game-data.json'
+        old_mtime = path.stat().st_mtime_ns
+        path.write_text(json.dumps(dict(json.loads(on_disk), updated=time.time() - age), ensure_ascii=False), encoding='utf-8')
+        # A same-length rewrite must have a distinct stamp even on coarse filesystem clocks.
+        os.utime(path, ns=(old_mtime, old_mtime + 1_000_000_000))
     maintenance.fetch = fetch_of(store())
     downloads.clear()
     stamped(60)
