@@ -21,7 +21,7 @@ def smoke(home):
     from one_dragon.base.matcher.ocr.onnx_ocr_matcher import OnnxOcrMatcher, OnnxOcrParam
     from inventory_scan.parser.drive_disk_parser import DriveDiskParser
     from drive_disc_manager.live import Marker
-    from drive_disc_manager.scanner_adapter import wiki_path
+    from drive_disc_manager.scanner_ocr.adapter import wiki_path
     from drive_disc_manager.planner import plan
     from drive_disc_manager.optimizer import as_disc
     from drive_disc_manager.scan_marks import MarkReader, observed_header
@@ -217,7 +217,7 @@ def smoke(home):
 def replay_mark_positions(marker, sample, frame, moved, selected, stamp, thumb):
     """Exercise the marking phase with the recorded warehouse and no game controller."""
     from drive_disc_manager.mark_positions import scan_positions
-    from drive_disc_manager.scanner_adapter import Grid
+    from drive_disc_manager.scanner_ocr.adapter import Grid
     from drive_disc_manager.store import fingerprint
 
     fp = fingerprint(sample)
@@ -273,7 +273,7 @@ def replay_mark_positions(marker, sample, frame, moved, selected, stamp, thumb):
 def replay_scan_retry(frame, moved, other_page, ocr):
     from one_dragon.base.geometry.point import Point
     from drive_disc_manager.scan_cell import confirmed_frame
-    from drive_disc_manager.scanner_adapter import Grid, parked
+    from drive_disc_manager.scanner_ocr.adapter import Grid, parked
     from drive_disc_manager.scan_copies import selected_position
 
     calls = []

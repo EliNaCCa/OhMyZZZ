@@ -9,7 +9,7 @@ def save_interrupted_scan(root, scanner, observed_at):
     """Use only this invocation's worker and its warehouse header, never the shared exports directory."""
     import logging
     try:
-        from .scanner_adapter import agents, game_total, readings
+        from .scanner_ocr.adapter import agents, game_total, readings
         scan = dict(source='Zenless Optimizer', audit=dict(game_total=game_total(scanner), partial=True),
                     discs=list(readings(scanner)), characters=list(agents(scanner)))
         save_observations(root, scan, observed_at)

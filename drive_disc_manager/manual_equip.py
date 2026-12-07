@@ -104,7 +104,7 @@ def verify_targets(request, current, targets):
 
 
 def checked_scan(scanner, guard):
-    from . import scanner_adapter as adapter
+    from .scanner_ocr import adapter
     from .warehouse import enter_warehouse
     guard()
     adapter.ensure_areas(scanner)

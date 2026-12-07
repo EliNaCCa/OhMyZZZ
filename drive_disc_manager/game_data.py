@@ -37,7 +37,8 @@ The interface:
                             older release wrote (sync_later(if_stale=True) downloads again at once for it)
     portrait(circle)        the downloaded round portrait "IconRoleCircle62" on this machine, or None
     fetch_portraits_later(circles)  download the missing ones of those portraits in the background, a bounded
-                            batch at a time; scanner_data decides which it needs and whether it trusts them
+                            batch at a time; the Scanner OCR component (scanner_ocr.data, given this module as
+                            its provider by scanner_data) decides which it needs and whether it trusts them
 
 So a new suit, stat or agent is named for every player as soon as the store knows it, without a release of this
 plugin. What the store does not have is not guessed: None comes back, a stat is shown as its spelling, a disc of

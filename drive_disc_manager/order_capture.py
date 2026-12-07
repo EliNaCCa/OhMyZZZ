@@ -51,7 +51,7 @@ def read_disc(scanner, screen, point, page):
     from .scan_cell import selected_card
     from .scan_copies import scroll_thumb, viewport_stamp
     from .scan_marks import MarkReader, reread
-    from .scanner_adapter import parser
+    from .scanner_ocr.adapter import parser
     selected = selected_card(screen, point)
     if selected is None:
         return None, None
@@ -77,7 +77,7 @@ def capture(scanner, total, guard, run, root, seed):
     """Read every position missing from seed, in acquisition order, then finish the account's order scan."""
     from one_dragon.base.geometry.point import Point
     from .disc_order import finish_scan
-    from .scanner_adapter import ensure_areas, guarded
+    from .scanner_ocr.adapter import ensure_areas, guarded
     from .scan_copies import scroll_thumb
     from .warehouse import warehouse_header
     from .warehouse_sort import newest_first

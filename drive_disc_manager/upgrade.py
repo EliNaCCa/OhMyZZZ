@@ -308,7 +308,7 @@ def read_at_position(scanner, total, guard, position):
     from one_dragon.base.geometry.point import Point
     from .disc_probe import read_selected
     from .scan_copies import scroll_thumb
-    from .scanner_adapter import ensure_areas, guarded
+    from .scanner_ocr.adapter import ensure_areas, guarded
     from .warehouse import enter_warehouse
     from .warehouse_seats import COLUMNS, ROWS
     from .warehouse_sort import newest_first

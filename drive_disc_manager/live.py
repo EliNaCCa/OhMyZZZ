@@ -30,7 +30,7 @@ class Marker:
             raise ValueError('请先用游戏画面核对本轮标记清单')
         self.app = app
         self.scanner = scanner
-        from .scanner_adapter import grid, parser
+        from .scanner_ocr.adapter import grid, parser
         self.grid = grid(scanner)
         self.parser = parser(scanner)
         self.root = app.root
@@ -100,7 +100,7 @@ class Marker:
         icon_open = float(cv2.matchTemplate(open_icon,self.template,cv2.TM_CCOEFF_NORMED).max())>=0.90
         if (lock == 'unlocked') != icon_open:
             lock = 'unknown'
-        from .disc_owner import read_owner
+        from .scanner_ocr.owner import read_owner
         state, owner = read_owner(part, self.parser.icon_matcher)
         planned = self.rows[fp]
         if state == 'unknown' or ('ownerState' in planned and
@@ -210,7 +210,7 @@ class Marker:
 
     def next_page(self):
         from .scan_copies import scroll_thumb
-        from .scanner_adapter import scroll_min_diff
+        from .scanner_ocr.adapter import scroll_min_diff
 
         def position():
             screen = self.frame()
@@ -346,7 +346,7 @@ class Marker:
             todo = self.phase_targets(phase)
             if not todo:
                 continue
-            from .scanner_adapter import ensure_areas
+            from .scanner_ocr.adapter import ensure_areas
             ensure_areas(self.scanner)
             total = len(self.report['discs'])
             navigation = []
@@ -363,7 +363,7 @@ class Marker:
                     from .warehouse_sort import newest_first
                     newest_first(self.scanner, total, self.guard)
                 self.rewind()
-            from .scanner_adapter import guarded
+            from .scanner_ocr.adapter import guarded
             with guarded(self.scanner, self.guard):
                 if any(self.positions.get(fp) for fp in todo):
                     self.visit_positions(phase, todo)

@@ -1,4 +1,5 @@
-"""The game's data for the installed scanner (scanner_data) and the avatars table and portraits game_data keeps for it.
+"""The game's data for the installed scanner (scanner_data wiring game_data into the vendored Scanner OCR component,
+scanner_ocr) and the avatars table and portraits game_data keeps for it.
 
 No network and no game. What must hold:
 
@@ -33,7 +34,8 @@ sys.stdout.reconfigure(encoding='utf-8')
 repo = Path(sys.argv[1])
 home = Path(sys.argv[sys.argv.index('--home') + 1]) if '--home' in sys.argv else None
 sys.path.insert(0, str(repo))
-from drive_disc_manager import disc_owner, game_data, maintenance, scanner_data
+from drive_disc_manager import game_data, maintenance, scanner_data
+from drive_disc_manager.scanner_ocr import data as ocr_data, owner
 
 PASSED = 0
 
@@ -154,16 +156,16 @@ with tempfile.TemporaryDirectory() as tmp:
     old_scanner = scanner(old_matcher, INSTALLED)
     scanner_data.prepare(old_scanner)
     check('3 an older file: no portrait is asked for and only the installed ones are used',
-          not asked and [k for k, _ in scanner_data.owner_templates(old_matcher).items] == ['Anby', 'Soldier 11', 'Anton'])
+          not asked and [k for k, _ in ocr_data.owner_templates(old_matcher).items] == ['Anby', 'Soldier 11', 'Anton'])
     check('3 an older file: an installed agent reads as before',
-          disc_owner.read_owner(detail_with(portrait(15)), old_matcher) == ('worn', 'Anton'))
+          owner.read_owner(detail_with(portrait(15)), old_matcher) == ('worn', 'Anton'))
 
     (reader/game_data.FILE).write_text(json.dumps(dict(data, updated=time.time()), ensure_ascii=False), encoding='utf-8')
     check('1 a new file has the avatars, and makes the next automatic call wait a day',
           len(game_data.avatars()) == 5 and game_data.sync_later(if_stale=True) is False)
 
     # 2. the scanner's suit dictionary
-    table = scanner_data.translations(INSTALLED)
+    table = ocr_data.translations(INSTALLED, game_data)
     check('2 a suit the dictionary lacks is added under its key',
           table['equipment']['34900'] == {'EN': {'name': game_data.suit_spelling(34900)}, 'CHS': {'name': '崭新套装'}}
           and ' ' not in game_data.suit_spelling(34900))
@@ -172,7 +174,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('2 the rest is the very same entry', table['equipment']['31000'] is INSTALLED['equipment']['31000']
           and table['character'] is INSTALLED['character'])
     check('2 the installed dictionary is not written to', json.dumps(INSTALLED, ensure_ascii=False, sort_keys=True) == installed_json)
-    check('2 a dictionary that already has every suit is returned as it is', scanner_data.translations(table) is table)
+    check('2 a dictionary that already has every suit is returned as it is', ocr_data.translations(table, game_data) is table)
     service = old_scanner.drive_disk_scanner.parser.translation_service
     scanner_data.prepare(old_scanner)
     extended = service.translation_dict
@@ -183,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('2 a dictionary the scanner reloaded is extended again', service.translation_dict is not INSTALLED
           and service.translation_dict['equipment']['34900']['CHS']['name'] == '崭新套装')
     game_data.attach(Path(tmp)/'elsewhere'/'1')
-    check('2 without game data the dictionary is left as installed', scanner_data.translations(INSTALLED) is INSTALLED)
+    check('2 without game data the dictionary is left as installed', ocr_data.translations(INSTALLED, game_data) is INSTALLED)
     game_data.attach(account)
 
     # 3. portraits. Installed: Anby, Soldier 11, Anton. The store adds Starlight Billy (62) and Robin (1661).
@@ -193,42 +195,42 @@ with tempfile.TemporaryDirectory() as tmp:
     scanner_data.prepare(scanner(matcher, INSTALLED))
     check('3 the references and the missing agents are asked for, nothing else',
           asked == [['IconRoleCircle01', 'IconRoleCircle05', 'IconRoleCircle62', 'IconRoleCircle1661']], asked)
-    check('3 not downloaded yet: a new agent stays unknown', disc_owner.read_owner(detail_with(portrait(1661)), matcher)[0] == 'unknown')
+    check('3 not downloaded yet: a new agent stays unknown', owner.read_owner(detail_with(portrait(1661)), matcher)[0] == 'unknown')
     write_portrait(reader, 62, portrait(62))
     write_portrait(reader, 1661, portrait(1661))
     scanner_data.prepare(scanner(matcher, INSTALLED))
-    check('3 no reference downloaded: the store\'s portraits are not used', len(scanner_data.owner_templates(matcher).items) == 3
-          and disc_owner.read_owner(detail_with(portrait(1661)), matcher)[0] == 'unknown')
+    check('3 no reference downloaded: the store\'s portraits are not used', len(ocr_data.owner_templates(matcher).items) == 3
+          and owner.read_owner(detail_with(portrait(1661)), matcher)[0] == 'unknown')
     write_portrait(reader, 1, portrait(101))                 # the store serves other pictures than the scanner ships
     write_portrait(reader, 5, portrait(5))
     scanner_data.prepare(scanner(matcher, INSTALLED))
     check('3 a reference that disagrees: the store\'s portraits are not used',
-          disc_owner.read_owner(detail_with(portrait(1661)), matcher)[0] == 'unknown')
+          owner.read_owner(detail_with(portrait(1661)), matcher)[0] == 'unknown')
     write_portrait(reader, 1, portrait(1))
     asked.clear()
     scanner_data.prepare(scanner(matcher, INSTALLED))
     check('3 everything downloaded: nothing more is asked for', asked == [], asked)
-    check('3 verified: a new agent is read by its store name', disc_owner.read_owner(detail_with(portrait(1661)), matcher) == ('worn', 'Robin')
-          and disc_owner.read_owner(detail_with(portrait(62)), matcher) == ('worn', 'Starlight - Billy'))
-    check('3 verified: an installed agent reads as before', disc_owner.read_owner(detail_with(portrait(15)), matcher) == ('worn', 'Anton')
-          and disc_owner.read_owner(detail_with(portrait(1)), matcher) == ('worn', 'Anby'))
-    check('3 a badge like no portrait stays unknown', disc_owner.read_owner(detail_with(portrait(999)), matcher)[0] == 'unknown')
-    check('3 an empty badge is still the bag', disc_owner.read_owner(detail_with(np.full((31, 31, 3), 30, np.uint8)), matcher) == ('bag', ''))
+    check('3 verified: a new agent is read by its store name', owner.read_owner(detail_with(portrait(1661)), matcher) == ('worn', 'Robin')
+          and owner.read_owner(detail_with(portrait(62)), matcher) == ('worn', 'Starlight - Billy'))
+    check('3 verified: an installed agent reads as before', owner.read_owner(detail_with(portrait(15)), matcher) == ('worn', 'Anton')
+          and owner.read_owner(detail_with(portrait(1)), matcher) == ('worn', 'Anby'))
+    check('3 a badge like no portrait stays unknown', owner.read_owner(detail_with(portrait(999)), matcher)[0] == 'unknown')
+    check('3 an empty badge is still the bag', owner.read_owner(detail_with(np.full((31, 31, 3), 30, np.uint8)), matcher) == ('bag', ''))
     check('3 the scanner\'s own matcher is untouched', matcher.icon_cache == cache_before
           and all(matcher.icon_cache[k] is v for k, v in cache_before.items()))
     write_portrait(reader, 62, portrait(15))                 # the store's picture for a new agent looks like Anton
     scanner_data.prepare(scanner(matcher, INSTALLED))
-    keys = [k for k, _ in scanner_data.owner_templates(matcher).items]
+    keys = [k for k, _ in ocr_data.owner_templates(matcher).items]
     check('3 a store portrait too like another agent\'s is not used, and that agent still reads as before',
           'Starlight - Billy' not in keys and 'Robin' in keys
-          and disc_owner.read_owner(detail_with(portrait(15)), matcher) == ('worn', 'Anton'), keys)
+          and owner.read_owner(detail_with(portrait(15)), matcher) == ('worn', 'Anton'), keys)
     write_portrait(reader, 62, portrait(62))
     twin = Matcher([1, 5, 15])
     twin.translation_dict['character']['1661'] = {'code': 'Robin', 'icon': 'IconRole70'}
     twin.icon_cache['IconRoleCircle70.webp'] = portrait(70)   # the scanner has Robin under another picture
     scanner_data.prepare(scanner(twin, INSTALLED))
     check('3 an agent the scanner already has a portrait of gets no second one',
-          [k for k, _ in scanner_data.owner_templates(twin).items].count('Robin') == 1)
+          [k for k, _ in ocr_data.owner_templates(twin).items].count('Robin') == 1)
 
     # 4. downloads
     importlib.reload(game_data)
@@ -297,7 +299,7 @@ else:
         check('5 the installed parser turns a suit its dictionary lacks into the key',
               before == '崭新套装' and parser._parse_set_name(['崭新套装 [2]']) == game_data.suit_spelling(34900))
         check('5 ...and a suit it has as before', parser._parse_set_name(['啄木鸟电音 [1]']) == 'WoodpeckerElectro')
-        keys = [k for k, _ in scanner_data.owner_templates(matcher).items]
+        keys = [k for k, _ in ocr_data.owner_templates(matcher).items]
         check('5 the installed matcher\'s portraits keep their agents', len(keys) == len(matcher.icon_cache) and 'Anton' in keys, keys)
 
 print(f'PASS scanner data ({PASSED} checks)')

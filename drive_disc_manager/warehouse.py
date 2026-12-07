@@ -18,7 +18,7 @@ def warehouse_header(ocr, frame):
 
 def scan_with_export_count(scanner, expected, guard):
     """Check the title after normal scanner navigation, before the first grid click."""
-    from .scanner_adapter import native_scan, record_total
+    from .scanner_ocr.adapter import native_scan, record_total
     from .store import InventoryUnavailable
 
     def check(scanner):
@@ -40,7 +40,7 @@ def scan_with_export_count(scanner, expected, guard):
 def enter_warehouse(operation, guard, *, timeout=16, trace=None):
     from one_dragon.base.screen.screen_utils import is_target_screen
     from one_dragon.base.geometry.point import Point
-    from .scanner_adapter import click_tab
+    from .scanner_ocr.adapter import click_tab
     ctx = operation.ctx
     def capture():
         guard()

@@ -88,7 +88,7 @@ def smoke(home, tmp):
     from drive_disc_manager import full_review
     from drive_disc_manager.full_review import CHECKPOINT, pending, scan_conflict
     from drive_disc_manager.manager_app import ManagerApp
-    from drive_disc_manager.scanner_adapter import Grid
+    from drive_disc_manager.scanner_ocr.adapter import Grid
     from drive_disc_manager.store import config, digest, fingerprint, read, save
 
     os_utils.set_work_dir(str(tmp))
@@ -175,7 +175,7 @@ def smoke(home, tmp):
                 ('drive_disc_manager.recent_discs.sleep', lambda _: None),
                 ('drive_disc_manager.reader_region.align_source', lambda *_: None),
                 ('drive_disc_manager.manager_app.rule_snapshot', lambda *_, **__: (cfg, {})),
-                ('drive_disc_manager.scanner_adapter.scanner_status', lambda *_: (True, '')),
+                ('drive_disc_manager.scanner_ocr.adapter.scanner_status', lambda *_: (True, '')),
                 ('drive_disc_manager.scanner_data.prepare', lambda _: None)]:
             stack.enter_context(patch(name, value))
 

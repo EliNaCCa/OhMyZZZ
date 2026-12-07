@@ -71,7 +71,7 @@ def smoke(home, sample, root):
     readings[4].update(trash=True, markState='marked')
     export(raws)
     with ExitStack() as stack:
-        for target, value in [('scanner_adapter.scanner_status',(True,'')), ('scanner_data.prepare',None),
+        for target, value in [('scanner_ocr.adapter.scanner_status',(True,'')), ('scanner_data.prepare',None),
                               ('warehouse.enter_warehouse',5),
                               ('task_order.following_native',(native,'day')), ('dismantle.following_native',(native,'day'))]:
             stack.enter_context(patch('drive_disc_manager.'+target, return_value=value))

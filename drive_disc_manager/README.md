@@ -10,7 +10,7 @@
 | --- | --- |
 | 插件入口、任务顺序、设置页 | [工厂](drive_disc_manager_factory.py) · [应用](manager_app.py) · [设置](settings.py) |
 | 库存、留弃和备用规则 | [库存](store.py) · [预览](service.py) · [留弃计划](planner.py) · [备用名额](reserve_policy.py) |
-| 游戏盘面、网格和获得顺序 | [扫描器接口](scanner_adapter.py) · [增量扫描](recent_discs.py) · [全仓复核](full_review.py) |
+| 游戏盘面、网格和获得顺序 | [Scanner OCR 组件](https://github.com/EliNaCCa/OhMyZZZ-Scanner/tree/master/ocr) · [增量扫描](recent_discs.py) · [全仓复核](full_review.py) |
 | 标记、强化和配装 | [标记](marks.py) · [强化](upgrade.py) · [配装](allocation.py) · [换装](manual_equip.py) |
 | 国服库存、字表和头像 | [读取器](cn_reader.py) · [国服导入](cn_export.py) · [版本更新](cn_reader_release.py) · [游戏数据](game_data.py) |
 

@@ -67,7 +67,7 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True, 
     target; the caller must already have waited for a stable frame and must check the reading itself."""
     from one_dragon.utils import cv2_utils
     from .scan_marks import MarkReader, reread
-    from .scanner_adapter import parser
+    from .scanner_ocr.adapter import parser
     if total == 0:
         raise ValueError('驱动仓库为空')
     ctx = scanner.ctx
@@ -156,7 +156,7 @@ def probe(ctx, root, account, *, recent_count=None):
                 def guard():
                     idle()
                     check_game()
-                from .scanner_adapter import open_scanner
+                from .scanner_data import open_scanner
                 scanner = open_scanner(ctx, account)
                 ctx.controller.game_win.active()
                 if recent_count is not None:

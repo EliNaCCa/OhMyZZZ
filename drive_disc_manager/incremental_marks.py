@@ -262,7 +262,7 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
         dirty.update(planned['assignments'][name]['ids'])
     guard()
     if not dirty - copies:
-        from .scanner_adapter import ensure_areas
+        from .scanner_ocr.adapter import ensure_areas
         ensure_areas(scanner)
         if enter_warehouse(scanner, guard) != total:
             raise InventoryUnavailable('仓库盘数有变化，请刷新国服仓库导出')

@@ -48,10 +48,12 @@ def install(home, base):
             raise ValueError('一条龙正在更新插件')
         for name in filter(None, files.split('\0')):
             dest = (home/'plugins'/name).resolve()
-            if not dest.is_relative_to(plugin.resolve()) or not dest.parent.is_dir():
+            if not dest.is_relative_to(plugin.resolve()):
                 raise ValueError('请核对安装目录 ' + name)
             before = git('show', base + ':' + name) if git('ls-tree', base, '--', name) else None
             after = git('show', 'HEAD:' + name) if git('ls-tree', 'HEAD', '--', name) else None
+            if before is not None and not dest.parent.is_dir():
+                raise ValueError('请核对安装目录 ' + name)
             src = REPO/name
             if normalized(after) != normalized(src.read_bytes() if src.is_file() else None):
                 raise ValueError('本地文件有未提交的修改 ' + name)
@@ -62,14 +64,26 @@ def install(home, base):
                 raise ValueError('安装目录有其他修改 ' + name)
             changes.append((dest, current, after))
         touched = []
+        created = []
         try:
             for dest, current, after in changes:
+                missing = []
+                parent = dest.parent
+                while not parent.exists():
+                    missing.append(parent)
+                    parent = parent.parent
+                for parent in reversed(missing):
+                    parent.mkdir()
+                    created.append(parent)
                 write(dest, after)
                 touched.append((dest, current))
             maintenance.smoke_installed(home, PLUGIN_VERSION)
         except BaseException:
             for dest, current in reversed(touched):
                 write(dest, current)
+            for parent in reversed(created):
+                if not any(parent.iterdir()):
+                    parent.rmdir()
             raise
     print(f'OhMyZZZ {PLUGIN_VERSION} 已加载，更新 {len(changes)} 个文件')
 

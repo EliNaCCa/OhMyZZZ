@@ -95,7 +95,7 @@ def scan_conflict(root, scanner, guard, *, reason=''):
     inventory.json and the account's acquisition-scan.json, plus the export and ordered.json under
     .debug/full_review/<account>; never the CN inventory. Returns the count."""
     from one_dragon.utils import os_utils
-    from .scanner_adapter import ensure_areas
+    from .scanner_ocr.adapter import ensure_areas
 
     guard()
     ensure_areas(scanner)

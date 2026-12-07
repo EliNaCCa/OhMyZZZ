@@ -14,7 +14,7 @@ def smoke(directory, *, incremental, unchanged=False):
     from drive_disc_manager.inventory_comparison import verify_cn_inventory
     from drive_disc_manager.live import Marker
     from drive_disc_manager.manager_app import ManagerApp
-    from drive_disc_manager.scanner_adapter import wiki_path
+    from drive_disc_manager.scanner_ocr.adapter import wiki_path
     from drive_disc_manager.marks import owns_spare
     from drive_disc_manager.service import preview
     from drive_disc_manager.store import config, fingerprint, read, save
@@ -111,7 +111,7 @@ def smoke(directory, *, incremental, unchanged=False):
     if incremental:
         export([new, spare])
     with ExitStack() as stack:
-        for name, value in [('scanner_adapter.scanner_status',lambda *_:(True,'')), ('scanner_data.prepare',lambda _:None),
+        for name, value in [('scanner_ocr.adapter.scanner_status',lambda *_:(True,'')), ('scanner_data.prepare',lambda _:None),
                             ('dismantle.following_native',lambda *_:None), ('task_order.following_native',lambda *_:None),
                             ('scan_marks.capture_marks',lambda *_:nullcontext()), ('equip_targets.warehouse_observations',observations)]:
             stack.enter_context(patch('drive_disc_manager.'+name, value))

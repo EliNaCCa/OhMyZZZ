@@ -239,7 +239,7 @@ validate({})
 for cfg in (home/'plugin_data'/'drive_disc_manager').glob('*/config.json'):
     if cfg.parent.name.isdecimal(): validate(json.loads(cfg.read_text('utf-8-sig')))
 '''
-    subprocess.run([sys.executable,'-I','-c',code,str(home),version],cwd=home,check=True,timeout=45)
+    subprocess.run([sys.executable,'-I','-B','-c',code,str(home),version],cwd=home,check=True,timeout=45)
 
 
 def restore(home, directory, old, apply, verify):

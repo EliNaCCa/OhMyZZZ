@@ -11,9 +11,9 @@ def selected_card(frame, target):
 
 
 def confirmed_frame(scanner, grid, row, col, frame, guard):
-    """grid is the scanner's Grid (scanner_adapter) the native scan is clicking."""
+    """grid is the scanner's Grid (scanner_ocr.adapter) the native scan is clicking."""
     from one_dragon.base.geometry.point import Point
-    from .scanner_adapter import game_total
+    from .scanner_ocr.adapter import game_total
     target = grid.rows[row][col]
     selected = selected_card(frame, target)
     if selected is not None or guard is None:

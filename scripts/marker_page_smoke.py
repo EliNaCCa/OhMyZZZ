@@ -12,7 +12,7 @@ def smoke(home, root):
     sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(home/'src'), str(home/'plugins')]
     from one_dragon.base.geometry.point import Point
     from drive_disc_manager.live import Marker
-    from drive_disc_manager.scanner_adapter import Grid
+    from drive_disc_manager.scanner_ocr.adapter import Grid
 
     marker = Marker.__new__(Marker)
     marker.root = root
@@ -74,7 +74,7 @@ def smoke(home, root):
         with (patch('drive_disc_manager.live.marker_conflict', return_value=''),
               patch('drive_disc_manager.live.enter_warehouse', return_value=2),
               patch('zzz_od.operation.back_to_normal_world.BackToNormalWorld') as world,
-              patch('drive_disc_manager.scanner_adapter.guarded', return_value=nullcontext())):
+              patch('drive_disc_manager.scanner_ocr.adapter.guarded', return_value=nullcontext())):
             world.return_value.execute.return_value.success = True
             marker.run()
         assert page == 0 and matched[1:] == [('lock','first',{})]
@@ -91,7 +91,7 @@ def smoke(home, root):
               patch('drive_disc_manager.live.enter_warehouse', return_value=2) as warehouse,
               patch('zzz_od.operation.back_to_normal_world.BackToNormalWorld') as world,
               patch('drive_disc_manager.warehouse_sort.newest_first') as sort,
-              patch('drive_disc_manager.scanner_adapter.guarded', return_value=nullcontext())):
+              patch('drive_disc_manager.scanner_ocr.adapter.guarded', return_value=nullcontext())):
             marker.run()
             assert matched == [('lock', 'lock', 'lock'), ('mark', 'mark', 'mark')]
             from drive_disc_manager.store import read

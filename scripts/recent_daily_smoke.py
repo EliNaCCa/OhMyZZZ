@@ -35,7 +35,7 @@ def smoke(home, sample):
             if (src/file).is_file():
                 save(root/file, read(src/file))
         from drive_disc_manager.store import equipment_key, equipment_keys, equipment_names
-        from drive_disc_manager.scanner_adapter import wiki_path
+        from drive_disc_manager.scanner_ocr.adapter import wiki_path
         names = equipment_names(read(wiki_path(), {}))
         rules = read(root/'rules.json', {})
         fields = rules.setdefault('fields', {})
@@ -173,7 +173,7 @@ def smoke(home, sample):
         assert page.tabs.currentWidget() is page.navigation.pages['仓库预览'] and table.isHidden()
         print('PASS recent disc opens main-stat sources and spare settings, refreshes after pin, restores selection and handles replaced readings')
         if len(observed['discs']) >= 4:
-            from drive_disc_manager.scanner_adapter import wiki_path
+            from drive_disc_manager.scanner_ocr.adapter import wiki_path
             from drive_disc_manager.recent_discs import describe
             four = dict(observed, discs=observed['discs'][:4])
             real_rows = describe(src, four, read(wiki_path(), {}))
@@ -255,7 +255,7 @@ def replay_recent_window(record):
     import numpy as np
     from one_dragon.base.geometry.point import Point
     from drive_disc_manager.recent_discs import read_front_row
-    from drive_disc_manager.scanner_adapter import Grid
+    from drive_disc_manager.scanner_ocr.adapter import Grid
 
     four = record['discs'][:4]
     # Across a row break, include a repeated drop and a pair resembling the

@@ -51,7 +51,7 @@ def parse_disc_panel(parser, items):
     # The scanner can fall back to HP% for elemental bonuses its dictionary lacks.
     shown = main_stat_label(items, parser)
     if shown and shown != disc['mainStatKey'] and valid_slot_main(dict(disc, mainStatKey=shown)):
-        from .scanner_adapter import reparse_substats
+        from .scanner_ocr.adapter import reparse_substats
         disc['mainStatKey'] = shown
         disc['substats'] = reparse_substats(parser, parsed, shown)
     return disc
@@ -70,7 +70,7 @@ class MarkReader:
         result = parse_disc_panel(self.parser, items)
         if result is None:
             return None
-        from .disc_owner import read_owner
+        from .scanner_ocr.owner import read_owner
         result['ownerState'], result['location'] = read_owner(image, getattr(self.parser, 'icon_matcher', None))
         mark, lock = read_controls(self.ocr, self.footer, self.controls)
         result.update(markState=mark, trash=mark == 'marked', lockState=lock, lock=lock == 'locked')
@@ -145,7 +145,7 @@ def mark_hint(ocr, footer):
 @contextmanager
 def capture_marks(scanner, root=None, guard=None):
     from threading import local
-    from . import scanner_adapter as adapter
+    from .scanner_ocr import adapter
     from .scan_cell import confirmed_frame
     grid = adapter.grid(scanner)
     save_image, unique, submit = adapter.native_steps(scanner)

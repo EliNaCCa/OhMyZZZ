@@ -3,7 +3,7 @@ from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.utils import os_utils
 from zzz_od.application.zzz_application import ZApplication
 from .drive_disc_manager_const import APP_ID, APP_NAME
-from .scanner_adapter import wiki_path
+from .scanner_ocr.adapter import wiki_path
 from .service import preview, rule_snapshot
 from .store import InventoryUnavailable, account_folder, import_inventory, read
 from .manual_equip import MANUAL_GROUP, SCAN_GROUP, SelectionChanged, checked_scan, manual_request, verify_selection
@@ -79,7 +79,8 @@ class ManagerApp(ZApplication):
                 unfinished = pending(self.root)
                 if unfinished:
                     from .full_review import scan_conflict
-                    from .scanner_adapter import open_scanner, scanner_status
+                    from .scanner_data import open_scanner
+                    from .scanner_ocr.adapter import scanner_status
                     ready, reason = scanner_status(self.ctx, self.account)
                     if not ready:
                         return self.round_fail(reason)
@@ -129,7 +130,8 @@ class ManagerApp(ZApplication):
                     return self.round_fail('读取方式已切换，请重新读取')
                 from .cn_export import InventoryConflict, refresh
                 from .cn_reader import current_status
-                from .scanner_adapter import open_scanner, scanner_status
+                from .scanner_data import open_scanner
+                from .scanner_ocr.adapter import scanner_status
                 from .warehouse import enter_warehouse
 
                 path, reason = current_status(self.root)
@@ -232,7 +234,8 @@ class ManagerApp(ZApplication):
             scanner = None
             if interactive or (cfg['run_scanner'] and (not network or mark or field or upgrade)):
                 from time import time
-                from .scanner_adapter import open_scanner, scanner_status, scans_discs
+                from .scanner_data import open_scanner
+                from .scanner_ocr.adapter import scanner_status, scans_discs
                 ready, reason = scanner_status(self.ctx, self.account)
                 if not ready:
                     return self.round_fail(reason)
@@ -275,7 +278,7 @@ class ManagerApp(ZApplication):
                             prior_guard()
                         check_file(cn_inventory)
                 from .scan_marks import capture_marks
-                from .scanner_adapter import native_scan, readings
+                from .scanner_ocr.adapter import native_scan, readings
                 def guard_scan_cell():
                     if interactive:
                         self.guard_game()

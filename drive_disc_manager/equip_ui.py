@@ -28,7 +28,7 @@ class EquipUI:
         self.app = app
         self.scanner = scanner
         self.controller = app.ctx.controller
-        from .scanner_adapter import parser
+        from .scanner_ocr.adapter import parser
         self.parser = parser(scanner)
         wiki = read(wiki_path)
         self.names = {key:a['CHS'] for a in wiki['character'].values() if a.get('CHS')

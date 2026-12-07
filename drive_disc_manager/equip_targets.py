@@ -61,7 +61,7 @@ def warehouse_observations(scanner, total, guard, *, by_acquisition=False):
     from .scan_cell import selected_card
     from .scan_copies import scroll_thumb, viewport_stamp
     from .scan_marks import MarkReader
-    from .scanner_adapter import ensure_areas, guarded, parser
+    from .scanner_ocr.adapter import ensure_areas, guarded, parser
     from .warehouse import enter_warehouse, warehouse_header
 
     ctx = scanner.ctx

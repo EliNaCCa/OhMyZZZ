@@ -11,6 +11,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - run: python scripts/sync_scanner_ocr.py --check
       - run: python scripts/smoke.py
       - run: python scripts/salvage_rescan_smoke.py
       - run: python scripts/maintenance_smoke.py

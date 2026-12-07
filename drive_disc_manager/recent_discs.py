@@ -3,7 +3,7 @@ from time import sleep, time
 
 from .disc_probe import SelectionUnconfirmed, read_selected
 from .scan_copies import scroll_thumb, viewport_stamp
-from .scanner_adapter import guarded
+from .scanner_ocr.adapter import guarded
 from .stat_reading import checked_values, format_stats
 from .store import digest
 from .warehouse import warehouse_header
@@ -252,7 +252,8 @@ def verify_new_discs(scanner, guard, previous, current, names):
 
 def daily_read(app, pinned, wiki):
     from .daily_stock import plan, record as keep_new
-    from .scanner_adapter import open_scanner, scanner_status
+    from .scanner_data import open_scanner
+    from .scanner_ocr.adapter import scanner_status
     from .store import equipment_names, read, save
     from .warehouse import enter_warehouse
 

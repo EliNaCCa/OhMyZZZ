@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/EliNaCCa/OhMyZZZ-Scanner",
+  "path": "ocr/ohmyzzz_ocr",
+  "commit": "7db7012ead907061e0aa2e64174dbd9dabc95682",
+  "worktree": false,
+  "files": {
+    "__init__.py": "802284c4b888b08ce75fa4c026578d60453a80b19f9e7b4a69fafcefae91d6a7",
+    "adapter.py": "0463f6ca4aa1cd2bffcfb4719680bebe90bdda168fe0741419e8472897a6aa9a",
+    "data.py": "80876e7820c62b07e67247256c20aab7e5b1e24caeb85d2da1ce1201cf6a37d2",
+    "owner.py": "b2df5fadc0d6e61af537f678d03779070e48a375379ae742c9b0096cbbf01abf"
+  }
+}

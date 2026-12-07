@@ -6,9 +6,9 @@ cache, its warehouse tab navigation and its full scan. Callers keep the applicat
 or the Grid made from it, to these functions. Nothing is imported from one_dragon or inventory_scan when this
 module loads, so the plugin's checks run where OneDragon is absent.
 
-open_scanner is the one way to get the scanner: it restores the warehouse screen areas and then hands the
-application to scanner_data.prepare, which fits its dictionary and wearer matching to the game data. Every read
-of the warehouse through the scanner, its native full scan included, starts from there.
+open_scanner gets the scanner with its warehouse screen areas restored. Before reading the warehouse with it the
+host hands it to data.prepare with its game data, which fits the scanner's dictionary and wearer matching to the
+game; OhMyZZZ does both in one step (its scanner_data.open_scanner).
 """
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -41,11 +41,9 @@ def scanner_status(ctx, account):
 
 
 def open_scanner(ctx, account, group=SETTINGS_GROUP):
-    """The host's scanner application for this account and group, its screen areas in place and its data prepared."""
-    from .scanner_data import prepare
+    """The host's scanner application for this account and group, its screen areas in place."""
     scanner = ctx.run_context.get_application(SCANNER_ID, account, group)
     ensure_areas(scanner)
-    prepare(scanner)
     return scanner
 
 

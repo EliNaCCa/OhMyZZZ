@@ -213,7 +213,7 @@ class UpgradeUI:
     def check_piece(self, shot):
         if not one(tokens(self.ocr, shot[155:270,215:1020]), {self.title}):
             raise ValueError('强化窗口的套装或号位与选中盘不符')
-        from .scanner_adapter import parser
+        from .scanner_ocr.adapter import parser
         if picker_values(self.ocr, shot, parser(self.scanner)) != self.expected_values:
             raise ValueError('强化窗口的主副属性与选中盘未对上')
 

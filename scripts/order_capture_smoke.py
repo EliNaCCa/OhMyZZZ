@@ -89,7 +89,7 @@ def resume(total, discs, seed, unreadable=(), blanks=(), stuck_after=None, invis
              patch('drive_disc_manager.warehouse.warehouse_header', lambda ocr, screen: ('驱动仓库', total)), \
              patch('drive_disc_manager.scan_copies.scroll_thumb',
                    lambda frame: (8, 5, 5, 18) if state['top'] == 0 else (8, 60, 5, 18)), \
-             patch('drive_disc_manager.scanner_adapter.guarded',
+             patch('drive_disc_manager.scanner_ocr.adapter.guarded',
                    lambda scanner, guard: _identity(scanner.drive_disk_scanner, controller=scanner.ctx.controller)):
             try:
                 result = order_capture.capture(scanner, total, lambda: None, run_dir, root, seed)
@@ -102,7 +102,7 @@ def resume(total, discs, seed, unreadable=(), blanks=(), stuck_after=None, invis
 
 @contextmanager
 def _identity(grid, controller):
-    from drive_disc_manager.scanner_adapter import Grid
+    from drive_disc_manager.scanner_ocr.adapter import Grid
     grid.ctx = SimpleNamespace(controller=controller)
     yield Grid(grid)
 
