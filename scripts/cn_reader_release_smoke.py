@@ -71,6 +71,7 @@ no_download = patch.object(cn_reader, 'fetch', side_effect=AssertionError('the p
 with TemporaryDirectory() as tmp:
     root = Path(tmp)/'plugin_data'/'drive_disc_manager'/'_reader'
     hub = GitHub()
+    assert rel.RELEASES == 'https://api.github.com/repos/EliNaCCa/OhMyZZZ-Scanner/releases?per_page=100'
 
     # Nothing published yet: the pinned upstream stays, and nothing is downloaded.
     hub.publish('9.9.9', package(contents('9.9.9')), draft=True)
@@ -86,7 +87,8 @@ with TemporaryDirectory() as tmp:
     bad = {}
     bad['1.0.0'] = (package(contents('1.0.0')), dict(digest='sha256:' + '0'*64), '下载不完整')
     bad['1.0.1'] = (package(contents('1.0.1')), dict(digest=''), '没有公布 SHA-256')
-    bad['1.0.2'] = (package(contents('1.0.2')), dict(url='https://example.invalid/' + rel.ASSET.format('1.0.2')), '缺少正式安装包')
+    old_url = 'https://github.com/EliNaCCa/OhMyZZZ/releases/download/cn-reader-v1.0.2/' + rel.ASSET.format('1.0.2')
+    bad['1.0.2'] = (package(contents('1.0.2')), dict(url=old_url), '缺少正式安装包')
     bad['1.0.3'] = (package(dict(contents('1.0.3'), extra=b'x')), {}, '文件不符')
     bad['1.0.4'] = (package({k: v for k, v in contents('1.0.4').items() if k != 'SOURCE.txt'}), {}, '文件不符')
     bad['1.0.5'] = (package({'top/' + k: v for k, v in contents('1.0.5').items()}), {}, '文件不符')

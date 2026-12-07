@@ -1,4 +1,4 @@
-"""This repository's own CN reader releases (cn-reader-vX.Y.Z): choose, verify and keep them.
+"""Choose, verify and keep CN reader releases published by OhMyZZZ-Scanner (cn-reader-vX.Y.Z).
 
 Only an explicit refresh asks GitHub; a login runs whatever was installed and verified before. A release is
 installed only when the archive matches the SHA-256 GitHub publishes for it, holds exactly the expected files,
@@ -16,9 +16,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-from .maintenance import REPO, VERSION, Deferred, exclusive, fetch, validate_version, write
+from .maintenance import VERSION, Deferred, exclusive, fetch, validate_version, write
 
 
+REPO = 'EliNaCCa/OhMyZZZ-Scanner'
 TAG = 'cn-reader-v'
 RELEASES = 'https://api.github.com/repos/{}/releases?per_page=100'.format(REPO)
 ASSET = 'ohmyzzz-cn-reader-{}-windows-x86_64.zip'

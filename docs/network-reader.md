@@ -33,7 +33,7 @@ OhMyZZZ 按一条龙为当前账号配置的游戏目录读取客户端版本。
 
 ### 独立发布
 
-国服读取器使用 `cn-reader-vX.Y.Z` 标签单独构建。Windows 构建流程按 `cn_reader/lock.json` 锁定的上游提交和 Rust 版本编译，并在同一个发布页提供程序包与对应的 AGPL 源码包。OhMyZZZ 从这些发布里选取版本。当前安装损坏时，优先使用留存的上一版。
+国服读取器使用 `cn-reader-vX.Y.Z` 标签在 OhMyZZZ-Scanner 独立发布。Windows 构建使用锁定的上游提交和 Rust 版本，发布页同时提供程序包与对应的 AGPL 源码包。OhMyZZZ 从该仓库检查更新，当前安装损坏时优先尝试留存的上一版。[构建说明](https://github.com/EliNaCCa/OhMyZZZ-Scanner/tree/master/cn_reader)
 
 ## 国际服 Windows 3.3
 
