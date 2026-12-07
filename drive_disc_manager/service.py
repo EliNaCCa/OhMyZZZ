@@ -140,6 +140,7 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
         report = plan(z,inspection_cfg,rules,names,candidates,
                       wiki=dictionary, known_owned=known_agents(root), history=history, comparison=comparison,
                       previous_preview=previous if reuse_allocations else None,
+                      reserve_profiles=cfg['profiles'],
                       game_discards=game_discards, kept_builds=kept_builds if triage_only else None)
     report['configuration'] = digest(cfg)
     if cn_plan is not None:

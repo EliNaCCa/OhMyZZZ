@@ -293,7 +293,8 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
                 inspect(replacements)
                 continue
         checked = plan(view, dict(cfg, profiles=[], reserve=0, reserve_rules=[], trimRecommended=True), rules, names,
-                       wiki=dictionary, known_owned=known_agents(app.root), history=read(app.root/'markers.json', {}))
+                       wiki=dictionary, known_owned=known_agents(app.root), history=read(app.root/'markers.json', {}),
+                       reserve_profiles=cfg['profiles'])
         checked['configuration'] = digest(cfg)
         report = execution_plan(planned, checked, view, cfg=cfg, names=names, fielded=fielded)
         if report['issues']:

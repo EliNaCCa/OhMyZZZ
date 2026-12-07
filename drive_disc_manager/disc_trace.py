@@ -61,6 +61,7 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
     from .roster import roster_catalog, compile_roster
     from .store import equipment_names, equipment_keys, equipment_key, fingerprint, is_pinned, pin_keys
     from .subscriptions import current_conflicts
+    from .team_sets import reserve_targets
     if record.get('status') != 'verified':
         raise ValueError('需要先读一张盘')
     disc = record['disc']
@@ -104,16 +105,22 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
             assess_growth(row, cfg)
         fields = rules.get('fields', {})
         catalog = roster_catalog({'discs':[disc]}, fields, cfg, wiki, known_owned)
+        targets = reserve_targets(cfg['profiles'], catalog, names, wiki)
+        if targets:
+            catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
+                       else item for item in catalog]
         if cfg.get('includeOwned', True):
             row['ownedUses'] = {}
         from .subscriptions import matrix_keys
-        assess_rules(row, cfg, fields, reverse, *compile_roster(catalog, fields, cfg['overrides'], reverse),
+        assess_rules(row, cfg, fields, reverse, *compile_roster(catalog, fields, cfg['overrides'], reverse,
+                                                                 set_targets=targets),
                      matrix=matrix_keys(fields), local_matrix=matrix_keys(cfg['overrides']))
         if cfg.get('includeOwned', True):
             from .owned_stock import BLANKET, apply_stock, describe_stock
             from .potential import group_key
             from .reserve_policy import normalized_rule
-            all_sets, _, _ = compile_roster([dict(item, selected=True) for item in catalog], fields, cfg['overrides'], reverse)
+            all_sets, _, _ = compile_roster([dict(item, selected=True) for item in catalog], fields,
+                                            cfg['overrides'], reverse, set_targets=targets)
             describe_stock(row, [item for item in catalog if item['selected'] and item['owned'] and not item['excluded']], all_sets)
             row['reasons'] = [r for r in row['reasons'] if r not in BLANKET]
             if not row['review'] and not row['reasons'] and row.get('development'):

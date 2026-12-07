@@ -234,7 +234,7 @@ def parse_substats(values):
     return stat_parts('subs', values)[0]
 
 
-def compile_roster(catalog, fields, overrides, set_aliases=None):
+def compile_roster(catalog, fields, overrides, set_aliases=None, *, set_targets=None):
     aliases = set_aliases or {}
     def set_id(name):
         return identifier(aliases.get(name, name))
@@ -243,6 +243,7 @@ def compile_roster(catalog, fields, overrides, set_aliases=None):
     for item in catalog:
         if not item['selected']:
             continue
+        target = (set_targets or {}).get(item.get('key'))
         sets = defaultdict(list)
         slot_rules = defaultdict(list)
         preferred = set()
@@ -263,7 +264,7 @@ def compile_roster(catalog, fields, overrides, set_aliases=None):
                 if substats:
                     sub_fields.append(sub_field)
                 groups = ('sets4','sets2') if source == 'build' else ('sets4',)
-                if source == 'build' or prefix+'sets4' in fields or prefix+'sets4' in overrides:
+                if target is None and (source == 'build' or prefix+'sets4' in fields or prefix+'sets4' in overrides):
                     for group in groups:
                         has_set_fields = True
                         field = prefix+group
@@ -285,6 +286,9 @@ def compile_roster(catalog, fields, overrides, set_aliases=None):
                     if not values and overrides.get(field, {}).get('mode') == 'only':
                         uncertain = False
                     slot_rules[slot].append((field,stats,uncertain))
+        if target is not None:
+            sets.update((set_id(name), []) for name in sorted(target))
+            has_set_fields = all_set_fields_excluded = True
         for field in unclear_fields:
             unresolved.append((item['label'], field))
         if not unclear_fields and not sets and not (has_set_fields and all_set_fields_excluded):

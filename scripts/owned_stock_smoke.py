@@ -50,6 +50,14 @@ with TemporaryDirectory() as temp:
     assert rs['7']['reasons'] == [EMBRYO] and not rs['7'].get('upgrade')
     assert all(rs[i]['checkForDiscard'] for i in ('6','8','9'))
     assert set(rs['5']['ownedUses']) == {'alpha','bravo'} and rs['5']['upgrade']['target'] == 3
+    plans = [dict(four='Common', two='Other', reserve=True), dict(four='Spare', two='Extra', reserve=False)]
+    profile = dict(name='Alpha 配队', request=dict(characterName='Alpha'), discSetPlans=plans)
+    borrowing = by_id(plan(z, cfg, rules, {}, known_owned=owned, reserve_profiles=[profile]))
+    assert not borrowing['7']['ownedUses'] and not borrowing['7'].get('upgrade')
+    dedicated = dict(profile, discSetPlans=[plans[0], dict(plans[1], reserve=True)])
+    reserving = by_id(plan(z, cfg, rules, {}, known_owned=owned, reserve_profiles=[dedicated]))
+    assert set(reserving['7']['ownedUses']) == {'alpha'} and reserving['7']['upgrade']['target'] == 3
+    assert reserving['5']['ownedUses'] == borrowing['5']['ownedUses']
     impact = quota_impact(remote, {'set':'Spare'}, dict(cfg, reserve=1), {})
     assert impact['before'] == 1 and impact['after'] == 0
     samples = [sample(d) for d in z['discs']]

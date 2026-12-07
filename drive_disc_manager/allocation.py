@@ -1,5 +1,5 @@
 """Assign complete builds to simultaneous profiles in player priority order."""
-from .optimizer import NoBuildCandidates, effective_crit_rate, number, select_candidate
+from .optimizer import NoBuildCandidates, effective_crit_rate, number, plan_priority, select_candidate
 
 
 def reusable_assignments(report, allocation_key, groups, pool):
@@ -63,6 +63,8 @@ def arrange_profile(profiles, index, group, rank):
 
 
 def same_priority(left, right, current, profile):
+    if plan_priority(left) != plan_priority(right):
+        return False
     if len(current.intersection(left['ids'])) != len(current.intersection(right['ids'])):
         return False
     if 'outputScore' in left:
@@ -134,9 +136,12 @@ def assign_group(members, pool, url, fetch, max_nodes=160):
                 available = [disc for disc in pool if disc['id'] not in excluded]
                 try:
                     cache[key] = fetch(url, profile, available, current)
-                    if cache[key] and 'outputScore' in cache[key][0]:
-                        best = max(number(c.get('rawOutput', c['outputScore'])) for c in cache[key])
-                        highest_seen[index] = max(highest_seen.get(index, best), best)
+                    for c in cache[key]:
+                        if 'outputScore' in c:
+                            # Losses compare with the best build of the same set plan.
+                            seen = index, plan_priority(c)
+                            output = number(c.get('rawOutput', c['outputScore']))
+                            highest_seen[seen] = max(highest_seen.get(seen, output), output)
                 except NoBuildCandidates as exc:
                     last_problem = f"{profile['name']} · {exc}"
                     cache[key] = []
@@ -155,8 +160,11 @@ def assign_group(members, pool, url, fetch, max_nodes=160):
                 blocked = claimed | reservation[1]
             restricted = candidates(blocked) if blocked else []
             feasible = {tuple(c['ids']):c for c in (*original, *restricted) if blocked.isdisjoint(c['ids'])}
-            outputs = (number(c.get('rawOutput', c['outputScore'])) for c in feasible.values() if 'outputScore' in c)
-            best = max(outputs, default=None)
+            best = {}
+            for c in feasible.values():
+                if 'outputScore' in c:
+                    output = number(c.get('rawOutput', c['outputScore']))
+                    best[plan_priority(c)] = max(best.get(plan_priority(c), output), output)
             for ids, candidate in feasible.items():
                 options.setdefault(ids, candidate)
                 paths.setdefault(ids, []).append((claimed, prefix, len(feasible), best))
@@ -185,9 +193,9 @@ def assign_group(members, pool, url, fetch, max_nodes=160):
                         for key in ('reason','bestOutput','rawBestOutput','relativeLossPct','bestFullOutput'):
                             choice[key] = preferred[key]
                         choice['effectiveCritRate'] = float(effective_crit_rate(candidate))
-                        choice['rawAvailableBestOutput'] = str(best)
+                        choice['rawAvailableBestOutput'] = str(best[plan_priority(candidate)])
                         score = number(candidate.get('rawOutput', candidate['outputScore']))
-                        choice['availableLossPct'] = float(100*(best-score)/best)
+                        choice['availableLossPct'] = float(100*(best[plan_priority(candidate)]-score)/best[plan_priority(candidate)])
                     if ids != first:
                         choice['reason'] = '优先方案同分，按后续角色需求分盘 · '+choice.get('reason','')
                     if backtracked:
@@ -258,8 +266,11 @@ def assign_group(members, pool, url, fetch, max_nodes=160):
                             later.append(f"给{other_profile['name']}留 {'、'.join(slots)} 号位")
                     detail = '，'.join(later)
                     choice['reason'] = (detail or '同时出场组协调让盘')+' · '+choice.get('reason','')
-        if index in highest_seen:
-            best = highest_seen[index]
+        plan = choice.get('setPlan')
+        if plan and plan['priority']:
+            choice['reason'] = f"改用备选套装 {plan['index']}（{plan['four']}+{plan['two']}） · "+choice.get('reason','')
+        if (index, plan_priority(choice)) in highest_seen:
+            best = highest_seen[index, plan_priority(choice)]
             choice['rawBestOutput'] = str(best)
             choice['bestOutput'] = float(best)
             score = number(choice.get('rawOutput', choice['outputScore']))

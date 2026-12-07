@@ -48,6 +48,8 @@ def validate(value):
                                      or not p['request']['characterName']):
             raise ValueError('请先为这位代理人选择配装目标')
         from .combat_windows import window_requests
+        from .team_sets import validate_set_plans
+        validate_set_plans(p)
         window_requests(p)
     field = cfg['fieldProfile']
     if not isinstance(field,str) or (field and not any(p['name']==field and p.get('enabled',True) for p in cfg['profiles'])):

@@ -8,6 +8,7 @@ from .subscriptions import effective, current_conflicts, matrix_keys, SLOT_MAIN
 from .reserve_policy import assess_growth, plan_reserves
 from .roster import compile_roster, explain, parse_main, preview_bindings, roster_catalog, scanner_agent_key
 from .stat_reading import MAIN_STAT_NAMES, checked_values
+from .team_sets import reserve_targets
 
 
 def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, matrix, local_matrix):
@@ -63,7 +64,7 @@ def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, mat
         row['review'].append('缺少明确规则')
 
 
-def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_owned=(),history=None,previous_preview=None,comparison=None,game_discards=(),kept_builds=None):
+def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_owned=(),history=None,previous_preview=None,comparison=None,game_discards=(),kept_builds=None,reserve_profiles=None):
     ds, _ = inventory(z, preview_only=True)
     stats_only = z.get('networkPreview') is True and z.get('source') == 'zzz-drive-exporter'
     if game_discards:
@@ -97,12 +98,18 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     fields = rules.get('fields',{})
     matrix, local_matrix = matrix_keys(fields), matrix_keys(cfg['overrides'])
     catalog = roster_catalog(z, fields, cfg, wiki or {}, known_owned)
-    by_set, unresolved, excluded = compile_roster(catalog, fields, cfg['overrides'], reverse)
+    reserve_profiles = cfg['profiles'] if reserve_profiles is None else reserve_profiles
+    targets = reserve_targets(reserve_profiles, catalog, names, wiki or {})
+    if targets:
+        catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
+                   else item for item in catalog]
+    by_set, unresolved, excluded = compile_roster(catalog, fields, cfg['overrides'], reverse, set_targets=targets)
     stock = cfg.get('includeOwned', True)
     owned = [item for item in catalog if item['owned'] and item['selected'] and not item['excluded']]
     if stock:
         # An unused disc may still have a known build on a character outside the account.
-        all_sets, _, _ = compile_roster([dict(item, selected=True) for item in catalog], fields, cfg['overrides'], reverse)
+        all_sets, _, _ = compile_roster([dict(item, selected=True) for item in catalog], fields,
+                                        cfg['overrides'], reverse, set_targets=targets)
     if stats_only:
         slots = Counter((d['location'], d['slotKey']) for d in ds if d.get('location') and d.get('ownerSource') != 'showcase')
         if any(count > 1 for count in slots.values()):
@@ -176,7 +183,8 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             if len(current) != 6 or {str(by_piece[piece]['slotKey']) for piece in current} != set('123456'):
                 current = set()
             baselines[name] = source if current else 'unknown'
-        groups[group].append((dict(p, agentKey=owner), current))
+        groups[group].append((dict(p, agentKey=owner, discSetNames=names) if p.get('discSetPlans')
+                              else dict(p, agentKey=owner), current))
     pool = [disc for disc in inputs.values() if disc and not disc['discarded']]
     inventory_hash = digest(z)
     allocation_key = digest([PLUGIN_VERSION, 'full-crit', inventory_hash, enabled, bindings, optimizer_names, reader_owners, last_worn, shown, cfg['optimizer_url']]) if enabled else None

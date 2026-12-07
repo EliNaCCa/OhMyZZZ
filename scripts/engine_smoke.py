@@ -106,6 +106,18 @@ def smoke(source):
             pieces = [dict(id=str(slot),slot=slot,level=15,rarity='S',setName='谶羽之誓',
                            mainStat=dict(type=stat,value=value),subStats=[])
                       for slot,(stat,value) in enumerate(mains,1)]
+            alternate = [dict(d, id='alt-'+d['id'], setName='啄木鸟电音') if d['slot'] <= 4 else d
+                         for d in pieces]
+            borrowed = [dict(d, id='borrow-'+d['id'], setName='摇摆爵士') if d['slot'] >= 5 else d
+                        for d in alternate]
+            set_profile = dict(request=target, discSetPlans=[
+                dict(four='谶羽之誓', two='摇摆爵士'), dict(four='啄木鸟电音', two='摇摆爵士')])
+            fallback = select_candidate(candidate_pool(endpoint, set_profile, borrowed, set()), set_profile, set())
+            assert fallback['setPlan']['index'] == 1 and set(fallback['ids']) == {d['id'] for d in borrowed}
+            available = pieces[:4] + borrowed
+            primary = select_candidate(candidate_pool(endpoint, set_profile, available, set()), set_profile, set())
+            assert primary['setPlan']['index'] == 0
+            assert set(primary['ids']) == {d['id'] for d in pieces[:4] + borrowed[4:]}
             other = dict(pieces[2],id='cd',subStats=[dict(type='CRIT_DMG',value=4.8)])
             weak = dict(target, baseCritRate=0.00001)
             result = loopback_json(endpoint,'/api/optimize',dict(weak,discs=pieces+[other]))

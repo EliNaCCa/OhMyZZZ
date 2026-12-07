@@ -176,6 +176,10 @@ class ManagerInterface(BaseInterface):
         self.squad_editor = SquadEditor(); self.team_views.addWidget(self.squad_editor)
         self.squad_editor.saved.connect(lambda: self.invoke(self.save_squad))
         self.squad_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
+        from .team_set_editor import TeamSetEditor
+        self.team_set_editor = TeamSetEditor(); self.team_views.addWidget(self.team_set_editor)
+        self.team_set_editor.saved.connect(lambda: self.invoke(self.save_team_sets))
+        self.team_set_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
         engine_bar = QHBoxLayout(); box.addLayout(engine_bar)
         self.button(engine_bar,'导入方案',self.import_profile)
         self.profile_menu = DropDownPushButton('管理方案'); engine_bar.addWidget(self.profile_menu)
@@ -183,6 +187,7 @@ class ManagerInterface(BaseInterface):
         self.menu_action(menu,'复制为另一配队',lambda:self.name_profile(True))
         self.menu_action(menu,'重命名',lambda:self.name_profile(False))
         self.menu_action(menu,'队伍成员',self.edit_squad)
+        self.menu_action(menu,'套装方案',self.edit_team_sets)
         self.refresh_target_button = self.menu_action(menu,'同步角色目标',self.refresh_profile)
         self.menu_action(menu,'分组与优先级',self.edit_allocation)
         self.window_action = self.menu_action(menu,'输出窗口',self.edit_windows)
@@ -1114,6 +1119,37 @@ class ManagerInterface(BaseInterface):
     def save_squad(self):
         token, index = self.squad_edit
         self.edit_profile_fields(token, index, self.squad_editor.values())
+        self.team_views.setCurrentIndex(0)
+
+    def edit_team_sets(self):
+        index = self.teams.currentRow()
+        if index < 0:
+            return
+        token = self.edit_token()
+        profile = token[2]['profiles'][index]
+        from .roster import agent_id, scanner_agent_key
+        wiki = read(wiki_path(), {})
+        actors = {}
+        for choice in self.agents:
+            for name in (choice['label'], choice['name'], choice['key']):
+                actors[agent_id(name)] = choice
+                scanner = scanner_agent_key(wiki, name)
+                if scanner:
+                    actors[agent_id(scanner)] = choice
+        item = (actors.get(agent_id(profile.get('agentKey', '')))
+                or actors.get(agent_id(profile['request'].get('characterName', ''))) or {})
+        item = dict(profile, builds=item.get('builds', ()), guides=item.get('guides', ()))
+        self.team_set_edit = token, index
+        self.team_set_editor.present(item, self.rules.get('fields', {}), token[2].get('overrides', {}), self.set_names)
+        self.team_views.setCurrentWidget(self.team_set_editor)
+
+    def save_team_sets(self):
+        from .team_sets import validate_set_plans
+
+        token, index = self.team_set_edit
+        changes = self.team_set_editor.values()
+        validate_set_plans(dict(token[2]['profiles'][index], **changes))
+        self.edit_profile_fields(token, index, changes)
         self.team_views.setCurrentIndex(0)
 
     @staticmethod

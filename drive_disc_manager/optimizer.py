@@ -313,6 +313,37 @@ def _window_pool(url, profile, discs, current, request, exact=False, *, check_fu
     return list(results.values())
 
 
+def plan_priority(row):
+    return row.get('setPlan', {}).get('priority', 0)
+
+
+def _planned_candidates(url, profile, discs, current, request):
+    """Search each configured set plan; one physical build keeps its most preferred plan."""
+    from .team_sets import optimizer_requests
+    variants = list(optimizer_requests(profile))
+    planned = bool(profile.get('discSetPlans'))
+    builds, problems = {}, []
+    for index, (priority, args) in enumerate(variants):
+        try:
+            rows = _profile_candidates(url, dict(profile, request=args), discs, current, request)
+        except NoBuildCandidates as exc:
+            problems.append(exc)
+            continue
+        for row in rows:
+            ids = tuple(row['ids'])
+            if ids in builds and plan_priority(builds[ids]) <= priority:
+                continue
+            if planned:
+                row = dict(row, setPlan=dict(index=index, priority=priority, four=args.get('required4Set', ''),
+                                             two=args.get('required2Set', '')))
+            builds[ids] = row
+    if not builds:
+        if len(problems) == 1:
+            raise problems[0]
+        raise NoBuildCandidates(f'{problems[0]} · 其余 {len(problems)-1} 个备选套装也没有六盘方案')
+    return list(builds.values())
+
+
 def candidate_pool(url, profile, discs, current, request=call):
     # Keep the upstream counts of unrestricted inventory queries. An evaluation
     # of the current six discs (or a single multi-window candidate) is separate.
@@ -325,7 +356,7 @@ def candidate_pool(url, profile, discs, current, request=call):
                 evaluations.append((searched, len(response['results']), params['topN']))
         return response
 
-    builds = _profile_candidates(url, profile, discs, current, measured_request)
+    builds = _planned_candidates(url, profile, discs, current, measured_request)
     if builds and 'rawOutput' in builds[0] and len(current) == 6:
         worn = next((row for row in builds if set(row['ids']) == current), None)
         if worn is None:
@@ -395,6 +426,9 @@ def _profile_candidates(url, profile, discs, current, request):
 
 
 def select_candidate(pool, profile, current):
+    # A feasible build of the primary set plan always outranks the alternatives.
+    first = min(map(plan_priority, pool))
+    pool = [row for row in pool if plan_priority(row) == first]
     if 'outputScore' in pool[0]:
         return prefer(pool, current)
     if 'roleOrder' in pool[0]:
