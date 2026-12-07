@@ -1,5 +1,9 @@
-# OhMyZZZ 国服读取器
+# 国服读取器
 
-国服读取器的构建、打包和发布在 OhMyZZZ-Scanner 仓库。Windows 程序包和对应源码包使用独立的 `cn-reader-vX.Y.Z` 标签。[构建说明](https://github.com/EliNaCCa/OhMyZZZ-Scanner/tree/master/cn_reader) · [读取器发布](https://github.com/EliNaCCa/OhMyZZZ-Scanner/releases)
+**OhMyZZZ 的 Windows 国服库存读取组件。** 一条龙里的启动、库存核对和版本更新都由 OhMyZZZ 管理。
 
-玩家在 OhMyZZZ 的国服账号界面点「更新规则」检查读取器版本。更新通过校验后，下次点「打开读取器」即使用该版本。[使用说明](../docs/network-reader.md)
+**[使用指南](../docs/network-reader.md)** · **[下载 1.0.0](https://github.com/EliNaCCa/OhMyZZZ-Scanner/releases/tag/cn-reader-v1.0.0)** · **[构建说明](https://github.com/EliNaCCa/OhMyZZZ-Scanner/tree/master/cn_reader)**
+
+## 在插件里更新
+
+使用 OhMyZZZ 0.4.2 或更新版本。切到国服账号，在「规则」点「更新规则」。安装包校验通过后，下次点「打开读取器」时生效。Windows 程序包和对应源码包都在 Scanner 的发布页。

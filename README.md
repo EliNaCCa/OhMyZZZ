@@ -1,109 +1,46 @@
-<div align="center">
-
 # OhMyZZZ
 
-**绝区零一条龙 · 驱动盘管理插件**
+**绝区零一条龙的驱动盘管理插件。** 读取仓库，查看每张盘的留弃理由，再按需要计算配装或开启整理。
 
-刷完盘，告诉你哪张该留、哪张该拆，也能按确认过的规则在游戏里标记。
+**[下载插件](https://github.com/EliNaCCa/OhMyZZZ/releases/tag/manager-v0.4.2)** · **[快速开始](#玩家快速开始)** · **[使用指南](docs/configuration.md)** · **[更新日志](drive_disc_manager/CHANGELOG.md)**
 
-[![插件下载](https://img.shields.io/badge/下载-OneDragon_插件_ZIP-ffd23f?style=flat-square)](https://github.com/EliNaCCa/OhMyZZZ/releases)
-[![冒烟测试](https://img.shields.io/github/actions/workflow/status/EliNaCCa/OhMyZZZ/smoke.yml?branch=drive-disc-manager)](https://github.com/EliNaCCa/OhMyZZZ/actions/workflows/smoke.yml)
-[![许可证](https://img.shields.io/badge/许可证-GPL--3.0-414952?style=flat-square)](LICENSE)
+![OhMyZZZ 仓库界面示例，逐盘显示词条、留弃建议和理由](docs/images/warehouse.png)
 
-[玩家快速开始](#玩家快速开始) · [功能](#功能) · [验证边界](#验证边界) · [开发文档](#文档与参与开发)
-
-</div>
-
-## 它是做什么的
-
-驱动盘越刷越多，逐张看词条、记角色需求、再回游戏锁盘和标弃置很费时间。OhMyZZZ 把这些步骤放进绝区零一条龙：
-
-- **读取仓库**：保存每张盘的套装、号位、等级、主副词条和获得顺序。
-- **解释留弃建议**：按角色攻略、备用名额和配队给出建议，双击盘可查看依据。
-- **按规则整理**：将该留的锁上、该拆的标成弃置；拆解交给一条龙自带的「驱动盘拆解」。
-- **筛选潜力胚子**：给有用途的胚子分档试强化，根据新词条重新判断。
-- **按需配装**：从仓库分配六个号位，同组角色不会抢同一张盘。
-
-规则、配队、库存和操作记录按一条龙账号保存，没有单独的插件窗口。
-
-![OhMyZZZ 仓库页，使用示例驱动盘](docs/images/warehouse.png)
-
-*仓库页：顶部汇总保留、弃置和待复核数量，每行显示一张盘及其建议原因。*
+*仓库示例。双击一张盘，可以看到完整词条、适用角色和留弃依据。*
 
 ## 玩家快速开始
 
-### 1. 安装插件
+1. **安装。** 在一条龙插件管理中安装仓库扫描器，再导入 `OhMyZZZ-版本号.zip`。[仓库扫描器](https://github.com/idk500/zzzod-plugin-inventory-scan) · [插件发布](https://github.com/EliNaCCa/OhMyZZZ/releases/tag/manager-v0.4.2)
+2. **读库存。** 打开 OhMyZZZ 的「设置 → 运行设置」，选择下表中对应的方式。
+3. **看建议。** 在「规则」更新订阅并核对角色、备用数量，再回「仓库」查看保留、弃置候选和待复核的盘。新账号默认只预览。
 
-先准备好绝区零一条龙，并在插件管理页安装[仓库扫描器](https://github.com/idk500/zzzod-plugin-inventory-scan)。再从 [Releases](https://github.com/EliNaCCa/OhMyZZZ/releases) 下载 `OhMyZZZ-版本号.zip`，在一条龙的插件管理页导入。
+| 读取方式 | 从哪里开始 |
+| --- | --- |
+| **国服网络** | 在「规则」点「更新规则」检查 Scanner 版本。在「运行设置」点「打开读取器」，登录后回「仓库」点「读取仓库」核对张数。 |
+| **国际服网络** | 在「运行设置」打开国际服读取器，开启 `Live export`，再回「仓库」读取。 |
+| **游戏画面（OCR）** | 进入游戏后，在「仓库」点「扫描仓库」。 |
 
-**国服读取器不用另外手动安装。** 首次点「打开读取器」时，OhMyZZZ 会下载并校验读取器；独立读取器的更新也在插件里完成，见[读取器说明](cn_reader/README.md)。
+读取器的权限、兼容性和常见问题见[网络读取指南](docs/network-reader.md)。
 
-### 2. 读取一次仓库
+## 刷盘之后
 
-打开 **插件管理 → OhMyZZZ → 设置 → 运行设置**，选择读取方式：
+- **查留弃建议。** 按角色用途、套装、号位和主属性设置备用名额。想保护某张盘，可以点「始终保留这张」。
+- **看新增盘。** 国服每日 OCR 会把核对过的新增盘累加到整理预览。经过网络校准后，以正式盘编号为准。
+- **算配装。** 在「配队」保存方案并点「计算配装」。同一出场组一起分盘，避免重复占用同一张。
 
-| 方式 | 使用路径 | 适合谁 |
-| --- | --- | --- |
-| 国服 · 读取导出文件 | 点「打开读取器」，看到 `Capture started` 后登录游戏；库存就绪后自动载入 | 国服 Windows 玩家，可取得完整库存和盘编号 |
-| 国际服 · 网络读取 | 启动国际服读取器并开启 Live export，再回仓库读取 | 国际服 Windows 玩家 |
-| 游戏画面（OCR） | 进入游戏大世界，在仓库页点「扫描仓库」 | 不使用网络读取器的玩家；速度较慢，个别盘可能需要复核 |
+> [!NOTE]
+> 国服读取器 1.0.0 已实机核对 1,434 张。日常 OCR 已实机核对 48 张新增盘，重跑无重复。断点续扫和末页通过实机短测，完整保存通过样本回放。自动标记、试强化和换装的插件端到端实机验收仍待完成。[验收记录](docs/player-requirements.md)
 
-读取器权限、登录顺序和异常处理见[网络读取](docs/network-reader.md)。只使用 OCR 时，首次建库需要完整扫描；之后可按获得顺序补读新增盘。
+## 项目导航
 
-### 3. 先看建议，再决定是否自动操作
-
-在 **规则** 页更新订阅，检查角色留盘和同类备用数量；回到 **仓库** 页查看保留、弃置候选和待复核的盘。想单独保住某张盘，可选中后点「始终保留这张」。
-
-确认建议符合预期后，再到 **设置 → 运行设置** 打开「自动标记驱动盘」。新账号默认只预览。需要拆解时，把一条龙自带的「驱动盘拆解」排在 OhMyZZZ 后面，并选择「全选已弃置」。
-
-**自动标记、试强化和换装尚未完成插件实际操作的实机验收。** 不要因为读取库存已经实机通过，就把这些操作也当作已验证；详细边界见下文。
-
-## 功能
-
-### 仓库与规则
-
-仓库页可查看完整词条、留弃原因以及对应的角色和规则。推荐套装、主词条来自社区表格，本地可选择「额外接受」或「只接受」；更新与本地修改冲突时会显示分歧。
-
-备用规则可按套装、号位、主属性和用途设置名额。默认同类满级盘基础留 2 张，每多一位适用角色增加基础名额的 50%，半张向上取整；无人适用的高潜力 +0 胚子另有全仓上限。配置细节见[配置示例](docs/configuration.md)。
-
-### 配队
-
-在 **配队** 页保存代理人、音擎和套装方案，再点「计算配装」。同一分组的角色会一起分盘，避免重复使用实物。日常整理只维护仓库，不会自动配装或换装。
-
-### 设置
-
-- **运行设置**：读取方式、每周校准、任务运行次数、自动标记和试强化。
-- **库存记录**：新增、离库、属性变化和试强化记录。
-- **版本更新**：查看新版提示，或退回保留的上一版。
-
-## 验证边界
-
-以下按仓库已有验收记录整理，最新记录到 **2026-12-03**；小样本冒烟和实机验收分开计算，不把「代码已有」写成「实机通过」。完整证据见[玩家需求与验收记录](docs/player-requirements.md)。
-
-| 功能 | 已有验证 | 尚未证明的部分 |
-| --- | --- | --- |
-| 全仓 OCR 与获得顺序对应 | 真实仓库完成过 1318 张全仓扫描，并与读取器盘编号逐张对应 | 后续游戏版本和不同账号仍需按本轮库存核对 |
-| 独立国服读取器 1.0.0 | 本地构建版本实机登录通过；游戏仓库、登录库存和保存库存均为 1434 张 | 这项记录不等于某个 GitHub Release 已发布或已验收 |
-| 登录前自动读取与每周校准 | 调整启动时点后有一次成功核对 1386 张并保存预览，读取器正常退出 | 此前出现过超时回退，长期稳定性仍在验证 |
-| 增量 OCR | 实机验证过跨屏核对 37 张；日常 OCR 的 48 张新增盘累加后重复运行不重复计数 | 全仓冲突复核尚未完成一次完整实机入库 |
-| 全仓复核 | 有断点恢复、末页短测和 103 张回放完整保存验证 | 整仓实机流程仍待通过 |
-| 自动标记、试强化、按需换装 | 有代码和小样本测试；网络读取也验证过游戏内手动标记、强化产生的变化 | **插件自己在游戏里执行这些操作尚未实机验收**；读取变化不等于操作验收 |
-| 完整日常自动整理 | 各环节分别有部分验证 | 尚未完成一轮包含实际整理操作的完整实机验收 |
-
-因此，当前最稳妥的用法是**先读取库存、检查建议和复核盘**。开启任何会改动游戏内驱动盘的选项前，请先了解上述边界。
-
-## 文档与参与开发
-
-- 玩家配置：[配置示例](docs/configuration.md)、[网络读取](docs/network-reader.md)。
-- 版本变化：[更新日志](drive_disc_manager/CHANGELOG.md)。
-- 插件开发：[目录结构、冒烟命令、打包与本地安装](drive_disc_manager/README.md)。
-- 读取器维护：[独立构建、源码锁定、发布包与标签约定](cn_reader/README.md)。
-- 需求和真实验收口径：[玩家需求与验收记录](docs/player-requirements.md)。
-
-提交改动时，请运行与改动相关的小样本冒烟；冒烟通过不能替代实机验收。玩家可见的变化和实际验证状态应分别写入更新日志与验收记录。
+| 去哪里 | 有什么 |
+| --- | --- |
+| [OhMyZZZ 插件](drive_disc_manager/README.md) | 一条龙界面、库存、留盘规则和配装的开发说明 |
+| [OhMyZZZ-Scanner](https://github.com/EliNaCCa/OhMyZZZ-Scanner) | 国服与国际服读取组件、平台说明和下载入口 |
+| [国服读取器](cn_reader/README.md) | 更新方法、Windows 发布包和源码包入口 |
 
 ## 来源与许可
 
-套装和主词条推荐来自[清理表](https://docs.google.com/spreadsheets/d/1ZIZa4zg0zkkPIP2TrHQaMw9XzjJLvO2iOpUAyREDFwY/edit?gid=133245023)，角色词条倾向来自[角色攻略表](https://docs.google.com/spreadsheets/d/e/2PACX-1vTj2PaPq6Py_1B5fsOPj_Moc-tN_7mut7fICczI6lz1njyEIAInTnfB7lAraX4pYCRGNbaHGlIbFZ90/pubhtml)。表打不开时，插件沿用上一次成功取得的版本。
+驱动盘规则与角色攻略来自社区订阅，套装、词条和角色名称来自 Enka 游戏数据。[清理表](https://docs.google.com/spreadsheets/d/1ZIZa4zg0zkkPIP2TrHQaMw9XzjJLvO2iOpUAyREDFwY/edit?gid=133245023) · [角色攻略表](https://docs.google.com/spreadsheets/d/e/2PACX-1vTj2PaPq6Py_1B5fsOPj_Moc-tN_7mut7fICczI6lz1njyEIAInTnfB7lAraX4pYCRGNbaHGlIbFZ90/pubhtml)
 
-OhMyZZZ 基于 idk500 的[驱动盘清理插件](https://github.com/idk500/zzzod-plugin-disc-cleanup)开发，插件使用 [GPL-3.0](LICENSE)。独立国服读取器基于 [Treageer/zzz-drive-exporter](https://github.com/Treageer/zzz-drive-exporter)，其程序和对应源码包使用 AGPL-3.0-only；两者分别发布，详见[读取器说明](cn_reader/README.md)。
+OhMyZZZ 基于 idk500 的驱动盘清理插件，使用 GPL-3.0。国服读取器及其对应源码使用 AGPL-3.0-only。[插件上游](https://github.com/idk500/zzzod-plugin-disc-cleanup) · [插件许可证](LICENSE) · [国服读取器上游](https://github.com/Treageer/zzz-drive-exporter)
