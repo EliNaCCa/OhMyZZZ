@@ -5,8 +5,13 @@ from .disc_probe import SelectionUnconfirmed, read_selected
 from .manual_equip import guarded_grid
 from .scan_copies import scroll_thumb, viewport_stamp
 from .stat_reading import checked_values, format_stats
+from .store import digest
 from .warehouse import warehouse_header
 from .warehouse_sort import newest_first
+
+
+class ResumeMismatch(ValueError):
+    """The warehouse no longer shows what a saved whole review read: start over."""
 
 
 def leave_disc_detail(scanner, guard):
@@ -31,13 +36,20 @@ def leave_disc_detail(scanner, guard):
         sleep(.7)
 
 
-def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, confirm=True):
+def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, confirm=True, resume=None,
+                   progress=None):
     """Read the newest `count` discs by place, newest first; exact allows any count up to the whole warehouse.
 
     Three rows are read per screen and the list advances two, so each screen's first row must match discs
     already read before anything new is kept: equal-looking discs stay separate places. The bottom row is
     read only on the last screen, because clicking it scrolls the game's list on its own.
     confirm=False takes one panel reading per disc instead of two equal ones.
+
+    A whole review (exact, confirm=False) reports each finished screen to progress(discs, start, thumb): every
+    disc read so far, the place index of the screen's top row and its scrollbar thumb. resume=dict(discs,
+    start, thumb) is one such report. It continues from that screen only after the top row of the warehouse
+    and the screen's two middle rows read exactly as saved, observed values and lock/mark state included;
+    anything else raises ResumeMismatch. Scroll counts alone never place the saved screen.
     """
     from one_dragon.base.geometry.point import Point
     from .warehouse_seats import COLUMNS, ROWS, SCREEN
@@ -54,6 +66,16 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
     if len(anchor) < 2 or not all(anchor) or len(set(anchor)) != len(anchor):
         anchor = []
     limit = min(total, initial + SCREEN) if anchor else initial
+    last_start = max(0, ((total-1)//COLUMNS - ROWS + 1)*COLUMNS)
+    # The game can recenter a selected edge card. Whole reviews advance one row
+    # at a time so the middle rows still overlap without clicking the top edge.
+    advance = 2 if confirm else 1
+    if resume is not None:
+        saved, resume_start = resume['discs'], resume['start']
+        if (confirm or not exact or total <= SCREEN or type(resume_start) is not int or resume_start % COLUMNS
+                or not 0 <= resume_start <= last_start
+                or len(saved) != (total if resume_start == last_start else resume_start + SCREEN - COLUMNS)):
+            raise ResumeMismatch('全仓复核断点与当前仓库盘数对不上')
     if not newest_first(scanner, total, guard):
         raise ValueError('这次没能确认哪一端是最新的盘')
 
@@ -84,13 +106,62 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                                 for hit in grid._detect_points(current))):
                     raise
 
+    def reread(grid, shot, row, top):
+        # One saved row read again in place: a card differing twice means this is not the saved screen.
+        points = grid._detect_points(shot)
+        line = (grid._resolve_grid(points)[0] if points else [])[row:row+1]
+        for col in range(COLUMNS):
+            place = resume_start*(not top) + row*COLUMNS + col
+            point = line[0][col] if line and col < len(line[0]) else None
+            if (point is None or abs(point.x - (167 + 135*col)) >= 20
+                    or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points)):
+                raise ResumeMismatch(f'断点页第 {place+1} 位盘不在原处')
+            center = Point(167 + 135*col, 275 + 174*row if top else point.y - 44)
+            if all(digest(read_card(grid, shot, point, center, col)) != digest(saved[place]) for _ in range(2)):
+                raise ResumeMismatch(f'第 {place+1} 位盘面与全仓复核断点不符')
+
     with guarded_grid(scanner.drive_disk_scanner, guard) as grid:
         grid.ctx.controller.scroll(-120, grid._scroll_list_center())
         sleep(.5)
         discs = []
         start = 0
-        last_start = max(0, ((total-1)//COLUMNS - ROWS + 1)*COLUMNS)
         thumb = None
+        if resume is not None:
+            shot = frame()
+            current_thumb = scroll_thumb(shot)
+            if current_thumb is None or current_thumb[1] > 7:
+                raise ValueError('仓库滚动位置未确认，没能核对全仓复核断点')
+            reread(grid, shot, 0, True)
+            # Single wheel steps, then the scrollbar thumb says how far the list really went.
+            steps = resume_start // COLUMNS
+            for _ in range(steps):
+                guard()
+                grid.ctx.controller.scroll(1, grid._scroll_list_center())
+                sleep(.3)
+            want = resume['thumb'][1]
+            row_px = (want - current_thumb[1]) / steps if steps else 1
+            if row_px <= 0:
+                raise ResumeMismatch('全仓复核断点的滚动位置对不上')
+            for attempt in range(6):
+                shot = frame()
+                current_thumb = scroll_thumb(shot)
+                if current_thumb is None:
+                    raise ResumeMismatch('没能确认全仓复核断点页的滚动位置')
+                gap = (want - current_thumb[1]) / row_px
+                if abs(gap) < .5:
+                    break
+                if attempt == 5:
+                    raise ResumeMismatch('没能回到全仓复核断点所在页')
+                for _ in range(max(1, round(abs(gap)))):
+                    guard()
+                    grid.ctx.controller.scroll(1 if gap > 0 else -1, grid._scroll_list_center())
+                    sleep(.55)
+            for row in (1, 2):
+                reread(grid, shot, row, not resume_start)
+            discs, start, thumb = list(saved), resume_start, current_thumb
+            if len(discs) < total:
+                grid.ctx.controller.scroll(advance, grid._scroll_list_center())
+                sleep(.55)
         while len(discs) < limit:
             shot = frame()
             current_thumb = scroll_thumb(shot) if total > SCREEN else None
@@ -103,9 +174,6 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                 raise ValueError('没读到当前筛选下的盘位')
             rows, _ = grid._resolve_grid(points)
             first_screen = not discs
-            # The game can recenter a selected edge card. Whole reviews advance one row
-            # at a time so the middle rows still overlap without clicking the top edge.
-            advance = 2 if confirm else 1
             skip = COLUMNS if not confirm and not first_screen else 0
             starts = [0] if first_screen else [i for i in range(start+COLUMNS, start+advance*COLUMNS+1, COLUMNS)
                                                if i+skip < len(discs) and i <= last_start]
@@ -142,11 +210,15 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                         if len(discs) >= limit:
                             if anchor:
                                 raise ValueError('连续旧盘未对上，请核对仓库或更新国服库存')
+                            if progress:
+                                progress(discs, start, thumb)
                             return discs
                 if skip+len(seen) != (row+1)*COLUMNS or (row == ROWS-2 and start < last_start):
                     break
             if len(starts) != 1 or skip+len(seen) != (SCREEN-COLUMNS if start < last_start else SCREEN):
                 raise ValueError(f'仓库盘位未读齐，已核对 {len(discs)} 张')
+            if progress:
+                progress(discs, start, thumb)
             grid.ctx.controller.scroll(advance, grid._scroll_list_center())
             sleep(.55)
         return discs

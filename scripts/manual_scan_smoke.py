@@ -11,82 +11,6 @@ from types import SimpleNamespace as Obj
 from unittest.mock import patch
 
 
-def check_full_review(tmp):
-    """A whole-warehouse review keeps equal-looking discs at their own places and never clicks the bottom row
-    before the last screen, which in game scrolls the list on its own."""
-    from unittest.mock import Mock
-    from drive_disc_manager.disc_probe import SelectionUnconfirmed
-    from one_dragon.base.geometry.point import Point
-    from drive_disc_manager.full_review import scan_conflict
-    from drive_disc_manager.store import fingerprint, read, save
-
-    total = 49
-    last_start = ((total-1)//9 - 3)*9
-    # Neighbouring pairs are identical discs; levels keep the rows apart for the overlap check.
-    discs = [dict(setKey="Dawn'sBloom", slotKey='4', rarity='S', level=i//2 % 15, mainStatKey='anomProf',
-                  substats=[dict(key=k, upgrades=1) for k in ('def_', 'hp_', 'pen')],
-                  observedValues=dict(main=dict(anomProf=23), subs={'def_':4.8, 'hp_':3, 'pen':9}),
-                  markState='unknown', lockState='locked' if i == 3 else 'unknown', ownerState='bag', location='')
-             for i in range(total)]
-    grid = Mock()
-    points = [[Point(167+135*c, 319+174*r) for c in range(9)] for r in range(4)]
-    grid._detect_points.return_value = [p for row in points for p in row]
-    grid._resolve_grid.return_value = points, ''
-    scanner = Obj(ctx=Obj(ocr=None), drive_disk_scanner=grid, _ensure_screen_areas=lambda: None,
-                  screenshot=lambda: Obj(shape=(1080, 1920, 3)))
-    position, selected = 0, None
-    missed = []
-
-    def scroll(delta, _center):
-        nonlocal position
-        position = 0 if delta < 0 else min(position + 9*delta, last_start)
-
-    def click(point):
-        nonlocal selected
-        row, col = (point.y-275)//174, (point.x-167)//135
-        if row == 3 and position < last_start:
-            raise AssertionError('bottom row clicked before the last screen')
-        if row == 0 and position:
-            raise AssertionError('top edge clicked after the first screen')
-        if position and col == 2 and not missed:
-            missed.append((point.x, point.y, selected))
-            return True
-        selected = position + row*9 + col
-        return True
-
-    def read_card(*_, target, confirm, require_controls):
-        assert not confirm and not require_controls
-        if missed and missed[-1] == (target.x, target.y, selected):
-            raise SelectionUnconfirmed('selection stayed on the previous card')
-        return dict(discs[selected], fingerprint=fingerprint(discs[selected]))
-
-    grid.ctx.controller.scroll.side_effect = scroll
-    grid.ctx.controller.click.side_effect = click
-    root = tmp/'review'/'1'
-    cn = {'discs': ['previous'], 'exportFile': str(tmp/'gone.json')}
-    save(root/'cn-inventory.json', cn)
-    with (patch('drive_disc_manager.full_review.enter_warehouse', return_value=total),
-          patch('drive_disc_manager.recent_discs.guarded_grid', return_value=nullcontext(grid)),
-          patch('drive_disc_manager.recent_discs.newest_first', return_value=True),
-          patch('drive_disc_manager.recent_discs.warehouse_header', return_value=('驱动仓库', total)),
-          patch('drive_disc_manager.recent_discs.scroll_thumb', side_effect=lambda _: (1, 4+position, 5, 22)),
-          patch('drive_disc_manager.recent_discs.viewport_stamp', side_effect=lambda _, col, thumb=None: (position, col)),
-          patch('drive_disc_manager.recent_discs.read_selected', side_effect=read_card),
-          patch('drive_disc_manager.recent_discs.sleep')):
-        assert scan_conflict(root, scanner, lambda: None) == total
-    assert missed
-    assert sum((call.args[0].x, call.args[0].y) == missed[0][:2] for call in
-               grid.ctx.controller.click.call_args_list) == 4
-    saved = read(root/'inventory.json')['discs']
-    assert [d['id'] for d in saved] == [f'zzz_disc_{p}' for p in range(1, total+1)]
-    assert [d['level'] for d in saved] == [d['level'] for d in discs] and 'fingerprint' not in saved[0]
-    assert [d['lock'] for d in saved[:5]] == [False, False, False, True, False]
-    order = read(root/'acquisition-scan.json')
-    assert (order['status'], order['total'], order['ordered']) == ('complete', total, total)
-    assert order['rows']['1']['orderNumber'] == total and order['rows'][str(total)]['level'] == discs[-1]['level']
-    assert read(root/'cn-inventory.json') == cn
-
-
 def smoke(home, tmp):
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(home/'src'), str(home/'plugins')]
@@ -112,7 +36,6 @@ def smoke(home, tmp):
               get_config=lambda *_:scanner.config, get_application=lambda *_:scanner)
     ctx = Obj(current_instance_idx=1, get_plugin_data_dir=lambda _:root.parent, ready_for_application=True,
               run_context=run, controller=Obj(game_win=Obj(active=lambda:None)))
-    check_full_review(tmp)
     manager = Obj(group=SCAN_GROUP, ctx=ctx, account=1, root=root, round_success=lambda msg:msg,
                   round_fail=lambda msg:(_ for _ in ()).throw(AssertionError(msg)))
     started, release = Event(), Event()

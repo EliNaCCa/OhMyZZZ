@@ -64,6 +64,23 @@ class ManagerApp(ZApplication):
             pinned = rule_snapshot(self.root, refresh=not interactive)
             cfg = pinned[0]
             current_requested = scan_only and request.get('currentInventory')
+            def guard_window():
+                if (self.ctx.current_instance_idx != self.account or not self.ctx.run_context.is_context_running
+                        or not self.ctx.controller.game_win.is_win_active):
+                    raise ValueError('任务已停止、账号或游戏窗口已变化')
+            if not interactive and cfg['inventorySource'] == 'cn_export' and cfg['run_scanner'] and cfg['autoFullReview']:
+                # An interrupted whole-warehouse review continues first, whether or not its conflict still shows.
+                from .full_review import pending
+                unfinished = pending(self.root)
+                if unfinished:
+                    from .full_review import scan_conflict
+                    from .scanner_status import scanner_status
+                    ready, reason = scanner_status(self.ctx, self.account)
+                    if not ready:
+                        return self.round_fail(reason)
+                    scanner = self.ctx.run_context.get_application('inventory_scan', self.account, 'one_dragon')
+                    total = scan_conflict(self.root, scanner, guard_window, reason=unfinished)
+                    return self.round_fail(f'{unfinished} · 已完成全仓复核 {total} 张，保留上次国服库存')
             weekly = False
             if not interactive and cfg['inventorySource'] == 'cn_export' and cfg['run_scanner']:
                 from .cn_reader import current_status, saved
@@ -121,9 +138,8 @@ class ManagerApp(ZApplication):
                 def guard_current():
                     if interactive:
                         self.guard_game()
-                    elif (self.ctx.current_instance_idx != self.account or not self.ctx.run_context.is_context_running
-                          or not self.ctx.controller.game_win.is_win_active):
-                        raise ValueError('任务已停止、账号或游戏窗口已变化')
+                    else:
+                        guard_window()
 
                 count = enter_warehouse(scanner, guard_current)
                 from .recent_discs import verify_new_discs
@@ -145,7 +161,7 @@ class ManagerApp(ZApplication):
                     if not cfg['autoFullReview']:
                         raise
                     from .full_review import scan_conflict
-                    total = scan_conflict(self.root, scanner, guard_current)
+                    total = scan_conflict(self.root, scanner, guard_current, reason=str(exc))
                     return self.round_fail(f'{exc} · 已完成全仓复核 {total} 张，保留上次国服库存')
                 preview(self.root, wiki, snapshot=pinned, triage_only=True)
                 from .frequency import record_calibration
