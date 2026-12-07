@@ -215,9 +215,9 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             why.append(('角色展柜 · ' if d.get('ownerSource') == 'showcase' else '已装备 · ') + label)
         values = checked_values(d, base)
         uid = None if daily else (d['id'] if stats_only else d.get('exportUid'))
-        saved = pin_keys(d, names, reverse, fp, unique=counts[fp] == 1)
+        disc_keys = pin_keys(d, names, reverse, fp, unique=counts[fp] == 1)
         # One record per physical disc, under the spelling of any reader and, with an export UID, any fingerprint.
-        entry = marker_for(history, saved, uid, by_uid)
+        entry = marker_for(history, disc_keys, uid, by_uid)
         states = set(entry.get('conflict') or (entry.get('state'),))
         has_spare_receipt = (counts[fp] == 1 and d.get('lockState') == 'locked' and d.get('lock') is True
                              and owns_spare(entry, values, uid=uid))
@@ -238,7 +238,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         if daily:
             row['dailyOcr'] = True
             row['explanation'].append('增量 OCR 待网络校准 · 仅参与整理预览')
-        row['pinKeys'] = saved
+        row['pinKeys'] = disc_keys
         if (stats_only or z.get('source') == 'OhMyZZZ CN') and not daily:
             row['exportUid'] = d['id']
             row['pinKeys'].insert(0, 'cn-uid/' + d['id'])
