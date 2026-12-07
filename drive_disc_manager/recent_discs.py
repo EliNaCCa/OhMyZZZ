@@ -2,8 +2,8 @@
 from time import sleep, time
 
 from .disc_probe import SelectionUnconfirmed, read_selected
-from .manual_equip import guarded_grid
 from .scan_copies import scroll_thumb, viewport_stamp
+from .scanner_adapter import guarded
 from .stat_reading import checked_values, format_stats
 from .store import digest
 from .warehouse import warehouse_header
@@ -89,11 +89,11 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
     def read_card(grid, shot, point, center, col):
         options = {'require_controls': False} if exact else {}
         for attempt in range(2):
-            if not grid.ctx.controller.click(center):
+            if not grid.click(center):
                 raise ValueError('没能选中当前盘位')
-            grid.ctx.controller.mouse_move(Point(40, 182))
+            grid.move(Point(40, 182))
             sleep(.35)
-            grid._stable_screenshot()
+            grid.settle()
             try:
                 return read_selected(scanner, total, guard, target=center, confirm=confirm, **options)
             except SelectionUnconfirmed:
@@ -103,13 +103,13 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                 before = viewport_stamp(shot, col, current_thumb) if total > SCREEN else None
                 if ((total > SCREEN and (before is None or viewport_stamp(current, col) != before)) or
                         not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20
-                                for hit in grid._detect_points(current))):
+                                for hit in grid.detect(current))):
                     raise
 
     def reread(grid, shot, row, top):
         # One saved row read again in place: a card differing twice means this is not the saved screen.
-        points = grid._detect_points(shot)
-        line = (grid._resolve_grid(points)[0] if points else [])[row:row+1]
+        points = grid.detect(shot)
+        line = (grid.fit(points) if points else [])[row:row+1]
         for col in range(COLUMNS):
             place = resume_start*(not top) + row*COLUMNS + col
             point = line[0][col] if line and col < len(line[0]) else None
@@ -120,8 +120,8 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
             if all(digest(read_card(grid, shot, point, center, col)) != digest(saved[place]) for _ in range(2)):
                 raise ResumeMismatch(f'第 {place+1} 位盘面与全仓复核断点不符')
 
-    with guarded_grid(scanner.drive_disk_scanner, guard) as grid:
-        grid.ctx.controller.scroll(-120, grid._scroll_list_center())
+    with guarded(scanner, guard) as grid:
+        grid.scroll(-120)
         sleep(.5)
         discs = []
         start = 0
@@ -136,7 +136,7 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
             steps = resume_start // COLUMNS
             for _ in range(steps):
                 guard()
-                grid.ctx.controller.scroll(1, grid._scroll_list_center())
+                grid.scroll(1)
                 sleep(.3)
             want = resume['thumb'][1]
             row_px = (want - current_thumb[1]) / steps if steps else 1
@@ -154,13 +154,13 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                     raise ResumeMismatch('没能回到全仓复核断点所在页')
                 for _ in range(max(1, round(abs(gap)))):
                     guard()
-                    grid.ctx.controller.scroll(1 if gap > 0 else -1, grid._scroll_list_center())
+                    grid.scroll(1 if gap > 0 else -1)
                     sleep(.55)
             for row in (1, 2):
                 reread(grid, shot, row, not resume_start)
             discs, start, thumb = list(saved), resume_start, current_thumb
             if len(discs) < total:
-                grid.ctx.controller.scroll(advance, grid._scroll_list_center())
+                grid.scroll(advance)
                 sleep(.55)
         while len(discs) < limit:
             shot = frame()
@@ -169,10 +169,10 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                                    or (thumb is not None and current_thumb[1] <= thumb[1])):
                 raise ValueError(f'仓库滚动位置未确认，已核对 {len(discs)} 张')
             thumb = current_thumb
-            points = grid._detect_points(shot)
+            points = grid.detect(shot)
             if not points:
                 raise ValueError('没读到当前筛选下的盘位')
-            rows, _ = grid._resolve_grid(points)
+            rows = grid.fit(points)
             first_screen = not discs
             skip = COLUMNS if not confirm and not first_screen else 0
             starts = [0] if first_screen else [i for i in range(start+COLUMNS, start+advance*COLUMNS+1, COLUMNS)
@@ -219,7 +219,7 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                 raise ValueError(f'仓库盘位未读齐，已核对 {len(discs)} 张')
             if progress:
                 progress(discs, start, thumb)
-            grid.ctx.controller.scroll(advance, grid._scroll_list_center())
+            grid.scroll(advance)
             sleep(.55)
         return discs
 
@@ -252,7 +252,7 @@ def verify_new_discs(scanner, guard, previous, current, names):
 
 def daily_read(app, pinned, wiki):
     from .daily_stock import plan, record as keep_new
-    from .scanner_status import scanner_status
+    from .scanner_adapter import open_scanner, scanner_status
     from .store import equipment_names, read, save
     from .warehouse import enter_warehouse
 
@@ -267,8 +267,7 @@ def daily_read(app, pinned, wiki):
     ready, reason = scanner_status(ctx, app.account)
     if not ready:
         raise ValueError(reason)
-    scanner = ctx.run_context.get_application('inventory_scan', app.account, app.group)
-    scanner._ensure_screen_areas()
+    scanner = open_scanner(ctx, app.account, app.group)
     started = time()
     leave_disc_detail(scanner, guard)
     total = enter_warehouse(scanner, guard)

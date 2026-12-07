@@ -13,7 +13,8 @@ def smoke(directory, *, incremental, unchanged=False):
     from drive_disc_manager.incremental_marks import checkpoint
     from drive_disc_manager.inventory_comparison import verify_cn_inventory
     from drive_disc_manager.live import Marker
-    from drive_disc_manager.manager_app import ManagerApp, wiki_path
+    from drive_disc_manager.manager_app import ManagerApp
+    from drive_disc_manager.scanner_adapter import wiki_path
     from drive_disc_manager.marks import owns_spare
     from drive_disc_manager.service import preview
     from drive_disc_manager.store import config, fingerprint, read, save
@@ -82,7 +83,7 @@ def smoke(directory, *, incremental, unchanged=False):
         path_record.parent.mkdir(parents=True)
         path_record.write_text(f'run_time_float: {time()-5}\nrun_status: 1\ndt: day\n', encoding='utf-8')
     scanner = Obj(config=Obj(scan_drive_disk=True), drive_disk_scanner=Obj(parser=None),
-                  ocr_worker=Obj(scanned_discs=readings), _open_export=None)
+                  ocr_worker=Obj(scanned_discs=readings), _open_export=None, _ensure_screen_areas=lambda: None)
     def scan():
         assert not incremental
         save(directory/'.debug/inventory_exports/inventory_recovery.json',scanned)
@@ -110,7 +111,7 @@ def smoke(directory, *, incremental, unchanged=False):
     if incremental:
         export([new, spare])
     with ExitStack() as stack:
-        for name, value in [('scanner_status.scanner_status',lambda *_:(True,'')),
+        for name, value in [('scanner_adapter.scanner_status',lambda *_:(True,'')), ('scanner_data.prepare',lambda _:None),
                             ('dismantle.following_native',lambda *_:None), ('task_order.following_native',lambda *_:None),
                             ('scan_marks.capture_marks',lambda *_:nullcontext()), ('equip_targets.warehouse_observations',observations)]:
             stack.enter_context(patch('drive_disc_manager.'+name, value))

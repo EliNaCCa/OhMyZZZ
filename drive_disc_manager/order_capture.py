@@ -51,6 +51,7 @@ def read_disc(scanner, screen, point, page):
     from .scan_cell import selected_card
     from .scan_copies import scroll_thumb, viewport_stamp
     from .scan_marks import MarkReader, reread
+    from .scanner_adapter import parser
     selected = selected_card(screen, point)
     if selected is None:
         return None, None
@@ -63,7 +64,7 @@ def read_disc(scanner, screen, point, page):
     thumb = scroll_thumb(screen)
     if thumb:
         cell += (viewport_stamp(screen, selected[0], thumb), thumb)
-    reader = MarkReader(scanner.drive_disk_scanner.parser, ocr, screen[985:1070, 1050:1920], cell)
+    reader = MarkReader(parser(scanner), ocr, screen[985:1070, 1050:1920], cell)
     disc = reader.parse_ocr_result(items, crop)
     if disc and not usable(disc) and placed(disc):
         # The lines are all named but a value was read with too little confidence. Read the panel again
@@ -76,7 +77,7 @@ def capture(scanner, total, guard, run, root, seed):
     """Read every position missing from seed, in acquisition order, then finish the account's order scan."""
     from one_dragon.base.geometry.point import Point
     from .disc_order import finish_scan
-    from .manual_equip import guarded_grid
+    from .scanner_adapter import ensure_areas, guarded
     from .scan_copies import scroll_thumb
     from .warehouse import warehouse_header
     from .warehouse_sort import newest_first
@@ -84,7 +85,7 @@ def capture(scanner, total, guard, run, root, seed):
     if not newest_first(scanner, total, guard):
         raise ValueError('获得顺序的方向未核实')
     ocr = scanner.ctx.ocr
-    scanner._ensure_screen_areas()
+    ensure_areas(scanner)
     if scanner.ctx.screen_loader.get_area('仓库-驱动仓库', '驱动盘属性') is None:
         raise ValueError('扫描器缺少驱动盘属性区域')
     rows = dict(seed)
@@ -108,10 +109,10 @@ def capture(scanner, total, guard, run, root, seed):
         save(run/'status.json', dict(status='reading', total=total, page=page, ordered=len(rows),
                                      remaining=len(holes), missingStats=sorted(unread)))
 
-    with guarded_grid(scanner.drive_disk_scanner, guard) as grid:
+    with guarded(scanner, guard) as grid:
         center = Point(700, 540)
         for _ in range(6):
-            grid.ctx.controller.scroll(-160, center)
+            grid.scroll(-160, center)
             time.sleep(.40)
             top = scroll_thumb(frame())
             if total <= 36 or (top and top[1] <= 7):
@@ -122,16 +123,16 @@ def capture(scanner, total, guard, run, root, seed):
         previous = None
         for _ in range(total + 1):
             screen = frame()
-            points = grid._detect_points(screen)
-            grid.grid_rows, _note = grid._resolve_grid(points)
-            cells = [(row*9+col, point) for row, line in enumerate(grid.grid_rows) if line
+            points = grid.detect(screen)
+            grid.rows = grid.fit(points)
+            cells = [(row*9+col, point) for row, line in enumerate(grid.rows) if line
                      for col, point in enumerate(line) if point is not None and row*9+col < 36]
             if not cells:
                 raise ValueError('仓库盘位没读清')
 
             def open_cell(point, offset):
                 """Click a card the way warehouse_observations does; False when the slot is empty."""
-                return grid._ensure_selected(point, *divmod(offset, 9))
+                return grid.select(point, *divmod(offset, 9))
 
             # Locate the screen by reading the top row from the left until one disc fixes where the screen starts.
             # Nothing read here is filed yet: a reading may only be stored under a position that discs already
@@ -141,7 +142,7 @@ def capture(scanner, total, guard, run, root, seed):
                 if offset >= 9:
                     break
                 if open_cell(point, offset):
-                    grid._stable_screenshot()
+                    grid.settle()
                     disc, _crop = read_disc(scanner, frame(), point, page)
                     if disc:
                         seen[offset] = disc
@@ -163,7 +164,7 @@ def capture(scanner, total, guard, run, root, seed):
                     continue
                 disc, crop = seen.get(offset), None
                 if disc is None and open_cell(point, offset):
-                    grid._stable_screenshot()
+                    grid.settle()
                     disc, crop = read_disc(scanner, frame(), point, page)
                 if crop is not None:
                     # Keep the panel, so a slot that gave no usable reading can be looked at without another pass.
@@ -204,7 +205,7 @@ def capture(scanner, total, guard, run, root, seed):
                 frame()
                 return finish_scan(root, run, total, rows)
             # Same page turn as warehouse_observations: scroll three rows.
-            grid.ctx.controller.scroll(3, grid._scroll_list_center())
+            grid.scroll(3)
             time.sleep(.55)
             page += 1
     raise ValueError('仓库末尾没有对上总数')

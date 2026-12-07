@@ -1,6 +1,15 @@
-"""Read the owner badge beside the slot number on a 1920×1080 warehouse detail."""
-import re
+"""Read the owner badge beside the slot number on a 1920×1080 warehouse detail.
+
+The badge is compared with scanner_data.owner_templates: the scanner's installed portraits, plus verified store
+portraits of agents it has none of. A badge no portrait clearly wins stays unknown."""
 from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def _mask():
+    import numpy as np
+    y, x = np.ogrid[:31, :31]
+    return (x-15)**2 + (y-15)**2 <= 12**2
 
 
 def _descriptor(image, mask):
@@ -15,21 +24,21 @@ def _descriptor(image, mask):
     return tuple(vector / max(1, np.linalg.norm(vector)) for vector in (pixels, edges))
 
 
+def descriptor(image):
+    """(colour, edges): unit vectors of a round portrait or badge, compared by dot product."""
+    return _descriptor(image, _mask())
+
+
 @lru_cache(maxsize=2)
-def _portraits(matcher):
+def _portraits(templates):
     import numpy as np
-    y, x = np.ogrid[:31, :31]
-    mask = (x-15)**2 + (y-15)**2 <= 12**2
     names, colors, edges = [], [], []
-    for filename, image in matcher.icon_cache.items():
-        match = re.fullmatch(r'IconRoleCircle([0-9]+)[.]webp', filename, re.I)
-        if not match or image is None or image.ndim != 3 or image.shape[2] != 3:
-            continue
-        color, edge = _descriptor(image, mask)
+    for name, image in templates.items:
+        color, edge = descriptor(image)
         colors.append(color)
         edges.append(edge)
-        names.append(matcher._find_agent_key_by_icon('IconRole'+match[1]))
-    return mask, names, np.array(colors), np.array(edges)
+        names.append(name)
+    return _mask(), names, np.array(colors), np.array(edges)
 
 
 def read_owner(detail, matcher):
@@ -51,7 +60,8 @@ def read_owner(detail, matcher):
         return 'bag', ''
     if matcher is None:
         return unknown
-    mask, names, colors, edges = _portraits(matcher)
+    from .scanner_data import owner_templates
+    mask, names, colors, edges = _portraits(owner_templates(matcher))
     if len(names) < 2:
         return unknown
     # Resizing the game client can move the 31px portrait by one pixel.

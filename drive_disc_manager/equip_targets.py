@@ -4,7 +4,7 @@ from time import sleep
 
 from .inventory_comparison import attribute_key
 from .loadout import apply_checked_targets, target_loadout
-from .manual_equip import SelectionChanged, guarded_grid, target_confirmation, verify_targets
+from .manual_equip import SelectionChanged, target_confirmation, verify_targets
 from .stat_reading import checked_values
 from .store import InventoryUnavailable, equipment_keys, fingerprint, roll_base
 
@@ -61,10 +61,11 @@ def warehouse_observations(scanner, total, guard, *, by_acquisition=False):
     from .scan_cell import selected_card
     from .scan_copies import scroll_thumb, viewport_stamp
     from .scan_marks import MarkReader
+    from .scanner_adapter import ensure_areas, guarded, parser
     from .warehouse import enter_warehouse, warehouse_header
 
     ctx = scanner.ctx
-    scanner._ensure_screen_areas()
+    ensure_areas(scanner)
     observed_total = enter_warehouse(scanner, guard)
     if observed_total != total:
         raise InventoryUnavailable(f'游戏仓库有 {observed_total} 张，本轮库存有 {total} 张，请刷新库存')
@@ -97,34 +98,34 @@ def warehouse_observations(scanner, total, guard, *, by_acquisition=False):
             cell += (viewport_stamp(screen, selected[0], thumb), thumb)
         from .order_capture import placed, usable
         from .scan_marks import reread
-        reader = MarkReader(scanner.drive_disk_scanner.parser, ctx.ocr, screen[985:1070,1050:1920], cell)
+        reader = MarkReader(parser(scanner), ctx.ocr, screen[985:1070,1050:1920], cell)
         disc = reader.parse_ocr_result(items, crop)
         if disc and not usable(disc) and placed(disc):
             # Every line is named but a value was read with too little confidence: read the panel again enlarged.
             disc = reread(reader, ctx.ocr, crop, disc) or disc
         return disc
 
-    with guarded_grid(scanner.drive_disk_scanner, guard) as grid:
+    with guarded(scanner, guard) as grid:
         frame()
-        grid.ctx.controller.scroll(-120, grid._scroll_list_center())
+        grid.scroll(-120)
         sleep(.5)
         top = scroll_thumb(frame()) if ordered and total > 36 else None
         ordered = ordered and (total <= 36 or (top is not None and top[1] <= 7))
         unchanged = 0
         for page in range(total + 1):
             screen = frame()
-            points = grid._detect_points(screen)
+            points = grid.detect(screen)
             if not points:
                 raise ValueError('仓库盘位没读清')
-            grid.grid_rows, _note = grid._resolve_grid(points)
-            if not any(grid.grid_rows):
+            grid.rows = grid.fit(points)
+            if not any(grid.rows):
                 raise ValueError('仓库盘位没读清')
-            for row, line in enumerate(grid.grid_rows):
+            for row, line in enumerate(grid.rows):
                 for col, point in enumerate(line):
                     frame()
-                    if not grid._ensure_selected(point, row, col):
+                    if not grid.select(point, row, col):
                         continue
-                    grid._stable_screenshot()
+                    grid.settle()
                     disc = read_disc(frame(), point, page)
                     if disc and disc.get('observedValues') and disc.get('observedGrade'):
                         cell = disc.get('scanCell', ())
@@ -133,7 +134,7 @@ def warehouse_observations(scanner, total, guard, *, by_acquisition=False):
                             disc['orderedCell'] = (page, row * 9 + col)
                         yield disc, lambda p=point, n=page: read_disc(frame(), p, n)
             before = frame()
-            grid.ctx.controller.scroll(3, grid._scroll_list_center())
+            grid.scroll(3)
             sleep(.55)
             after = frame()
             same = (scroll_thumb(before) == scroll_thumb(after) and

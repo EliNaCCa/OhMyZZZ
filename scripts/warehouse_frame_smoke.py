@@ -21,7 +21,7 @@ def smoke(home):
     from one_dragon.base.matcher.ocr.onnx_ocr_matcher import OnnxOcrMatcher, OnnxOcrParam
     from inventory_scan.parser.drive_disk_parser import DriveDiskParser
     from drive_disc_manager.live import Marker
-    from drive_disc_manager.manager_app import wiki_path
+    from drive_disc_manager.scanner_adapter import wiki_path
     from drive_disc_manager.planner import plan
     from drive_disc_manager.optimizer import as_disc
     from drive_disc_manager.scan_marks import MarkReader, observed_header
@@ -217,6 +217,7 @@ def smoke(home):
 def replay_mark_positions(marker, sample, frame, moved, selected, stamp, thumb):
     """Exercise the marking phase with the recorded warehouse and no game controller."""
     from drive_disc_manager.mark_positions import scan_positions
+    from drive_disc_manager.scanner_adapter import Grid
     from drive_disc_manager.store import fingerprint
 
     fp = fingerprint(sample)
@@ -234,8 +235,8 @@ def replay_mark_positions(marker, sample, frame, moved, selected, stamp, thumb):
         selections.append((r,c))
         return True
     original_grid = marker.grid
-    marker.grid = SimpleNamespace(_detect_points=lambda img:[layout[0][0]], _resolve_grid=lambda points:(layout, ''),
-                                  _ensure_selected=select, _stable_screenshot=lambda:None)
+    marker.grid = Grid(SimpleNamespace(_detect_points=lambda img:[layout[0][0]], _resolve_grid=lambda points:(layout, ''),
+                                       _ensure_selected=select, _stable_screenshot=lambda:None))
     try:
         with (patch.object(marker, 'frame', return_value=frame),
               patch.object(marker, 'handle_disc', return_value=True) as handle,
@@ -271,7 +272,8 @@ def replay_mark_positions(marker, sample, frame, moved, selected, stamp, thumb):
 
 def replay_scan_retry(frame, moved, other_page, ocr):
     from one_dragon.base.geometry.point import Point
-    from drive_disc_manager.scan_cell import confirmed_frame, park_off_grid
+    from drive_disc_manager.scan_cell import confirmed_frame
+    from drive_disc_manager.scanner_adapter import Grid, parked
     from drive_disc_manager.scan_copies import selected_position
 
     calls = []
@@ -280,23 +282,24 @@ def replay_scan_retry(frame, moved, other_page, ocr):
     ctx = SimpleNamespace(ocr=ocr, controller=controller)
     scanner = SimpleNamespace(_disc_game_total=319, ctx=ctx)
     target = Point(572, 841)
-    grid = SimpleNamespace(ctx=ctx, grid_rows=[[target]*4], _detect_points=lambda _: [target],
-                           screenshot=lambda: moved, _stable_screenshot=lambda: frame)
+    native = SimpleNamespace(ctx=ctx, grid_rows=[[target]*4], _detect_points=lambda _: [target],
+                             screenshot=lambda: moved, _stable_screenshot=lambda: frame)
+    grid = Grid(native)
     guard = lambda: None
-    with park_off_grid(grid):
-        grid.ctx.controller.mouse_move(Point(0, 0))
+    with parked(grid):
+        grid.move(Point(0, 0))
         assert calls.pop() == ('move', 40, 182)
         current, selected = confirmed_frame(scanner, grid, 0, 3, moved, guard)
         assert calls == [('click', 572, 797), ('move', 40, 182)] and current is frame
         assert selected == selected_position(frame, target)
         calls.clear()
-        grid.screenshot = lambda: other_page
+        native.screenshot = lambda: other_page
         current, pos = confirmed_frame(scanner, grid, 0, 3, moved, guard)
         assert current is moved and pos is None and not calls
-        grid.grid_rows[0][3] = Point(572, 858)
+        grid.rows[0][3] = Point(572, 858)
         current, pos = confirmed_frame(scanner, grid, 0, 3, frame, guard)
         assert current is frame and pos == selected and not calls
-    assert grid.ctx is ctx and ctx.controller is controller
+    assert native.ctx is ctx and ctx.controller is controller
 
 
 if __name__ == '__main__':

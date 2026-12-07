@@ -3,15 +3,10 @@ from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.utils import os_utils
 from zzz_od.application.zzz_application import ZApplication
 from .drive_disc_manager_const import APP_ID, APP_NAME
+from .scanner_adapter import wiki_path
 from .service import preview, rule_snapshot
 from .store import InventoryUnavailable, account_folder, import_inventory, read
 from .manual_equip import MANUAL_GROUP, SCAN_GROUP, SelectionChanged, checked_scan, manual_request, verify_selection
-
-
-def wiki_path():
-    home = Path(os_utils.get_work_dir())
-    current = home/'plugin_data/wiki_data/zzz_translation.json'
-    return current if current.is_file() else home/'plugins/inventory_scan/assets/wiki_data/zzz_translation.json'
 
 
 def daily_read_preview(app, pinned):
@@ -84,11 +79,11 @@ class ManagerApp(ZApplication):
                 unfinished = pending(self.root)
                 if unfinished:
                     from .full_review import scan_conflict
-                    from .scanner_status import scanner_status
+                    from .scanner_adapter import open_scanner, scanner_status
                     ready, reason = scanner_status(self.ctx, self.account)
                     if not ready:
                         return self.round_fail(reason)
-                    scanner = self.ctx.run_context.get_application('inventory_scan', self.account, 'one_dragon')
+                    scanner = open_scanner(self.ctx, self.account)
                     total = scan_conflict(self.root, scanner, guard_window, reason=unfinished)
                     return self.round_fail(f'{unfinished} · 已完成全仓复核 {total} 张，保留上次国服库存')
             weekly = False
@@ -134,7 +129,7 @@ class ManagerApp(ZApplication):
                     return self.round_fail('读取方式已切换，请重新读取')
                 from .cn_export import InventoryConflict, refresh
                 from .cn_reader import current_status
-                from .scanner_status import scanner_status
+                from .scanner_adapter import open_scanner, scanner_status
                 from .warehouse import enter_warehouse
 
                 path, reason = current_status(self.root)
@@ -143,8 +138,7 @@ class ManagerApp(ZApplication):
                 ready, reason = scanner_status(self.ctx, self.account)
                 if not ready:
                     return self.round_fail(reason)
-                scanner = self.ctx.run_context.get_application('inventory_scan', self.account, 'one_dragon')
-                scanner._ensure_screen_areas()
+                scanner = open_scanner(self.ctx, self.account)
                 def guard_current():
                     if interactive:
                         self.guard_game()
@@ -238,12 +232,12 @@ class ManagerApp(ZApplication):
             scanner = None
             if interactive or (cfg['run_scanner'] and (not network or mark or field or upgrade)):
                 from time import time
-                from .scanner_status import scanner_status
+                from .scanner_adapter import open_scanner, scanner_status, scans_discs
                 ready, reason = scanner_status(self.ctx, self.account)
                 if not ready:
                     return self.round_fail(reason)
-                scanner = self.ctx.run_context.get_application('inventory_scan',self.account,'one_dragon' if interactive else self.group)
-                if not scanner.config.scan_drive_disk:
+                scanner = open_scanner(self.ctx, self.account, 'one_dragon' if interactive else self.group)
+                if not scans_discs(scanner):
                     return self.round_fail('请在仓库扫描器中启用驱动盘')
                 if field and cn_plan is not None and not mark and not pending:
                     from .equip_targets import equip_cn_targets
@@ -280,9 +274,8 @@ class ManagerApp(ZApplication):
                         if prior_guard:
                             prior_guard()
                         check_file(cn_inventory)
-                # Suppress the scanner's optional browser launch for this invocation only.
-                from unittest.mock import patch
                 from .scan_marks import capture_marks
+                from .scanner_adapter import native_scan, readings
                 def guard_scan_cell():
                     if interactive:
                         self.guard_game()
@@ -290,7 +283,7 @@ class ManagerApp(ZApplication):
                             not self.ctx.controller.game_win.is_win_active):
                         raise ValueError('补读盘位时账号或游戏窗口已变化')
                 try:
-                    with capture_marks(scanner, self.root, guard_scan_cell) as text_cache, patch.object(scanner,'_open_export',lambda path: None):
+                    with capture_marks(scanner, self.root, guard_scan_cell) as text_cache:
                         if interactive:
                             result = checked_scan(scanner, self.guard_game)
                         elif source == 'cn_export' and cn_inventory is not None:
@@ -300,7 +293,7 @@ class ManagerApp(ZApplication):
                                 guard_export()
                             result = scan_with_export_count(scanner, len(cn_inventory['discs']), guard_cn_scan)
                         else:
-                            result = scanner.execute()
+                            result = native_scan(scanner)
                     if self.ctx.current_instance_idx != self.account:
                         return self.round_fail('当前账号已改变')
                     if not result.success:
@@ -326,7 +319,7 @@ class ManagerApp(ZApplication):
                 from .store import equipment_names
                 names = equipment_names(read(wiki_path(), {}))
                 names.update(cfg.get('aliases', {}))
-                import_inventory(self.root, fresh[0], readings=scanner.ocr_worker.scanned_discs, cn_export=cn_inventory, names=names)
+                import_inventory(self.root, fresh[0], readings=readings(scanner), cn_export=cn_inventory, names=names)
                 if text_cache is not None:
                     text_cache.finish()
                 snapshot = read(self.root/'inventory.json')
@@ -376,7 +369,7 @@ class ManagerApp(ZApplication):
             if mark:
                 from .live import Marker
                 from .dismantle import handoff
-                marker = Marker(self, scanner, report, readings=scanner.ocr_worker.scanned_discs)
+                marker = Marker(self, scanner, report, readings=readings(scanner))
                 if guard_export:
                     marker.guard_export = guard_export
                     guard_export()

@@ -95,9 +95,10 @@ def scan_conflict(root, scanner, guard, *, reason=''):
     inventory.json and the account's acquisition-scan.json, plus the export and ordered.json under
     .debug/full_review/<account>; never the CN inventory. Returns the count."""
     from one_dragon.utils import os_utils
+    from .scanner_adapter import ensure_areas
 
     guard()
-    scanner._ensure_screen_areas()
+    ensure_areas(scanner)
     total = enter_warehouse(scanner, guard)
     path = root/CHECKPOINT
     game = game_identity(scanner.ctx) if total > SCREEN else None

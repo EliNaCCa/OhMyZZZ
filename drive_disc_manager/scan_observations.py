@@ -9,10 +9,9 @@ def save_interrupted_scan(root, scanner, observed_at):
     """Use only this invocation's worker and its warehouse header, never the shared exports directory."""
     import logging
     try:
-        worker = scanner.ocr_worker
-        total = getattr(scanner, '_disc_game_total', None)
-        scan = dict(source='Zenless Optimizer', audit=dict(game_total=total, partial=True),
-                    discs=list(worker.scanned_discs), characters=list(getattr(worker, 'scanned_agents', ())))
+        from .scanner_adapter import agents, game_total, readings
+        scan = dict(source='Zenless Optimizer', audit=dict(game_total=game_total(scanner), partial=True),
+                    discs=list(readings(scanner)), characters=list(agents(scanner)))
         save_observations(root, scan, observed_at)
     except Exception:
         # Saving optional readings must not hide the game's original failure.

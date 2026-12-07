@@ -16,7 +16,7 @@ The interface:
                             is where the game data lives). store.account_folder does it for every caller that
                             works out an account folder; a path that can run on its own without one (the live
                             listener, the reader's recovery) does it itself before it names anything.
-    sync()                  download the store; the only thing here that reads the network
+    sync()                  download the store; with fetch_portraits, the only things here that read the network
     sync_later(if_stale=)   the same in the background, returning at once (what the plugin calls); if_stale for
                             the automatic calls: only when the last download is a day old, and not again for a
                             while after one failed
@@ -33,6 +33,11 @@ The interface:
                             or the spelling itself when no suit is spelled that way
     updated()              when the store was last downloaded here, or None if never; it changes with every
                             successful download, in this process or another
+    avatars()               {avatar id: {en, name, circle}} for every agent with a round portrait; {} for a file an
+                            older release wrote (sync_later(if_stale=True) downloads again at once for it)
+    portrait(circle)        the downloaded round portrait "IconRoleCircle62" on this machine, or None
+    fetch_portraits_later(circles)  download the missing ones of those portraits in the background, a bounded
+                            batch at a time; scanner_data decides which it needs and whether it trusts them
 
 So a new suit, stat or agent is named for every player as soon as the store knows it, without a release of this
 plugin. What the store does not have is not guessed: None comes back, a stat is shown as its spelling, a disc of
@@ -44,7 +49,10 @@ whenever it changes on disk, so a download by another process is seen without a 
     suits_en   {suit id: the key the suit is filed under}, every suit ever keyed     the identity
     stats      {stat id: official Chinese name}
     agents     {the store's English name folded to letters and digits: official Chinese name}
+    avatars    {avatar id: {en, name, circle}}: absent in a file an older release wrote, which still names everything
     updated, source
+The portraits themselves are files beside it (portraits/<circle>.png, as the store serves them), downloaded only
+when asked for: the scanner ships most of them and needs only those of agents newer than its own set.
 
 How the key of a suit is made, and the one other thing that is not copied from the store:
 
@@ -64,6 +72,7 @@ How the key of a suit is made, and the one other thing that is not copied from t
 """
 import collections.abc
 import json
+import os
 import re
 import threading
 import time
@@ -170,14 +179,18 @@ def build(equipments, properties, avatars, locs, saved=None):
             stats[str(int(pid))] = name
     if str(WIND) not in stats:
         raise ValueError('游戏数据还是旧版本的：没有风属性伤害加成')
-    agents = {}
-    for info in avatars.values():
+    agents, portraits = {}, {}
+    for aid, info in avatars.items():
         name, english = _text(zh, info.get('Name')), _text(en, info.get('Name'))
         if name and english:
             agents[fold(english)] = name
+        circle = re.fullmatch(r'/ui/zzz/(IconRoleCircle[0-9]+)[.]png', str(info.get('CircleIcon')))
+        if english and circle:
+            portraits[str(int(aid))] = dict(en=english, name=name, circle=circle[1])
     if not agents:
         raise ValueError('游戏数据里没有角色')
-    return dict(suits=suits, suits_en=dict(sorted(keys.items(), key=lambda item: int(item[0]))), stats=stats, agents=agents)
+    return dict(suits=suits, suits_en=dict(sorted(keys.items(), key=lambda item: int(item[0]))), stats=stats, agents=agents,
+                avatars=dict(sorted(portraits.items(), key=lambda item: int(item[0]))))
 
 
 def attach(account_folder):
@@ -438,8 +451,9 @@ def sync_later(*, if_stale=False):
     it did not (one is already running, or if_stale and none is due).
 
     if_stale is for the calls the plugin makes on its own: a download is due only when the last good one is
-    STALE old (or never happened, or is stamped in the future), and not within RETRY of one that failed in this
-    process. A player's own click passes nothing and always starts one.
+    STALE old (or never happened, or is stamped in the future, or was written by a release that kept no avatars
+    table), and not within RETRY of one that failed in this process. A player's own click passes nothing and
+    always starts one.
 
     The store is four files and takes seconds (measured 2026-12-02: 7.7 s on a fair line). Every suit the plugin
     was released with is keyed without it (assets/suit_keys.json), so it must not hold up updating the rules or
@@ -449,7 +463,7 @@ def sync_later(*, if_stale=False):
     from threading import Thread
     if if_stale:
         stamp = updated()
-        if isinstance(stamp, (int, float)) and 0 <= time.time() - stamp < STALE:
+        if isinstance(stamp, (int, float)) and 0 <= time.time() - stamp < STALE and isinstance(_tables().get('avatars'), dict):
             return False
         if _failed_at is not None and time.monotonic() - _failed_at < RETRY:
             return False
@@ -465,4 +479,76 @@ def sync_later(*, if_stale=False):
         finally:
             _refreshing.release()
     Thread(target=run, name='OhMyZZZ game data', daemon=True).start()
+    return True
+
+
+def avatars():
+    """{avatar id: {en, name, circle}} for every agent the store has a portrait for: its English name as the store
+    spells it (the scanner files a wearer under it), its official Chinese name (or None) and the file name of its
+    round portrait ("IconRoleCircle62"). {} while the file on disk predates the table: sync_later(if_stale=True)
+    downloads again then, and every caller keeps what it had meanwhile."""
+    data = _tables()
+    table = data.get('avatars') if data else None
+    return table if isinstance(table, dict) else {}
+
+
+PORTRAITS = 'portraits'      # the store's round portraits, in the shared reader folder: <circle>.png as downloaded
+PORTRAIT_STORE = 'https://enka.network/ui/zzz/'   # where the store's CircleIcon paths (/ui/zzz/<circle>.png) are served
+PORTRAIT_LIMIT = 512_000     # one portrait is 142×142, about 40 KB (measured 2026-12-07)
+PORTRAIT_BATCH = 24          # at most this many downloaded by one background run (65 took 89 s on 2026-12-07)
+CIRCLE = re.compile(r'IconRoleCircle[0-9]+')
+_PNG = b'\x89PNG\r\n\x1a\n'
+_fetching = threading.Lock()
+_portraits_failed_at = None  # time.monotonic() of the last failed portrait download in this process
+
+
+def portrait(circle):
+    """The downloaded portrait `circle` ("IconRoleCircle62") on this machine, or None when it is not there."""
+    if _folder is None or not CIRCLE.fullmatch(circle):
+        return None
+    path = _folder/PORTRAITS/(circle + '.png')
+    return path if path.is_file() else None
+
+
+def fetch_portraits(circles):
+    """Download the portraits named in `circles` that are not on this machine yet, PORTRAIT_BATCH at most, into the
+    shared reader folder. Returns how many were written. A file that is not a PNG, or a failed request, stops the
+    batch and raises; what was written before it stays. Nothing else is touched."""
+    from . import maintenance
+    folder = _folder/PORTRAITS
+    written = 0
+    for circle in [c for c in dict.fromkeys(circles) if CIRCLE.fullmatch(c) and portrait(c) is None][:PORTRAIT_BATCH]:
+        data = maintenance.fetch(PORTRAIT_STORE + circle + '.png', PORTRAIT_LIMIT)
+        if not data.startswith(_PNG):
+            raise ValueError(f'头像 {circle} 不是 PNG')
+        folder.mkdir(parents=True, exist_ok=True)
+        temporary = folder/f'{circle}.{os.getpid()}.part'
+        temporary.write_bytes(data)
+        temporary.replace(folder/(circle + '.png'))
+        written += 1
+    return written
+
+
+def fetch_portraits_later(circles):
+    """fetch_portraits in the background, returning at once: True when this call started a download. Nothing is
+    started when every portrait asked for is here, nobody said where the player's files are, one is already
+    running, or one failed in this process within RETRY. A failure is not reported: a later call tries again."""
+    from threading import Thread
+    wanted = [c for c in dict.fromkeys(circles) if CIRCLE.fullmatch(c) and portrait(c) is None]
+    if not wanted or _folder is None:
+        return False
+    if _portraits_failed_at is not None and time.monotonic() - _portraits_failed_at < RETRY:
+        return False
+    if not _fetching.acquire(blocking=False):
+        return False
+
+    def run():
+        global _portraits_failed_at
+        try:
+            fetch_portraits(wanted)
+        except Exception:
+            _portraits_failed_at = time.monotonic()
+        finally:
+            _fetching.release()
+    Thread(target=run, name='OhMyZZZ portraits', daemon=True).start()
     return True

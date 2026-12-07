@@ -28,7 +28,8 @@ class EquipUI:
         self.app = app
         self.scanner = scanner
         self.controller = app.ctx.controller
-        self.parser = scanner.drive_disk_scanner.parser
+        from .scanner_adapter import parser
+        self.parser = parser(scanner)
         wiki = read(wiki_path)
         self.names = {key:a['CHS'] for a in wiki['character'].values() if a.get('CHS')
                       for key in (a.get('code'),a.get('EN','').replace(' ','')) if key}

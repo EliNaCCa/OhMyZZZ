@@ -30,8 +30,9 @@ class Marker:
             raise ValueError('请先用游戏画面核对本轮标记清单')
         self.app = app
         self.scanner = scanner
-        self.grid = scanner.drive_disk_scanner
-        self.parser = self.grid.parser
+        from .scanner_adapter import grid, parser
+        self.grid = grid(scanner)
+        self.parser = parser(scanner)
         self.root = app.root
         self.cfg = config(self.root)
         self.report = report
@@ -208,8 +209,8 @@ class Marker:
         return todo
 
     def next_page(self):
-        from inventory_scan.drive_disk.drive_disk_scan_const import SCROLL_MOVE_MIN_DIFF
         from .scan_copies import scroll_thumb
+        from .scanner_adapter import scroll_min_diff
 
         def position():
             screen = self.frame()
@@ -220,26 +221,26 @@ class Marker:
             return thumb, cards
 
         start, before = position()
-        self.app.ctx.controller.scroll(3, self.grid._scroll_list_center())
+        self.app.ctx.controller.scroll(3, self.grid.center())
         time.sleep(.6)
         end, after = position()
-        return bool(start and end and end[1] > start[1]) or cv2.absdiff(before, after).mean() >= SCROLL_MOVE_MIN_DIFF
+        return bool(start and end and end[1] > start[1]) or cv2.absdiff(before, after).mean() >= scroll_min_diff()
 
     def apply(self, mode, todo):
         stop = '达到翻页上限'
         stalled = False
         for _ in range(400):
-            points = self.grid._detect_points(self.frame())
+            points = self.grid.detect(self.frame())
             if not points:
                 stop = '仓库网格未识别'
                 break
-            grid,_ = self.grid._resolve_grid(points)
-            self.grid.grid_rows = grid
+            grid = self.grid.fit(points)
+            self.grid.rows = grid
             for r,line in enumerate(grid):
                 for c,pt in enumerate(line):
                     self.frame()
-                    if not self.grid._ensure_selected(pt,r,c): continue
-                    self.grid._stable_screenshot()
+                    if not self.grid.select(pt,r,c): continue
+                    self.grid.settle()
                     detail = self.detail()
                     if not detail: continue
                     fp,_,mark,_ = detail
@@ -268,9 +269,9 @@ class Marker:
         if pos.stamp is not None and viewport_stamp(screen, pos.column) != pos.stamp:
             return False
         r, c, pt = match
-        if not self.grid._ensure_selected(pt, r, c):
+        if not self.grid.select(pt, r, c):
             return False
-        self.grid._stable_screenshot()
+        self.grid.settle()
         screen = self.frame()
         selected = selected_card(screen, pt)
         if not selected or selected[0] != pos.column or abs(selected[1]-pos.center_y) > 4:
@@ -300,11 +301,11 @@ class Marker:
             thumb = scroll_thumb(screen)
             spots = [*by_thumb.get(thumb, ()), *by_page.get(page, ())]
             if spots:
-                points = self.grid._detect_points(screen)
+                points = self.grid.detect(screen)
                 if not points:
                     return
-                grid, _note = self.grid._resolve_grid(points)
-                self.grid.grid_rows = grid
+                grid = self.grid.fit(points)
+                self.grid.rows = grid
                 for fp, pos in spots:
                     if fp in todo and self.visit_position(mode, fp, pos, grid, todo[fp]):
                         del todo[fp]
@@ -322,7 +323,7 @@ class Marker:
             if before and before[1] <= 7:
                 return
             self.guard()
-            self.app.ctx.controller.scroll(-120, self.grid._scroll_list_center())
+            self.app.ctx.controller.scroll(-120, self.grid.center())
             time.sleep(.6)
             after = scroll_thumb(self.frame())
             if after is None or (before and after[1] >= before[1]):
@@ -345,7 +346,8 @@ class Marker:
             todo = self.phase_targets(phase)
             if not todo:
                 continue
-            self.scanner._ensure_screen_areas()
+            from .scanner_adapter import ensure_areas
+            ensure_areas(self.scanner)
             total = len(self.report['discs'])
             navigation = []
             if self.scope is None:
@@ -361,8 +363,8 @@ class Marker:
                     from .warehouse_sort import newest_first
                     newest_first(self.scanner, total, self.guard)
                 self.rewind()
-            from .manual_equip import guarded_grid
-            with guarded_grid(self.grid, self.guard):
+            from .scanner_adapter import guarded
+            with guarded(self.scanner, self.guard):
                 if any(self.positions.get(fp) for fp in todo):
                     self.visit_positions(phase, todo)
                     if todo:

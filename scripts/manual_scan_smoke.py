@@ -20,6 +20,8 @@ def smoke(home, tmp):
     from drive_disc_manager.manual_equip import SCAN_GROUP
     from drive_disc_manager.settings import ManagerInterface
     from drive_disc_manager.store import config, read, save
+    # The fixture scanner has no parser to prepare; the process ends with the smoke.
+    patch('drive_disc_manager.scanner_data.prepare').start()
 
     app = QApplication([])
     os_utils.set_work_dir(str(tmp))
@@ -31,7 +33,8 @@ def smoke(home, tmp):
                 lockState='unlocked', markState='unmarked', lock=False, trash=False)
     snapshot = dict(format='ZOD', version=1, dbVersion=2, characters=[], wengines=[], discs=[disc],
                     audit=dict(game_total=1, exported=1, delta=0))
-    scanner = Obj(config=Obj(scan_drive_disk=True), ocr_worker=Obj(scanned_discs=[disc]), _open_export=None)
+    scanner = Obj(config=Obj(scan_drive_disk=True), ocr_worker=Obj(scanned_discs=[disc]), _open_export=None,
+                  _ensure_screen_areas=lambda: None)
     run = Obj(is_context_stop=True, is_context_running=False, is_app_registered=lambda _:True,
               get_config=lambda *_:scanner.config, get_application=lambda *_:scanner)
     ctx = Obj(current_instance_idx=1, get_plugin_data_dir=lambda _:root.parent, ready_for_application=True,

@@ -67,6 +67,7 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True, 
     target; the caller must already have waited for a stable frame and must check the reading itself."""
     from one_dragon.utils import cv2_utils
     from .scan_marks import MarkReader, reread
+    from .scanner_adapter import parser
     if total == 0:
         raise ValueError('驱动仓库为空')
     ctx = scanner.ctx
@@ -90,7 +91,7 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True, 
         crop = cv2_utils.crop_image_only(screen, area.rect)
         items = [dict(text=text, confidence=b.confidence, position=(b.x,b.y,b.x+b.w,b.y+b.h))
                  for text, boxes in (ctx.ocr.run_ocr(crop) or {}).items() for b in boxes]
-        reader = MarkReader(scanner.drive_disk_scanner.parser, ctx.ocr, screen[985:1070,1050:1920])
+        reader = MarkReader(parser(scanner), ctx.ocr, screen[985:1070,1050:1920])
         disc = reader.parse_ocr_result(items, crop)
         if disc and not disc.get('observedValues'):
             disc = reread(reader, ctx.ocr, crop, disc) or disc
@@ -155,8 +156,8 @@ def probe(ctx, root, account, *, recent_count=None):
                 def guard():
                     idle()
                     check_game()
-                scanner = ctx.run_context.get_application('inventory_scan', account, 'one_dragon')
-                scanner._ensure_screen_areas()
+                from .scanner_adapter import open_scanner
+                scanner = open_scanner(ctx, account)
                 ctx.controller.game_win.active()
                 if recent_count is not None:
                     from .recent_discs import leave_disc_detail

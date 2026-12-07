@@ -24,7 +24,8 @@ def smoke(home, sample):
     assert discs and observed['status'] == 'verified'
     if len(observed['discs']) >= 4:
         replay_recent_window(observed)
-    with TemporaryDirectory() as directory:
+    # The fixture scanners carry no parser to prepare.
+    with TemporaryDirectory() as directory, patch('drive_disc_manager.scanner_data.prepare'):
         root = Path(directory)/'1'
         cfg = dict(config(root), inventorySource='cn_export', auto_sync=False, applyMarkers=True, includeOwned=False,
                    reserve=0, reserve_rules=[dict(purpose='混合用途', count=1, stats=['anomProf', 'crit_dmg_', 'pen'])])
@@ -34,7 +35,7 @@ def smoke(home, sample):
             if (src/file).is_file():
                 save(root/file, read(src/file))
         from drive_disc_manager.store import equipment_key, equipment_keys, equipment_names
-        from drive_disc_manager.manager_app import wiki_path
+        from drive_disc_manager.scanner_adapter import wiki_path
         names = equipment_names(read(wiki_path(), {}))
         rules = read(root/'rules.json', {})
         fields = rules.setdefault('fields', {})
@@ -172,7 +173,7 @@ def smoke(home, sample):
         assert page.tabs.currentWidget() is page.navigation.pages['仓库预览'] and table.isHidden()
         print('PASS recent disc opens main-stat sources and spare settings, refreshes after pin, restores selection and handles replaced readings')
         if len(observed['discs']) >= 4:
-            from drive_disc_manager.manager_app import wiki_path
+            from drive_disc_manager.scanner_adapter import wiki_path
             from drive_disc_manager.recent_discs import describe
             four = dict(observed, discs=observed['discs'][:4])
             real_rows = describe(src, four, read(wiki_path(), {}))
@@ -254,6 +255,7 @@ def replay_recent_window(record):
     import numpy as np
     from one_dragon.base.geometry.point import Point
     from drive_disc_manager.recent_discs import read_front_row
+    from drive_disc_manager.scanner_adapter import Grid
 
     four = record['discs'][:4]
     # Across a row break, include a repeated drop and a pair resembling the
@@ -275,7 +277,7 @@ def replay_recent_window(record):
         assert (target.x,target.y) == (points[idx].x, points[idx].y-44)
         checked.append(cards[idx])
         return cards[idx]
-    with (patch('drive_disc_manager.recent_discs.guarded_grid', return_value=nullcontext(grid)),
+    with (patch('drive_disc_manager.recent_discs.guarded', return_value=nullcontext(Grid(grid))),
           patch('drive_disc_manager.recent_discs.newest_first', return_value=True),
           patch('drive_disc_manager.recent_discs.warehouse_header', return_value=('驱动仓库',total)),
           patch('drive_disc_manager.recent_discs.scroll_thumb', return_value=(1,4,5,22)),

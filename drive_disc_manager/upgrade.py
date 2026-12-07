@@ -307,22 +307,22 @@ def read_at_position(scanner, total, guard, position):
     from time import sleep
     from one_dragon.base.geometry.point import Point
     from .disc_probe import read_selected
-    from .manual_equip import guarded_grid
     from .scan_copies import scroll_thumb
+    from .scanner_adapter import ensure_areas, guarded
     from .warehouse import enter_warehouse
     from .warehouse_seats import COLUMNS, ROWS
     from .warehouse_sort import newest_first
 
-    scanner._ensure_screen_areas()
+    ensure_areas(scanner)
     if enter_warehouse(scanner, guard) != total:
         raise ValueError('试强化前仓库数量已变化')
     if not newest_first(scanner, total, guard):
         return None
     row, col = divmod(position - 1, COLUMNS)
     last_top = max(0, (total-1)//COLUMNS - ROWS + 1)
-    with guarded_grid(scanner.drive_disk_scanner, guard) as grid:
-        center = grid._scroll_list_center()
-        grid.ctx.controller.scroll(-120, center)
+    with guarded(scanner, guard) as grid:
+        center = grid.center()
+        grid.scroll(-120, center)
         sleep(.5)
         thumb = scroll_thumb(scanner.screenshot()) if last_top else None
         if last_top and (thumb is None or thumb[1] > 7):
@@ -330,7 +330,7 @@ def read_at_position(scanner, total, guard, position):
         top = 0
         while row - top >= ROWS - 1 and top < last_top:
             guard()
-            grid.ctx.controller.scroll(2, center)
+            grid.scroll(2, center)
             sleep(.55)
             next_thumb = scroll_thumb(scanner.screenshot())
             if next_thumb is None or next_thumb[1] <= thumb[1]:
@@ -338,10 +338,10 @@ def read_at_position(scanner, total, guard, position):
             thumb = next_thumb
             top = min(top+2, last_top)
         guard()
-        points = grid._detect_points(scanner.screenshot())
+        points = grid.detect(scanner.screenshot())
         if not points:
             return None
-        rows, _ = grid._resolve_grid(points)
+        rows = grid.fit(points)
         offset = row - top
         if offset >= len(rows) or col >= len(rows[offset]):
             return None
@@ -349,11 +349,11 @@ def read_at_position(scanner, total, guard, position):
         if point is None or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points):
             return None
         target = Point(point.x, point.y - 44)
-        if not grid.ctx.controller.click(target):
+        if not grid.click(target):
             return None
-        grid._park_mouse()
+        grid.park()
         sleep(.35)
-        grid._stable_screenshot()
+        grid.settle()
         try:
             return read_selected(scanner, total, guard, target=target)
         except ValueError:

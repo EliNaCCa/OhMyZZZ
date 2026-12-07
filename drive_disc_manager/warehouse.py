@@ -18,45 +18,29 @@ def warehouse_header(ocr, frame):
 
 def scan_with_export_count(scanner, expected, guard):
     """Check the title after normal scanner navigation, before the first grid click."""
-    from unittest.mock import patch
-    from one_dragon.base.operation.operation_base import OperationResult
+    from .scanner_adapter import native_scan, record_total
     from .store import InventoryUnavailable
 
-    grid = scanner.drive_disk_scanner
-    scan_grid = grid.execute
-    failure = None
+    def check(scanner):
+        guard()
+        frame = scanner.screenshot()
+        if frame is None or frame.shape[:2] != (1080, 1920):
+            raise ValueError('驱动仓库需要 1920×1080 游戏画面')
+        page, count = warehouse_header(scanner.ctx.ocr, frame)
+        if page != '驱动仓库':
+            raise ValueError('没读清驱动仓库的盘数')
+        if count != expected:
+            raise InventoryUnavailable(f'游戏仓库有 {count} 张，国服导出有 {expected} 张')
+        guard()
+        record_total(scanner, count)
 
-    def checked_grid():
-        nonlocal failure
-        try:
-            guard()
-            frame = scanner.screenshot()
-            if frame is None or frame.shape[:2] != (1080, 1920):
-                raise ValueError('驱动仓库需要 1920×1080 游戏画面')
-            page, count = warehouse_header(scanner.ctx.ocr, frame)
-            if page != '驱动仓库':
-                raise ValueError('没读清驱动仓库的盘数')
-            if count != expected:
-                raise InventoryUnavailable(f'游戏仓库有 {count} 张，国服导出有 {expected} 张')
-            guard()
-        except (ValueError, OSError) as exc:
-            # Return through the scanner so it shuts down its OCR worker normally.
-            failure = exc
-            return OperationResult(False, str(exc))
-        scanner._disc_game_total = count
-        return scan_grid()
-
-    with patch.object(grid, 'execute', checked_grid):
-        result = scanner.execute()
-    if failure is not None:
-        raise failure
-    return result
+    return native_scan(scanner, check)
 
 
 def enter_warehouse(operation, guard, *, timeout=16, trace=None):
     from one_dragon.base.screen.screen_utils import is_target_screen
     from one_dragon.base.geometry.point import Point
-    from inventory_scan.warehouse_nav import click_warehouse_tab
+    from .scanner_adapter import click_tab
     ctx = operation.ctx
     def capture():
         guard()
@@ -87,7 +71,7 @@ def enter_warehouse(operation, guard, *, timeout=16, trace=None):
             time.sleep(.3)
             continue
         if page == '音擎仓库':
-            if not click_warehouse_tab(tab_operation, 'tab_drive.png', '驱动仓库', label='驱动盘'):
+            if not click_tab(tab_operation, 'tab_drive.png', '驱动仓库', label='驱动盘'):
                 raise ValueError('音擎仓库未能切换到驱动盘页签')
         elif page == '菜单':
             area = ctx.screen_loader.get_area(page, '底部-仓库')

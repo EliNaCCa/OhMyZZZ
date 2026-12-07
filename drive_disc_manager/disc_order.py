@@ -157,7 +157,7 @@ def finish_scan(root, run, total, rows=None):
         save(root/SCAN, record)
         from .cn_export import FILE as CN, same_export
         from .store import config, equipment_names
-        from .manager_app import wiki_path
+        from .scanner_adapter import wiki_path
         from pathlib import Path
         cn = read(root/CN, {})
         if cn and Path(cn['exportFile']).is_file() and same_export(Path(cn['exportFile']), Path(cn['exportFile']).stat(), cn):

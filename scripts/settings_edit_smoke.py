@@ -467,6 +467,7 @@ def check_cross_screen(example):
     from unittest.mock import Mock
     from one_dragon.base.geometry.point import Point
     from drive_disc_manager.recent_discs import read_front_row, verify_new_discs
+    from drive_disc_manager.scanner_adapter import Grid
 
     total = 85
     discs = [dict(example, id=str(i+1), fingerprint=str(i//2)) for i in range(total)]
@@ -489,7 +490,7 @@ def check_cross_screen(example):
         return discs[selected]
     grid.ctx.controller.scroll.side_effect = scroll
     grid.ctx.controller.click.side_effect = click
-    with (patch('drive_disc_manager.recent_discs.guarded_grid', return_value=nullcontext(grid)),
+    with (patch('drive_disc_manager.recent_discs.guarded', return_value=nullcontext(Grid(grid))),
           patch('drive_disc_manager.recent_discs.newest_first', return_value=True),
           patch('drive_disc_manager.recent_discs.warehouse_header', return_value=('驱动仓库', total)),
           patch('drive_disc_manager.recent_discs.scroll_thumb', side_effect=lambda _: (1, 4+position, 5, 22)),

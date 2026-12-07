@@ -14,7 +14,7 @@ from qfluentwidgets import (PushButton, PrimaryPushButton, DropDownPushButton, R
                             TableWidget, CheckBox, ComboBox, SpinBox, LineEdit, PlainTextEdit, ScrollArea, BodyLabel, StrongBodyLabel, SubtitleLabel, FluentIcon)
 from one_dragon_qt.widgets.setting_card.switch_setting_card import SwitchSettingCard
 from .navigation import DetailPages, ManagerPages
-from .manager_app import wiki_path
+from .scanner_adapter import wiki_path
 from .drive_disc_manager_const import APP_ID, APP_NAME, PLUGIN_VERSION
 from .reserve_policy import matching_rules, normalized_rule, SELECTORS
 from .roster import roster_catalog
@@ -853,7 +853,7 @@ class ManagerInterface(BaseInterface):
         self.set_status(message, '\n'.join(messages))
         self.refresh_teams()
         self.refresh_salvage()
-        from .scanner_status import scanner_status
+        from .scanner_adapter import scanner_status
         try:
             ready, note = scanner_status(self.ctx, int(self.root.name))
         except Exception:
@@ -1641,7 +1641,7 @@ class ManagerInterface(BaseInterface):
         self.preview_note.setVisible(bool(message))
 
     def start_game_scan(self):
-        from .scanner_status import scanner_status
+        from .scanner_adapter import scanner_status
         account = self.ctx.current_instance_idx
         self.check_account(self.root)
         if self.preview_job is not None:

@@ -56,8 +56,8 @@ with TemporaryDirectory() as tmp:
         return {}
 
     with ExitStack() as stack:
-        for target, value in [('scanner_status.scanner_status',(True,'')), ('task_order.following_native',None),
-                              ('dismantle.following_native',None)]:
+        for target, value in [('scanner_adapter.scanner_status',(True,'')), ('scanner_data.prepare',None),
+                              ('task_order.following_native',None), ('dismantle.following_native',None)]:
             stack.enter_context(patch('drive_disc_manager.'+target, return_value=value))
         stack.enter_context(patch('drive_disc_manager.equip_targets.warehouse_observations', pages))
         stack.enter_context(patch.object(Marker, 'run', mark))

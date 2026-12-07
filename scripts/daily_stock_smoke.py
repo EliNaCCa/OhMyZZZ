@@ -83,7 +83,8 @@ def smoke():
             with (patch('drive_disc_manager.recent_discs.read_front_row', front_row),
                   patch('drive_disc_manager.recent_discs.leave_disc_detail'),
                   patch('drive_disc_manager.recent_discs.describe', return_value=[]),
-                  patch('drive_disc_manager.scanner_status.scanner_status', return_value=(True, '')),
+                  patch('drive_disc_manager.scanner_adapter.scanner_status', return_value=(True, '')),
+                  patch('drive_disc_manager.scanner_data.prepare'),
                   patch('drive_disc_manager.warehouse.enter_warehouse', side_effect=lambda *_: len(shelf))):
                 count = daily_read(app, pinned, root/'no-wiki.json')
             assert calls == [expected_call], calls

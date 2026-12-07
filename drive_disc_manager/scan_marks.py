@@ -51,8 +51,9 @@ def parse_disc_panel(parser, items):
     # The scanner can fall back to HP% for elemental bonuses its dictionary lacks.
     shown = main_stat_label(items, parser)
     if shown and shown != disc['mainStatKey'] and valid_slot_main(dict(disc, mainStatKey=shown)):
+        from .scanner_adapter import reparse_substats
         disc['mainStatKey'] = shown
-        disc['substats'] = parser._parse_substats(parser._sort_ocr_items(parsed), shown)
+        disc['substats'] = reparse_substats(parser, parsed, shown)
     return disc
 
 
@@ -144,28 +145,17 @@ def mark_hint(ocr, footer):
 @contextmanager
 def capture_marks(scanner, root=None, guard=None):
     from threading import local
-    from .scan_cell import confirmed_frame, park_off_grid
-    grid = scanner.drive_disk_scanner
-    worker = scanner.ocr_worker
-    save_image, submit = grid._save_screenshot, worker.submit
-    cache = scanner.screenshot_cache
-    unique = cache.save_unique
+    from . import scanner_adapter as adapter
+    from .scan_cell import confirmed_frame
+    grid = adapter.grid(scanner)
+    save_image, unique, submit = adapter.native_steps(scanner)
     witnessed = set()
     controls = {}
     pending = local()
     text_cache = None
-    worker_ctx = worker.ctx
     if root is not None:
         from .scan_resume import ScanTextCache
-        text_cache = ScanTextCache(root, worker_ctx.ocr)
-
-        class WorkerContext:
-            ocr = text_cache
-
-            def __getattr__(self, name):
-                return getattr(worker_ctx, name)
-
-        worker.ctx = WorkerContext()
+        text_cache = ScanTextCache(root, adapter.worker_ocr(scanner))
 
     def capture(row, col, image):
         from .scan_copies import scroll_thumb, viewport_stamp
@@ -173,7 +163,7 @@ def capture_marks(scanner, root=None, guard=None):
         pending.cell = None
         if selected:
             column, y = selected
-            pending.cell = (grid.scroll_rounds, column, y)
+            pending.cell = (grid.page, column, y)
             thumb = scroll_thumb(image)
             stamp = viewport_stamp(image, column, thumb) if thumb else None
             if stamp:
@@ -192,7 +182,7 @@ def capture_marks(scanner, root=None, guard=None):
             key = (idx, cell)
             if duplicate and key not in witnessed:
                 # Same detail pixels from a selected grid cell. Read its own footer.
-                enqueue('disc', image, grid.parser)
+                enqueue('disc', image, adapter.parser(scanner))
             witnessed.add(key)
         return idx, duplicate
 
@@ -204,14 +194,5 @@ def capture_marks(scanner, root=None, guard=None):
             parser = MarkReader(parser, scanner.ctx.ocr, footer, pending.cell, text_cache, controls)
         return submit(kind, image, parser)
 
-    grid._save_screenshot = capture
-    worker.submit = enqueue
-    cache.save_unique = sample
-    try:
-        with park_off_grid(grid):
-            yield text_cache
-    finally:
-        grid._save_screenshot = save_image
-        worker.submit = submit
-        cache.save_unique = unique
-        worker.ctx = worker_ctx
+    with adapter.replaced_steps(scanner, capture, sample, enqueue, ocr=text_cache):
+        yield text_cache

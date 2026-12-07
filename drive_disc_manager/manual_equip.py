@@ -1,6 +1,5 @@
 """One confirmed lineup, confined to the calling thread and the host application run."""
 from contextvars import ContextVar
-from contextlib import contextmanager
 
 from .loadout import target_loadout
 from .store import digest
@@ -104,51 +103,20 @@ def verify_targets(request, current, targets):
         raise SelectionChanged(request, current, targets)
 
 
-@contextmanager
-def guarded_grid(grid, guard):
-    """Check the current game session before grid navigation or input."""
-    from unittest.mock import patch
-    from .scan_cell import park_off_grid
-    ctx = grid.ctx
-
-    class GridController:
-        def __getattr__(self, key):
-            guard()
-            return getattr(ctx.controller, key)
-
-    class GridContext:
-        controller = GridController()
-
-        def __getattr__(self, key):
-            return getattr(ctx, key)
-
-    with (patch.object(grid, 'ctx', GridContext()), park_off_grid(grid),
-          patch.object(grid, 'need_check_game_win', False), patch.object(grid, 'run_record', None)):
-        yield grid
-
-
 def checked_scan(scanner, guard):
+    from . import scanner_adapter as adapter
     from .warehouse import enter_warehouse
-    grid = scanner.drive_disk_scanner
     guard()
-    scanner._ensure_screen_areas()
-    scanner._disc_game_total = enter_warehouse(scanner, guard)
-    scanner.screenshot_cache.reset_all()
-    scanner.ocr_worker.reset()
-    scanner.ocr_worker.start()
-    try:
-        with guarded_grid(grid, guard):
-            result = grid.execute()
+    adapter.ensure_areas(scanner)
+    total = enter_warehouse(scanner, guard)
+    adapter.record_total(scanner, total)
+    with adapter.ocr_session(scanner):
+        result = adapter.grid_scan(scanner, guard)
         if not result.success:
             return result
-        scanner.ocr_worker.wait_complete()
+        adapter.wait_readings(scanner)
         guard()
-        if scanner._disc_game_total != enter_warehouse(scanner, guard):
+        if total != enter_warehouse(scanner, guard):
             raise ValueError('重扫期间仓库数量变化')
-        exported = scanner.export_all_data()
-        if not exported.is_success:
-            raise ValueError(exported.status or '驱动盘扫描导出失败')
+        adapter.export(scanner)
         return result
-    finally:
-        scanner.ocr_worker.stop()
-        scanner.screenshot_cache.reset_all()
