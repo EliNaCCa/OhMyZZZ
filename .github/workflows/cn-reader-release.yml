@@ -1,0 +1,45 @@
+name: Release CN reader
+on:
+  push:
+    tags: ['cn-reader-v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cn-reader-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build pinned source with pinned Rust
+        shell: bash
+        run: python cn_reader/build.py --tag "$GITHUB_REF_NAME" --work-dir "$RUNNER_TEMP/cn-reader" --output-dir dist/cn-reader
+      - name: Keep the verified release for recovery
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: ohmyzzz-cn-reader-${{ github.ref_name }}-${{ github.run_attempt }}
+          path: dist/cn-reader/*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish independent binary and corresponding source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#cn-reader-v}"
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/cn-reader/ohmyzzz-cn-reader-${version}-windows-x86_64.zip" \
+            "dist/cn-reader/ohmyzzz-cn-reader-${version}-source.zip" \
+            --title "OhMyZZZ CN reader ${version}" \
+            --verify-tag \
+            --latest=false \
+            --notes "Built from the immutable upstream source revision and compiler recorded in cn_reader/lock.json. The corresponding complete source ZIP is attached under AGPL-3.0-only."

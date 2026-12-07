@@ -49,14 +49,12 @@ def smoke(home, tmp):
             sleep(.005)
         assert not widget.rule_updates
 
-    # The rules come from the stand-in above. The two downloads "更新规则" sets off after them (the tables that
-    # read the game's traffic, the game's own names) are stood in for too: this smoke is about the page staying
-    # responsive while the rules update, not about reaching GitHub, and on a slow line the real download took the
-    # update past the five seconds finish() allows. It does check that both are asked for.
-    from drive_disc_manager import cn_live, game_data
+    from drive_disc_manager import cn_live, cn_reader_release, game_data
+    widget.cfg['inventorySource'] = 'cn_export'
     with patch.object(subscriptions, 'sources', side_effect=source) as fetch, \
          patch.object(cn_live, 'sync_tables', side_effect=lambda root: ()) as tables, \
-         patch.object(game_data, 'sync_later', side_effect=lambda: True) as names:
+         patch.object(game_data, 'sync_later', side_effect=lambda: True) as names, \
+         patch.object(cn_reader_release, 'refresh', return_value='国服读取器已更新 · 1.0.0') as reader:
         widget.update_rules()
         assert started.wait(1) and not widget.sync_button.isEnabled()
         widget.update_rules()
@@ -67,8 +65,8 @@ def smoke(home, tmp):
         finish()
         assert widget.rules['fields'][key] == ['def_'] and widget.editor.toPlainText() == '暂存的配置'
         assert widget.rule_stamp.toolTip() == widget.rules['version'] and '暂无记录' not in widget.rule_stamp.text()
-        # updating the rules brings the other two along, once each, and does not wait for the names
-        assert tables.call_count == 1 and names.call_count == 1, (tables.call_count, names.call_count)
+        assert tables.call_count == names.call_count == 1
+        reader.assert_called_once_with(account.parent/'_reader')
 
     def switch(*args):
         context.current_instance_idx = 2

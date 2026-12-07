@@ -16,6 +16,7 @@ jobs:
       - run: python scripts/maintenance_smoke.py
       - run: python scripts/order_positions_smoke.py
       - run: python scripts/reader_download_smoke.py
+      - run: python scripts/cn_reader_release_smoke.py
       - run: python scripts/cn_equip_smoke.py
       - run: python scripts/disc_order_smoke.py
       - run: python scripts/cn_wire_smoke.py .

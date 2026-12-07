@@ -1,4 +1,8 @@
-"""Install and run the pinned CN exporter. It only watches login traffic with pktmon."""
+"""Install and run the CN exporter. It only watches login traffic with pktmon.
+
+The exporter is this repository's own verified release when one was installed (cn_reader_release), else the
+pinned upstream release below.
+"""
 import hashlib
 import io
 import subprocess
@@ -7,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+from . import cn_reader_release
 from .maintenance import fetch
 from .store import read, save
 
@@ -33,6 +38,9 @@ _followed = set()
 
 
 def executable(root):
+    managed = cn_reader_release.installed(root)
+    if managed is not None:
+        return managed
     dest = Path(root)/VERSION
     exe = dest/'zzz-drive-exporter.exe'
     if exe.is_file():
@@ -143,7 +151,7 @@ def start(root, is_cn, *, output_path=None):
         whose = '本账号' if account == root.name else '另一个一条龙账号' if account else '手动启动的'
         raise ValueError(f'国服读取器已在运行（{whose}的上一次抓包还没结束）。请等它完成，或在它的窗口按 Ctrl+C 结束')
     if not is_cn():
-        raise ValueError('当前游戏目录不是国服客户端。读取器 v{} 只支持 {}'.format(VERSION, CLIENT_BUILD))
+        raise ValueError('当前游戏目录不是国服客户端。读取器 v{} 只支持 {}'.format(exe.parent.name, CLIENT_BUILD))
     import win32com.shell.shell as shell
     import win32com.shell.shellcon as shellcon
     import win32process

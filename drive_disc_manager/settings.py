@@ -43,7 +43,7 @@ def uses_daily_disc(report, profiles):
 class ManagerInterface(BaseInterface):
     probe_finished = Signal(object, str)
     equip_finished = Signal(str, str, str, object)
-    rules_finished = Signal(object, str)
+    rules_finished = Signal(object, str, str)
     preview_finished = Signal(object, str)
     showcase_finished = Signal(object, str, str)
 
@@ -2013,6 +2013,7 @@ class ManagerInterface(BaseInterface):
 
     def update_rules(self):
         root = self.root
+        update_reader = self.cfg['inventorySource'] == 'cn_export'
         if root in self.rule_updates: return
         self.rule_updates.add(root)
         self.sync_button.setEnabled(False)
@@ -2036,22 +2037,30 @@ class ManagerInterface(BaseInterface):
             from . import game_data
             game_data.attach(root)
             game_data.sync_later()
+            reader_note = ''
+            if update_reader:
+                from .maintenance import Deferred
+                from .cn_reader_release import refresh
+                try:
+                    reader_note = refresh(root.parent/'_reader')
+                except (Deferred, OSError, ValueError) as exc:
+                    reader_note = f'国服读取器沿用当前版本 · {exc}'
             try:
-                self.rules_finished.emit(root, error)
+                self.rules_finished.emit(root, error, reader_note)
             except RuntimeError:
                 # OneDragon can unload the widget while the download is in progress.
                 pass
 
         Thread(target=fetch_rules, name='OhMyZZZ rules', daemon=True).start()
 
-    def finish_rules(self, root, error):
+    def finish_rules(self, root, error, reader_note):
         self.rule_updates.discard(root)
         if self.root != root or str(self.ctx.current_instance_idx) != root.name:
             return
         self.sync_button.setEnabled(True)
         if error:
             fallback = '沿用最近成功版本' if self.rules.get('fields') else '尚无可用规则快照'
-            self.set_status(f'订阅更新失败，{fallback} · {error}')
+            self.set_status(' · '.join(filter(None, (f'订阅更新失败，{fallback} · {error}', reader_note))))
             return
         try:
             if snapshot_path(root,config(root)).is_file():
@@ -2062,9 +2071,11 @@ class ManagerInterface(BaseInterface):
                 self.tabs.setCurrentIndex(1)
                 self.rule_search.clear()
                 self.only_conflicts.setChecked(True)
+            if reader_note:
+                self.set_status(reader_note)
         except Exception as exc:
             self.reload()
-            self.set_status('订阅已更新，预览待重新计算 · '+str(exc))
+            self.set_status(' · '.join(filter(None, ('订阅已更新，预览待重新计算 · '+str(exc), reader_note))))
 
     def edit_rule(self):
         i=self.fields.currentRow()

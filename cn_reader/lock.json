@@ -1,0 +1,16 @@
+{
+  "upstream": {
+    "repository": "https://github.com/Treageer/zzz-drive-exporter.git",
+    "project": "https://github.com/Treageer/zzz-drive-exporter",
+    "tag": "v0.2.1",
+    "commit": "b5da8ffa51e02b5c71ee97fd282ecf7ebe4c4de6",
+    "package_name": "zzz-drive-exporter",
+    "package_version": "0.2.1",
+    "license": "AGPL-3.0-only"
+  },
+  "rust": {
+    "version": "1.91.1",
+    "rustc_commit": "ed61e7d7e242494fb7057f2657300d9e77bb4fcb",
+    "target": "x86_64-pc-windows-msvc"
+  }
+}
