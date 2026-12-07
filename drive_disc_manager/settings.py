@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QWidget,
     QTableWidgetItem,QFileDialog,QInputDialog,QMessageBox,QAbstractItemView,QStackedWidget)
 from .store import account_folder, read,save,config,import_inventory,digest,equipment_names,equipment_keys,snapshot_path,preview_path
 from .store import is_pinned, known_agents, toggle_pin
-from .service import preview
+from .service import daily_preview_inventory, preview
 from .subscriptions import sync, current_conflicts, can_merge, effective, field_tabs, resolve_conflict, save_config, save_config_draft, save_field_override
 from qfluentwidgets import (PushButton, PrimaryPushButton, DropDownPushButton, RoundMenu,
                             TableWidget, CheckBox, ComboBox, SpinBox, LineEdit, PlainTextEdit, ScrollArea, BodyLabel, StrongBodyLabel, SubtitleLabel, FluentIcon)
@@ -31,6 +31,13 @@ def crit_rate_text(result):
         return '—'
     value = format(effective_crit_rate(result), 'f')
     return (value.rstrip('0').rstrip('.') if '.' in value else value) + '%'
+
+
+def uses_daily_disc(report, profiles):
+    daily = {key for row in report.get('discs', ()) if row.get('dailyOcr')
+             for key in (row.get('buildId', row['fp']), row['fp'], row.get('id'))}
+    return any(daily.intersection(report.get('assignments', {}).get(profile['name'], {}).get('ids', ()))
+               for profile in profiles)
 
 
 class ManagerInterface(BaseInterface):
@@ -753,7 +760,9 @@ class ManagerInterface(BaseInterface):
                 changed_inputs.append('配置')
             if self.report.get('rules') != self.rules.get('version'):
                 changed_inputs.append('订阅规则')
-            if not inventory or self.report.get('inventory') != digest(inventory):
+            preview_inventory = daily_preview_inventory(self.root, inventory) if cn_export and inventory else inventory
+            expected_inventory = self.report.get('previewInventory', self.report.get('inventory'))
+            if not inventory or expected_inventory != digest(preview_inventory):
                 changed_inputs.append('库存')
             if not self.report.get('triageOnly') and self.report.get('previewBindings', {}) != self.preview_bindings:
                 changed_inputs.append('配队角色对应关系')
@@ -793,6 +802,11 @@ class ManagerInterface(BaseInterface):
         self.keys=sorted((set(fields)|set(self.cfg['overrides']))-{k for k in fields if k.endswith('/known')},key=lambda k:(k not in conflicts,k))
         self.set_names = equipment_names(wiki) | self.cfg.get('aliases', {})
         self.inventory_filter.present(self.rows, self.set_names, self.root, self.fill)
+        for index, row in enumerate(self.rows):
+            if row.get('dailyOcr'):
+                item = self.table.item(index, 0)
+                item.setText('增量 OCR · ' + item.text())
+                item.setToolTip(f"增量 OCR 待网络校准\n临时编号 {row['id']} · 仅参与整理预览")
         self.reserve_presets.present(self.cfg, self.set_names, fields, self.root)
         self.agent_names = {name:a['label'] for a in self.agents for name in [*a['builds'],*a['guides']]}
         self.rule_rows = {key:self.rule_row(key) for key in self.keys}
@@ -800,6 +814,8 @@ class ManagerInterface(BaseInterface):
         self.filter_rules()
         counts = self.report.get('counts', {})
         totals = [f'库存 {len(self.rows)} 张']
+        if self.report.get('dailyOcrCount') and not self.preview_stale:
+            totals.append(f"增量 OCR 待网络校准 {self.report['dailyOcrCount']} 张")
         upgrade_note = read(self.root/'upgrade-result.json', {}).get('note')
         if upgrade_note:
             totals.append('上次试强化 · ' + upgrade_note)
@@ -943,8 +959,11 @@ class ManagerInterface(BaseInterface):
         self.apply_button.setText('查看换装变化' if reviewing else '一键换装')
         from .loadout import fielded_profiles, missing_target_note
         lineup = fielded_profiles(self.cfg, selected['name']) if selected and selected.get('enabled', True) else []
+        daily_use = uses_daily_disc(self.report, lineup)
+        if daily_use and not reviewing:
+            ready = False
         pending = missing_target_note(self.cfg, selected)
-        unbound = [p['name'] for p in lineup if not p.get('agentKey') or p['agentKey'] != self.preview_bindings.get(p['name'])]
+        unbound = [p['name'] for p in lineup if not p.get('agentKey') or p.get('agentKey') != self.preview_bindings.get(p['name'])]
         stats_only = self.cfg['inventorySource'] == 'cn_export'
         source = self.report.get('assignments', {}).get(selected.get('name'), {}).get('baselineSource')
         baseline = {'scan':'上次扫描', 'export':'导出配装', 'showcase':'角色展柜', 'unknown':'原配装'}.get(source, '原配装' if stats_only else '当前装备')
@@ -952,7 +971,8 @@ class ManagerInterface(BaseInterface):
         self.panel_stats.horizontalHeaderItem(5).setText('变化')
         self.slots.horizontalHeaderItem(4).setText('穿戴者')
         self.apply_button.setEnabled(bool(ready or reviewing) and not pending and not unbound and not self.equip_busy and self.preview_job is None)
-        binding_note = pending or ('请核对扫描器角色名 · ' + '、'.join(unbound) if unbound else '')
+        binding_note = pending or ('增量 OCR 待网络校准 · 包含新盘的配队只能预览，校准后再换装' if daily_use
+                                   else ('请核对扫描器角色名 · ' + '、'.join(unbound) if unbound else ''))
         hint = '查看要换的盘' if ready else '先计算配装'
         self.apply_button.setToolTip(binding_note or ('对照上次确认和游戏重扫的配装' if reviewing else hint))
         self.fill(self.slots,[])
@@ -1208,6 +1228,9 @@ class ManagerInterface(BaseInterface):
         from .loadout import verify_bindings
         current_cfg, wiki = config(root), read(wiki_path(), {})
         verify_bindings(current_cfg, name, wiki)
+        from .loadout import fielded_profiles
+        if not review and uses_daily_disc(self.report, fielded_profiles(current_cfg, name)):
+            raise ValueError('增量 OCR 待网络校准 · 包含新盘的配队只能预览，校准后再换装')
         sets = equipment_names(wiki) | current_cfg.get('aliases',{})
         if review:
             request, targets = review['request'], review['after']
@@ -1588,7 +1611,7 @@ class ManagerInterface(BaseInterface):
                 elif config(account)['inventorySource'] == 'ocr' and not (account/'inventory.json').is_file():
                     from .store import recount_inventory
                     recount_inventory(account)
-                preview(account,wiki,refresh=False,reuse_allocations=reuse_allocations,triage_only=not builds)
+                preview(account,wiki,refresh=False,reuse_allocations=reuse_allocations,triage_only=not builds,daily=True)
         except Deferred as exc:
             raise ValueError('插件任务或维护正在运行，请结束后再计算仓库预览。') from exc
 
@@ -1677,7 +1700,7 @@ class ManagerInterface(BaseInterface):
                         else:
                             from .network_reader import capture
                             capture(account, same_account)
-                        preview(account, wiki, snapshot=pinned, triage_only=True)
+                        preview(account, wiki, snapshot=pinned, triage_only=True, daily=True)
                 elif from_game:
                     from .manual_equip import run_scan_preview
                     run_scan_preview(self.ctx, int(account.name))

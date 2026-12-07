@@ -11,6 +11,11 @@ from .store import config, digest, equipment_names, known_agents, read, save, sn
 from .subscriptions import sync
 
 
+def daily_preview_inventory(root, z):
+    from .daily_stock import overlay
+    return overlay(root, z)
+
+
 def rule_snapshot(root, refresh=True):
     warnings = []
     if refresh and config(root)['auto_sync']:
@@ -39,6 +44,8 @@ def rule_snapshot(root, refresh=True):
 
 def reassign_discards(root, wiki, pinned, planned, observed):
     """Drop only UID-bound discards observed in this run, then reallocate every enabled group."""
+    if planned.get('dailyOcrCount'):
+        raise ValueError('增量 OCR 待网络校准，不能用于游戏操作')
     if observed.get('source') != 'OhMyZZZ CN' or observed.get('exportInventory') != planned['inventory']:
         raise ValueError('本轮读盘与国服库存不符')
     fresh = set(observed['audit']['verifiedUids']) if observed['audit'].get('incremental') else None
@@ -68,13 +75,22 @@ def saved_build_discs(report, names):
 
 
 def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=False, verified_game=False,
-            cn_plan=None, field=None, game_discards=(), expected_inventory=None, triage_only=False, network_plan=None):
+            cn_plan=None, field=None, game_discards=(), expected_inventory=None, triage_only=False, network_plan=None,
+            daily=False):
+    if daily and (verified_game or cn_plan is not None or network_plan is not None or field or game_discards):
+        raise ValueError('增量 OCR 预览不能用于游戏操作')
+    if any(item is not None and item.get('dailyOcrCount') for item in (cn_plan, network_plan)):
+        raise ValueError('增量 OCR 待网络校准，不能用于游戏操作')
     cfg, rules, warnings = snapshot if snapshot is not None else rule_snapshot(root, refresh)
     warnings = list(warnings)
     inputs = dict(cfg, inventorySource='ocr') if verified_game else cfg
-    z = read(snapshot_path(root, inputs))
-    if expected_inventory is not None and digest(z) != expected_inventory:
+    canonical = read(snapshot_path(root, inputs))
+    canonical_inventory = digest(canonical)
+    if expected_inventory is not None and canonical_inventory != expected_inventory:
         raise ValueError('国服库存已更新，请重新整理')
+    z = canonical
+    if daily and not verified_game and inputs.get('inventorySource') == 'cn_export':
+        z = daily_preview_inventory(root, canonical)
     dictionary = read(wiki) if wiki and Path(wiki).is_file() else {}
     names = equipment_names(dictionary)
     names.update(cfg.get('aliases',{}))
@@ -87,7 +103,7 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
         try:
             with game_file.open(encoding='utf-8-sig') as game:
                 game_stamp = os.fstat(game.fileno()).st_mtime_ns
-                comparison = compare(z, json.load(game), names)
+                comparison = compare(canonical, json.load(game), names)
             comparison['gameStamp'] = game_stamp
         except FileNotFoundError:
             pass  # The export alone is enough to plan a build.
@@ -107,6 +123,8 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
             return candidate_pool(endpoint, profile, discs, current)
         # The UID plan applies each group's retain-all / quota setting. This pass adds game state.
         previous = read(preview_path(root, inputs), {}) if reuse_allocations or cfg['profiles'] else {}
+        if previous.get('dailyOcrCount') and not z.get('dailyOcrCount'):
+            previous = {}  # Provisional display allocations never seed an authoritative plan.
         profiles = {p['name']:p for p in cfg['profiles']}
         saved_builds = saved_build_discs(previous, profiles)
         for source in (network_plan, cn_plan):
@@ -152,6 +170,14 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
                 report['traceTeams'].setdefault(profile['name'], dict(
                     agent=(profile.get('request') or {}).get('characterName') or profile.get('agentKey'),
                     group=profile.get('simultaneous') or ''))
+    daily_count = z.get('dailyOcrCount')
+    if type(daily_count) is int and daily_count > 0:
+        # Game actions and existing receipts keep using the verified CN digest.
+        # The separate preview digest makes a changed OCR sidecar stale the page.
+        report['previewInventory'] = report['inventory']
+        report['inventory'] = canonical_inventory
+        report['dailyOcrCount'] = daily_count
+        warnings.append(f'增量 OCR 待网络校准 · {daily_count} 张新盘仅用于整理预览，不会自动标记、试强化或换装')
     report.update(warnings=warnings,generated=time.time(), mode='preview')
     save(preview_path(root, inputs),report)
     return report

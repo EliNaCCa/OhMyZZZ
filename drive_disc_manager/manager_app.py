@@ -14,6 +14,16 @@ def wiki_path():
     return current if current.is_file() else home/'plugins/inventory_scan/assets/wiki_data/zzz_translation.json'
 
 
+def daily_read_preview(app, pinned):
+    from .recent_discs import daily_read
+    wiki = wiki_path()
+    count = daily_read(app, pinned, wiki)
+    report = None
+    if pinned[0].get('inventorySource') == 'cn_export' and (app.root/'cn-inventory.json').is_file():
+        report = preview(app.root, wiki, snapshot=pinned, triage_only=True, daily=True)
+    return count, report
+
+
 class ManagerApp(ZApplication):
     def __init__(self,ctx,instance_idx,group_id):
         self.account = instance_idx
@@ -115,10 +125,10 @@ class ManagerApp(ZApplication):
                     weekly = bool(due and candidate and not reason and candidate.is_file()
                                   and this_week and not already_counted)
                     if not weekly and not (cfg['applyMarkers'] or cfg['autoUpgrade']):
-                        from .recent_discs import daily_read
-                        count = daily_read(self, pinned, wiki_path())
+                        count, report = daily_read_preview(self, pinned)
                         status = (reason or '等待本周登录库存，请先打开读取器再登录') if due else '日常增量读取'
-                        return self.round_success(f'{status} · 已读最近 {count} 张盘')
+                        pending = f" · 增量 OCR 待网络校准 {report['dailyOcrCount']} 张" if report and report.get('dailyOcrCount') else ''
+                        return self.round_success(f'{status} · 已读最近 {count} 张盘{pending}')
             if current_requested or weekly:
                 if cfg['inventorySource'] != 'cn_export':
                     return self.round_fail('读取方式已切换，请重新读取')
@@ -163,7 +173,7 @@ class ManagerApp(ZApplication):
                     from .full_review import scan_conflict
                     total = scan_conflict(self.root, scanner, guard_current, reason=str(exc))
                     return self.round_fail(f'{exc} · 已完成全仓复核 {total} 张，保留上次国服库存')
-                preview(self.root, wiki, snapshot=pinned, triage_only=True)
+                preview(self.root, wiki, snapshot=pinned, triage_only=True, daily=True)
                 from .frequency import record_calibration
                 record_calibration(self.root, read(self.root/'cn-inventory.json')['verifiedLogin'],
                                    self.ctx.game_account_config.game_refresh_hour_offset)
@@ -212,7 +222,7 @@ class ManagerApp(ZApplication):
                         from .store import preview_path
                         cn_inventory = read(self.root/'cn-inventory.json')
                         saved = read(preview_path(self.root, cfg), {})
-                        if (not saved.get('triageOnly') and saved.get('stockRevision') == 1 and saved.get('fullCritPriority') and saved.get('networkPreview') and saved.get('inventory') == digest(cn_inventory)
+                        if (not saved.get('triageOnly') and not saved.get('dailyOcrCount') and saved.get('stockRevision') == 1 and saved.get('fullCritPriority') and saved.get('networkPreview') and saved.get('inventory') == digest(cn_inventory)
                                 and saved.get('configuration') == request['configuration'] and saved.get('rules') == request['rules']):
                             cn_plan = saved
                     network_plan = cn_plan or preview(self.root, wiki_path(), snapshot=pinned, reuse_allocations=manual_cn,
@@ -394,9 +404,9 @@ class ManagerApp(ZApplication):
             return self.round_fail(str(exc))
 
     def recent_when_waiting(self, pinned, reason):
-        from .recent_discs import daily_read
         try:
-            count = daily_read(self, pinned, wiki_path())
+            count, report = daily_read_preview(self, pinned)
         except (ValueError, OSError) as read_error:
             return self.round_fail(f'{reason} · {read_error}')
-        return self.round_fail(f'{reason} · 已记录当前筛选下最近的 {count} 张盘，库存更新后继续整理')
+        pending = f" · 增量 OCR 待网络校准 {report['dailyOcrCount']} 张" if report and report.get('dailyOcrCount') else ''
+        return self.round_fail(f'{reason} · 已记录当前筛选下最近的 {count} 张盘，库存更新后继续整理{pending}')

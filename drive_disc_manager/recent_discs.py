@@ -251,8 +251,9 @@ def verify_new_discs(scanner, guard, previous, current, names):
 
 
 def daily_read(app, pinned, wiki):
+    from .daily_stock import plan, record as keep_new
     from .scanner_status import scanner_status
-    from .store import read, save
+    from .store import equipment_names, read, save
     from .warehouse import enter_warehouse
 
     ctx = app.ctx
@@ -271,14 +272,24 @@ def daily_read(app, pinned, wiki):
     started = time()
     leave_disc_detail(scanner, guard)
     total = enter_warehouse(scanner, guard)
-    previous = read(app.root/'recent-discs.json', {})
-    if previous.get('status') != 'verified' or str(previous.get('account')) != str(app.account):
-        previous = {'warehouseCount': read(app.root/'scan-observations.json', {}).get('total')}
-    discs = read_front_row(scanner, total, guard, 3, previous=previous)
+    cfg = pinned[0]
+    stock = plan(app.root, cfg, total)
+    if stock:
+        # One read covers the growth since the verified CN inventory and the known discs right behind it.
+        observed = read_front_row(scanner, total, guard, stock['count'], exact=True)
+        discs = observed[:max(stock['gain'], min(3, total))]
+    else:
+        previous = read(app.root/'recent-discs.json', {})
+        if previous.get('status') != 'verified' or str(previous.get('account')) != str(app.account):
+            previous = {'warehouseCount': read(app.root/'scan-observations.json', {}).get('total')}
+        discs = read_front_row(scanner, total, guard, 3, previous=previous)
     guard()
+    dictionary = read(wiki, {})
+    if stock:
+        keep_new(app.root, stock, observed, equipment_names(dictionary) | cfg.get('aliases', {}), time())
     record = dict(account=app.account, started=started, finished=time(), status='verified',
                   warehouseCount=total, discs=discs, rules=pinned[1].get('version'))
-    record['rows'] = describe(app.root, record, read(wiki, {}), pinned=pinned)
+    record['rows'] = describe(app.root, record, dictionary, pinned=pinned)
     guard()
     save(app.root/'recent-discs.json', record)
     return len(discs)

@@ -117,10 +117,11 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     enabled = [p for p in cfg['profiles'] if p.get('enabled',True)]
     for d in ds:
         fp = fingerprint(d)
-        piece = d['id'] if stats_only else fp
+        daily = d.get('dailyOcr') is True
+        piece = d['id'] if stats_only and not daily else fp
         by_piece[piece] = d
         usable = counts[fp] == 1 and d.get('markState') != 'unknown' and d.get('ownerState') != 'unknown'
-        if enabled and not d.get('trash') and (stats_only or usable):
+        if enabled and not d.get('trash') and ((stats_only and (not daily or counts[fp] == 1)) or usable):
             candidate = as_disc(d, optimizer_names, base)
             if candidate and stats_only:
                 candidate['id'] = piece
@@ -206,13 +207,14 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     saved_build_keys = {key for keys in (kept_builds or {}).values() for key in keys}
     for d in ds:
         fp = fingerprint(d)
-        piece = d['id'] if stats_only else fp
+        daily = d.get('dailyOcr') is True
+        piece = d['id'] if stats_only and not daily else fp
         why = list(used_by[piece])
         if d.get('location'):
             label = owner_labels.get(d['location'], d['location'])
             why.append(('角色展柜 · ' if d.get('ownerSource') == 'showcase' else '已装备 · ') + label)
         values = checked_values(d, base)
-        uid = d['id'] if stats_only else d.get('exportUid')
+        uid = None if daily else (d['id'] if stats_only else d.get('exportUid'))
         saved = pin_keys(d, names, reverse, fp, unique=counts[fp] == 1)
         # One record per physical disc, under the spelling of any reader and, with an export UID, any fingerprint.
         entry = marker_for(history, saved, uid, by_uid)
@@ -233,12 +235,15 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             why.append('满级盘（+15）')
         row = dict(fp=fp, id=d['id'], set=set_key(d), slot=str(d['slotKey']), main=d['mainStatKey'],
                    level=d['level'], location=d.get('location',''), rolls={s['key']:1+s['upgrades']-base for s in d['substats']}, reasons=why, recommendations=[], explanation=[], review=[], ruleUses=[])
+        if daily:
+            row['dailyOcr'] = True
+            row['explanation'].append('增量 OCR 待网络校准 · 仅参与整理预览')
         row['pinKeys'] = saved
-        if stats_only or z.get('source') == 'OhMyZZZ CN':
+        if (stats_only or z.get('source') == 'OhMyZZZ CN') and not daily:
             row['exportUid'] = d['id']
             row['pinKeys'].insert(0, 'cn-uid/' + d['id'])
         if stats_only:
-            row['buildId'] = piece
+            row['buildId'] = d['id'] if daily and counts[fp] > 1 else piece
             if d.get('location'):
                 row['ownerSource'] = d.get('ownerSource') or 'export'
             elif piece in last_worn:
@@ -327,6 +332,12 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         if issues:
             row['review'].append('有启用配队尚未完成计算')
     coverage = plan_reserves(rows, cfg, reverse, stats_only=stats_only)
+    for row in rows:
+        if row.get('dailyOcr'):
+            # Provisional rows may rank and protect through their canonical fingerprint,
+            # but none of these fields may authorize a later game action.
+            for key in ('checkForDiscard', 'upgrade', 'upgradeFloor', 'spendingFloors', 'outgrown'):
+                row.pop(key, None)
     from .disc_trace import rule_book
     evidence = rule_book(rows, rules, cfg['overrides'], current_conflicts(rules, cfg['overrides']))
     teams = {p['name']:dict(agent=(p.get('request') or {}).get('characterName') or p.get('agentKey'),
