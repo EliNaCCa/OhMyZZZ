@@ -4,6 +4,9 @@ from collections import Counter, defaultdict
 from .stat_reading import checked_values
 from .store import digest, fingerprint, roll_base
 
+TRACK_TOP = 233
+TRACK_BOTTOM = 873
+
 
 def selected_position(image, target):
     """Locate the center of the game's selection border in the requested column."""
@@ -42,8 +45,8 @@ def scroll_thumb(image):
     """Return the warehouse scrollbar thumb in the fixed 1080p scrollbar band."""
     import cv2
 
-    # Exclude the fixed arrows at the ends of the warehouse scrollbar.
-    band = cv2.cvtColor(image[233:866,1355:1375], cv2.COLOR_RGB2GRAY)
+    # Keep the bottom-most thumb in frame without including the fixed arrows.
+    band = cv2.cvtColor(image[TRACK_TOP:TRACK_BOTTOM,1355:1375], cv2.COLOR_RGB2GRAY)
     mask = cv2.inRange(band, 70, 240)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     thumbs = [cv2.boundingRect(c) for c in contours]
@@ -84,7 +87,7 @@ def scroll_band(cell, total):
         return None
     # At 1080p the track spans about 650px and four warehouse rows are visible.
     expected = 650 * 4 / row_count
-    if (not 3 <= width <= 7 or not 0 <= x <= 20-width or not 0 < top < top+height < 633 or
+    if (not 3 <= width <= 7 or not 0 <= x <= 20-width or not 0 < top < top+height < TRACK_BOTTOM - TRACK_TOP or
             height < 8 or abs(height-expected) > max(2, expected * .08)):
         return None
     # Extend both ends by half a viewport plus jitter for the disjoint-page check.
