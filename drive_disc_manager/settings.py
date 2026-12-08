@@ -46,6 +46,7 @@ class ManagerInterface(BaseInterface):
     rules_finished = Signal(object, str, str)
     preview_finished = Signal(object, str)
     showcase_finished = Signal(object, str, str)
+    mys_roster_finished = Signal(object, str)
 
     def __init__(self, ctx, parent=None):
         super().__init__('ohmyzzz_settings', APP_NAME, '', parent)
@@ -180,8 +181,14 @@ class ManagerInterface(BaseInterface):
         self.team_set_editor = TeamSetEditor(); self.team_views.addWidget(self.team_set_editor)
         self.team_set_editor.saved.connect(lambda: self.invoke(self.save_team_sets))
         self.team_set_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
+        from .native_team import NativeTeamEditor
+        self.native_team_editor = NativeTeamEditor(); self.team_views.addWidget(self.native_team_editor)
+        self.native_team_editor.saved.connect(lambda: self.invoke(self.save_native_team))
+        self.native_team_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
         engine_bar = QHBoxLayout(); box.addLayout(engine_bar)
-        self.button(engine_bar,'导入方案',self.import_profile)
+        self.new_team_button = self.button(engine_bar,'新建配队',self.new_native_team)
+        self.edit_team_button = self.button(engine_bar,'编辑整队',self.edit_native_team)
+        self.button(engine_bar,'导入旧方案',self.import_profile)
         self.profile_menu = DropDownPushButton('管理方案'); engine_bar.addWidget(self.profile_menu)
         menu = RoundMenu(parent=self.profile_menu); self.profile_menu.setMenu(menu)
         self.menu_action(menu,'复制为另一配队',lambda:self.name_profile(True))
@@ -198,6 +205,11 @@ class ManagerInterface(BaseInterface):
         self.equip_busy = False
         self.equip_review = None
         self.equip_finished.connect(self.finish_equip, Qt.ConnectionType.QueuedConnection)
+        showcase_bar = QHBoxLayout(); box.addLayout(showcase_bar)
+        self.read_agents_button = self.button(showcase_bar, '读取角色展柜', self.read_showcase_agents)
+        self.read_mys_button = self.button(showcase_bar, '读取米游社养成', self.read_mys_roster)
+        self.showcase_status = BodyLabel(); self.showcase_status.setWordWrap(True)
+        showcase_bar.addWidget(self.showcase_status, 1)
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
         self.teams.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         box.addWidget(self.teams)
@@ -314,15 +326,11 @@ class ManagerInterface(BaseInterface):
         self.optimizer_page.import_requested.connect(lambda:self.invoke(self.import_profile))
         self.optimizer_page.retry.connect(lambda:self.invoke(self.open_optimizer))
         self.optimizer_page.back.connect(lambda:tabs.open('我的配队'))
-        from .challenge_page import ChallengePage
-        self.challenge = ChallengePage()
-        self.challenge.save_lineup.clicked.connect(lambda:self.invoke(self.save_challenge_lineup))
-        tabs.addTab(self.challenge, '关卡分队')
         self.showcase_jobs = set()
-        self.challenge.read_agents.clicked.connect(lambda:self.invoke(self.read_showcase_agents))
         self.showcase_finished.connect(self.finish_showcase, Qt.ConnectionType.QueuedConnection)
+        self.mys_roster_jobs = set()
+        self.mys_roster_finished.connect(self.finish_mys_roster, Qt.ConnectionType.QueuedConnection)
         self.tabs.currentChanged.connect(self.optimizer_tab_changed)
-        self.tabs.currentChanged.connect(self.show_challenge)
         from .disc_comparison_page import DiscComparison
         self.disc_comparison = DiscComparison(lambda:tabs.open('仓库预览'))
         tabs.addTab(self.disc_comparison, '对比换盘')
@@ -336,31 +344,39 @@ class ManagerInterface(BaseInterface):
             self.disc_comparison.present(self.root, self.agent_labels, self.set_names, self.cfg,
                                          self.report if not self.preview_stale else {})
 
-    def show_challenge(self, *_):
-        if self.tabs.currentWidget() is self.challenge and hasattr(self, 'root'):
-            self.challenge.present(self.root, read(snapshot_path(self.root, self.cfg), {}), read(wiki_path(), {}))
-            self.challenge.read_agents.setEnabled(self.root not in self.showcase_jobs)
+    def read_mys_roster(self):
+        from .maintenance import exclusive
+        from .mys_roster import refresh_roster
 
-    def save_challenge_lineup(self):
-        from time import time
-        from .challenge_profiles import lineup_profiles
-        token = self.edit_token()
-        page = self.challenge
-        if page.root != token[0] or not page.lineup:
+        root = self.root
+        self.check_account(root)
+        if root in self.mys_roster_jobs:
             return
-        latest = read(self.root/'challenge-current.json', {}).get(page.mode.currentText(), {})
-        if latest and not latest.get('startsAt', float('inf')) <= time() < latest.get('endsAt', 0):
-            latest = {}
-        if latest != page.rotation:
-            self.show_challenge()
-            raise ValueError('本期关卡已更新，请重新比较分队')
-        cfg = token[2]
-        profiles, first = lineup_profiles(cfg['profiles'], page.mode.currentText(), page.rotation.get('period', ''),
-                                         page.lineup, page.pool, read(wiki_path(), {}))
-        if profiles is not cfg['profiles']:
-            self.finish_edit(token, dict(cfg, profiles=profiles))
-        self.navigation.open('我的配队')
-        self.refresh_teams(first)
+        self.mys_roster_jobs.add(root)
+        self.read_mys_button.setEnabled(False)
+        self.showcase_status.setText('正在读取米游社角色养成…')
+
+        def worker():
+            try:
+                with exclusive(root.parent / '_maintenance'):
+                    count = refresh_roster(root, lambda: self.check_account(root))
+                message = f'已读取 {count} 位代理人的米游社养成'
+            except Exception as exc:
+                message = str(exc) or '暂时读不到米游社角色养成'
+            try:
+                self.mys_roster_finished.emit(root, message)
+            except RuntimeError:
+                pass
+
+        Thread(target=worker, name='OhMyZZZ roster', daemon=True).start()
+
+    def finish_mys_roster(self, root, message):
+        self.mys_roster_jobs.discard(root)
+        if root == self.root and int(root.name) == self.ctx.current_instance_idx:
+            if self.team_views.currentIndex() == 0:
+                self.reload()
+            self.read_mys_button.setEnabled(True)
+            self.showcase_status.setText(message)
 
     def read_showcase_agents(self):
         root = self.root
@@ -373,8 +389,8 @@ class ManagerInterface(BaseInterface):
             if not uid:
                 return
         self.showcase_jobs.add(root)
-        self.challenge.read_agents.setEnabled(False)
-        self.challenge.status.setText('正在读取角色展柜…')
+        self.read_agents_button.setEnabled(False)
+        self.showcase_status.setText('正在读取角色展柜…')
 
         def worker():
             from .showcase import refresh_training
@@ -399,11 +415,12 @@ class ManagerInterface(BaseInterface):
     def finish_showcase(self, root, uid, message):
         self.showcase_jobs.discard(root)
         if self.root == root and int(root.name) == self.ctx.current_instance_idx:
-            if self.tabs.currentWidget() is self.challenge:
+            if (self.tabs.currentWidget() is self.navigation.pages['我的配队']
+                    and self.team_views.currentIndex() == 0):
                 self.reload()
-            self.show_challenge()
+            self.read_agents_button.setEnabled(True)
             if config(root).get('showcaseUid') == uid:
-                self.challenge.status.setText(message)
+                self.showcase_status.setText(message)
 
     def on_interface_shown(self):
         # OneDragon caches embedded pages by navigation stack, not by account.
@@ -411,6 +428,7 @@ class ManagerInterface(BaseInterface):
         if root != getattr(self, 'root', None):
             self.equip_review = None
             self.detail_recent_index = None
+            self.showcase_status.clear()
             self.tabs.setCurrentIndex(0)
         self.root = root
         self.last_export_attempt = None
@@ -692,6 +710,8 @@ class ManagerInterface(BaseInterface):
 
     def reload(self):
         self.team_views.setCurrentIndex(0)
+        self.read_agents_button.setEnabled(self.root not in self.showcase_jobs)
+        self.read_mys_button.setEnabled(self.root not in self.mys_roster_jobs)
         if self.editor_account is not None:
             text = self.editor.toPlainText()
             if text != pretty(self.editor_base):
@@ -930,7 +950,9 @@ class ManagerInterface(BaseInterface):
             reason = result.get('error') or result.get('reason') or '等待计算'
             if not result and self.report.get('triageOnly') and self.report.get('keptBuildDiscs', {}).get(p['name']):
                 reason = '上次配装'
-            if not p.get('enabled',True):
+            if result.get('ids') and p['name'] in self.report.get('mysPanelProfiles', ()):
+                reason = '静态面板估算 · ' + reason
+            elif not p.get('enabled', True):
                 reason = '待选配装目标' if p.get('needsTarget') else '已停用'
                 result = {}
             title = p['name']
@@ -956,6 +978,7 @@ class ManagerInterface(BaseInterface):
         profiles = self.cfg['profiles']
         selected = profiles[index] if 0 <= index < len(profiles) else {}
         self.profile_menu.setEnabled(bool(selected) and not self.equip_busy)
+        self.edit_team_button.setEnabled(bool(selected) and bool(selected.get('simultaneous')) and not self.equip_busy)
         self.window_action.setEnabled(bool(selected) and not selected.get('needsTarget'))
         self.refresh_target_button.setText('选择配装目标' if selected.get('needsTarget') else '同步角色目标')
         self.refresh_target_button.setEnabled(bool(selected.get('sourceId') or selected.get('needsTarget')) and not self.equip_busy)
@@ -989,7 +1012,7 @@ class ManagerInterface(BaseInterface):
         self.build_tabs.selector.show()
         self.equip_status.setVisible(bool(profiles) and bool(self.equip_status.text()))
         self.team_score.show()
-        self.team_score.setText('在「配装器」里保存角色目标，再点「导入方案」。')
+        self.team_score.setText('点「新建配队」选择三位代理人，或载入已有常用队伍。')
         if index < 0 or index >= len(self.cfg['profiles']): return
         profile = self.cfg['profiles'][index]
         result = self.report.get('assignments',{}).get(profile['name'],{})
@@ -1010,7 +1033,7 @@ class ManagerInterface(BaseInterface):
             status = f'上次配装 · 仓库记录里有 {len(rows)} 张方案用盘'
             self.team_score.setText('　·　'.join(filter(None, (party, status))))
             return
-        if not profile.get('enabled',True) or not result.get('ids'):
+        if (not profile.get('enabled', True) and profile['name'] not in self.report.get('mysPanelProfiles', ())) or not result.get('ids'):
             self.build_tabs.hide()
             status = '方案已停用' if not profile.get('enabled',True) else result.get('error') or '点击「计算配装」查看结果。'
             if profile.get('needsTarget'):
@@ -1021,6 +1044,8 @@ class ManagerInterface(BaseInterface):
         rows = [pieces[piece] for piece in result['ids'] if piece in pieces]
         show_slots(rows)
         details = [profile['name']]
+        if profile['name'] in self.report.get('mysPanelProfiles', ()):
+            details.append('静态面板估算 · 队友条件与音擎被动待核对')
         gain_text = ''
         if binding_note:
             details.append(binding_note)
@@ -1084,6 +1109,66 @@ class ManagerInterface(BaseInterface):
         self.score_detail.setPlainText(chr(10).join(details))
         self.team_score.setText('　·　'.join(filter(None, (party, gain_text, binding_note))))
         self.team_score.setVisible(bool(self.team_score.text()))
+
+    def native_team_context(self, profiles):
+        from .challenge import account_pool, agent_labels
+        from .roster import agent_id
+        wiki = read(wiki_path(), {})
+        aliases = agent_labels(wiki)
+        def canonical(name):
+            return aliases.get(agent_id(name), name)
+        inventory = read(snapshot_path(self.root, self.cfg), {})
+        pool = account_pool(self.root, inventory, wiki, labels=aliases)
+        for agent in self.agents:
+            if agent['owned']:
+                pool.setdefault(canonical(agent['label']), {})
+        ranks = {name:row['mindscape'] for name,row in pool.items()
+                 if type(row.get('mindscape')) is int and 0 <= row['mindscape'] <= 6}
+        parties = read(self.root/'challenge-preferences.json', {}).get('parties', [])
+        choices = [*pool, *aliases.values(), *(a['label'] for a in self.agents),
+                   *((p.get('request') or {}).get('characterName', '') for p in profiles)]
+        for party in parties:
+            if isinstance(party, (list, tuple)):
+                choices.extend(party)
+        groups = list(dict.fromkeys(p.get('simultaneous') for p in profiles if p.get('simultaneous')))
+        return canonical, ranks, choices, parties, groups
+
+    def new_native_team(self):
+        token = self.edit_token()
+        canonical, ranks, choices, parties, groups = self.native_team_context(token[2]['profiles'])
+        suggestion = '我的配队'
+        serial = 2
+        while suggestion in groups:
+            suggestion = f'我的配队 {serial}'
+            serial += 1
+        self.native_team_edit = token, [], canonical
+        self.native_team_editor.present(token[2]['profiles'], [], choices, parties, [suggestion, *groups],
+                                        canonical=canonical, ranks=ranks)
+        self.team_views.setCurrentWidget(self.native_team_editor)
+
+    def edit_native_team(self):
+        from .native_team import native_team_indices
+        token = self.edit_token()
+        profiles = token[2]['profiles']
+        canonical, ranks, choices, parties, groups = self.native_team_context(profiles)
+        indices = native_team_indices(profiles, self.teams.currentRow(), canonical)
+        self.native_team_edit = token, indices, canonical
+        self.native_team_editor.present(profiles, indices, choices, parties, groups,
+                                        canonical=canonical, ranks=ranks)
+        self.team_views.setCurrentWidget(self.native_team_editor)
+
+    def save_native_team(self):
+        from .native_team import apply_native_team
+        from .roster import scanner_agent_key
+        token, indices, canonical = self.native_team_edit
+        wiki = read(wiki_path(), {})
+        profiles, removed, selected = apply_native_team(
+            token[2]['profiles'], indices, self.native_team_editor.values(), canonical=canonical,
+            agent_key=lambda name: scanner_agent_key(wiki, name))
+        field = token[2].get('fieldProfile', '')
+        self.finish_edit(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field))
+        self.team_views.setCurrentIndex(0)
+        self.refresh_teams(selected)
 
     def squad_text(self, profile):
         if 'mindscape' not in profile and not profile.get('squad'):
@@ -1647,7 +1732,8 @@ class ManagerInterface(BaseInterface):
                 elif config(account)['inventorySource'] == 'ocr' and not (account/'inventory.json').is_file():
                     from .store import recount_inventory
                     recount_inventory(account)
-                preview(account,wiki,refresh=False,reuse_allocations=reuse_allocations,triage_only=not builds,daily=True)
+                preview(account,wiki,refresh=False,reuse_allocations=reuse_allocations,triage_only=not builds,
+                        daily=True,mys_targets=builds)
         except Deferred as exc:
             raise ValueError('插件任务或维护正在运行，请结束后再计算仓库预览。') from exc
 

@@ -235,6 +235,7 @@ def roster_showcase(root, cfg, cn=None):
 
 
 def known_agents(root, *, showcase=None):
+    from .mys_roster import cached_roster
     declared = read(root/'challenge-preferences.json', {}).get('agents', {})
     cn = read(root/'cn-inventory.json', {})
     cfg = config(root)
@@ -243,7 +244,8 @@ def known_agents(root, *, showcase=None):
     disc_record = cn.get('showcase') or {}
     shown = disc_record.get('owners', {}).values() if cfg.get('showcaseUid') and disc_record.get('uid') == cfg['showcaseUid'] else ()
     return (set(read(root/'owned-agents.json', [])) | network_agents(root) | set(declared) |
-            observed_agents(cn) | set(shown) | set(showcase.get('training', {})))
+            observed_agents(cn) | set(shown) | set(showcase.get('training', {})) |
+            {row['name'] for row in cached_roster(root)})
 
 
 def import_inventory(root, path, *, readings=None, cn_export=None, names=None):

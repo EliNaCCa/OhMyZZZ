@@ -59,6 +59,13 @@ def smoke():
     def calculate(previous=None):
         wiki = {'character':{key:dict(code=key, EN=key) for key in ('Alpha','Beta')}}
         return plan(z,cfg,rules,{'SwingJazz':'摇摆爵士'},shortlist,wiki=wiki,previous_preview=previous)
+    pending = dict(b, nativeCreated=True, needsTarget=True, enabled=False)
+    partial_cfg = dict(cfg, profiles=[a, burst, pending])
+    partial = plan(z, partial_cfg, rules, {'SwingJazz':'摇摆爵士'}, shortlist,
+                   wiki={'character':{key:dict(code=key, EN=key) for key in ('Alpha','Beta')}})
+    assert 'Beta' in partial['assignments'][a['name']]['error']
+    assert 'Beta' in partial['assignments'][b['name']]['error']
+    assert partial['assignments'][burst['name']]['ids'] == burst_option['ids']
     def check(expected_a, expected_b):
         report = calculate()
         result = report['assignments']

@@ -135,6 +135,14 @@ def main():
     assert (discs['101']['slotKey'], discs['101']['mainStatKey'], discs['101']['lock']) == ('1', 'hp', True)
     assert (discs['103']['slotKey'], discs['103']['mainStatKey'], discs['103']['level']) == ('5', 'atk_', 15)
     assert (discs['102']['lock'], discs['106']['lock']) == (False, False)
+    export = cn_equip.to_zood(data)
+    assert normalize(export)['characters'] == normalize(export)['wengines'] == []
+    characters = [dict(key='Anton', level=60, mindscape=4)]
+    wengines = [dict(id='engine-1', key='DrillRigRedAxis', level=60, modification=3, location='Anton')]
+    with_training = normalize(dict(export, characters=characters, wengines=wengines))
+    assert with_training['characters'] == characters and with_training['wengines'] == wengines
+    refused(lambda: normalize(dict(export, characters=[{'key': ''}])), '角色清单无效')
+    refused(lambda: normalize(dict(export, wengines=['engine-1'])), '音擎清单无效')
     assert discs['105']['substats'] == [dict(key='anomProf', upgrades=2), dict(key='atk_', upgrades=1),
                                         dict(key='crit_', upgrades=1), dict(key='crit_dmg_', upgrades=5)]
     assert discs['106']['substats'] == [dict(key='atk', upgrades=1), dict(key='crit_', upgrades=1),

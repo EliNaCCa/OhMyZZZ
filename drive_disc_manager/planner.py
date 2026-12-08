@@ -121,7 +121,12 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
                     for agent in (wiki or {}).get('character', {}).values() if agent.get('CHS')}
     by_piece = {}
     inputs = {}
-    enabled = [p for p in cfg['profiles'] if p.get('enabled',True)]
+    profiles = cfg['profiles']
+    pending_groups = defaultdict(list)
+    for profile in profiles:
+        if profile.get('nativeCreated') and profile.get('needsTarget') and profile.get('simultaneous'):
+            pending_groups[profile['simultaneous']].append(profile['request']['characterName'])
+    enabled = [p for p in profiles if p.get('enabled', True) and p.get('simultaneous') not in pending_groups]
     for d in ds:
         fp = fingerprint(d)
         daily = d.get('dailyOcr') is True
@@ -134,6 +139,10 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
                 candidate['id'] = piece
             inputs[piece] = candidate
     assignments, groups, issues = {}, defaultdict(list), []
+    for group, actors in pending_groups.items():
+        reason = '缺少配装目标 · ' + '、'.join(actors)
+        issues.append(group + ' · ' + reason)
+        assignments.update((p['name'], {'error': reason}) for p in profiles if p.get('simultaneous') == group)
     used_by = defaultdict(list)
     if len({p['name'] for p in enabled}) != len(enabled):
         raise ValueError('配队方案名称重复')

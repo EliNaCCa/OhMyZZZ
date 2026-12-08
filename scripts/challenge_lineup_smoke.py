@@ -47,17 +47,20 @@ def smoke(host, temp):
     ctx = SimpleNamespace(current_instance_idx=1, get_plugin_data_dir=lambda _:root.parent)
     widget = ManagerInterface(ctx)
     widget.on_interface_shown()
-    page, panel = widget.challenge, widget.optimizer_page
+    from drive_disc_manager.challenge import account_pool
+    from drive_disc_manager.challenge_profiles import lineup_profiles
+    panel = widget.optimizer_page
 
     def save_teams():
-        widget.navigation.open('关卡分队')
-        page.mode.setCurrentText('危局强袭战')
-        for controls, weak, role in zip(page.controls, ['冰属性','火属性'], ['击破','支援']):
-            controls[0].setCurrentText(weak)
-            controls[2].setCurrentText(role)
-        page.compare.click()
-        assert [set(lane['team']) for lane in page.lineup] == [set(ice), set(fire)], page.status.text()
-        page.save_lineup.click()
+        token = widget.edit_token()
+        lanes = [dict(team=team, stage=stage, conditions=dict(weak=weak))
+                 for team, stage, weak in [(ice, '第一路', '冰属性'), (fire, '第二路', '火属性')]]
+        previous = token[2]['profiles']
+        profiles, selected = lineup_profiles(previous, '危局强袭战', '样本', lanes, account_pool(root, {}, wiki), wiki)
+        if profiles is not previous:
+            widget.finish_edit(token, dict(token[2], profiles=profiles))
+        widget.navigation.open('我的配队')
+        widget.refresh_teams(selected)
         assert widget.tabs.currentWidget() is widget.navigation.pages['我的配队']
 
     warnings = []

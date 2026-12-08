@@ -218,7 +218,8 @@ class ManagerApp(ZApplication):
                         from .store import preview_path
                         cn_inventory = read(self.root/'cn-inventory.json')
                         saved = read(preview_path(self.root, cfg), {})
-                        if (not saved.get('triageOnly') and not saved.get('dailyOcrCount') and saved.get('stockRevision') == 1 and saved.get('fullCritPriority') and saved.get('networkPreview') and saved.get('inventory') == digest(cn_inventory)
+                        if (not saved.get('triageOnly') and not saved.get('dailyOcrCount') and not saved.get('mysPanelProfiles')
+                                and saved.get('stockRevision') == 1 and saved.get('fullCritPriority') and saved.get('networkPreview') and saved.get('inventory') == digest(cn_inventory)
                                 and saved.get('configuration') == request['configuration'] and saved.get('rules') == request['rules']):
                             cn_plan = saved
                     network_plan = cn_plan or preview(self.root, wiki_path(), snapshot=pinned, reuse_allocations=manual_cn,

@@ -62,6 +62,7 @@ def reassign_discards(root, wiki, pinned, planned, observed):
 
 
 def saved_build_discs(report, names):
+    names = set(names) - set(report.get('mysPanelProfiles', ()))
     saved = report.get('savedBuildDiscs', report.get('keptBuildDiscs', {}))
     builds = {name:keys for name, keys in saved.items() if name in names}
     for name, result in report.get('assignments', {}).items():
@@ -76,7 +77,7 @@ def saved_build_discs(report, names):
 
 def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=False, verified_game=False,
             cn_plan=None, field=None, game_discards=(), expected_inventory=None, triage_only=False, network_plan=None,
-            daily=False):
+            daily=False, mys_targets=False):
     if daily and (verified_game or cn_plan is not None or network_plan is not None or field or game_discards):
         raise ValueError('增量 OCR 预览不能用于游戏操作')
     if any(item is not None and item.get('dailyOcrCount') for item in (cn_plan, network_plan)):
@@ -137,6 +138,30 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
             inspection_cfg = dict(cfg, profiles=[], reserve=0, reserve_rules=[], trimRecommended=True)
         elif triage_only:
             inspection_cfg = dict(cfg, profiles=[])
+        calibrated = set()
+        if mys_targets and not triage_only and not verified_game and cn_plan is None and network_plan is None:
+            from .mys_panel import panel_target
+            from .mys_roster import cached_roster
+            from .roster import same_agent
+            roster = cached_roster(root)
+            resolved = []
+            for profile in cfg['profiles']:
+                if profile.get('nativeCreated') and profile.get('needsTarget'):
+                    actor = profile['request']['characterName']
+                    matches = [row for row in roster if same_agent(dictionary, actor, row['name'])]
+                    if len(matches) == 1:
+                        try:
+                            if not endpoint:
+                                endpoint = stack.enter_context(managed(root))
+                            target = panel_target(endpoint, matches[0], names)
+                        except (ValueError, KeyError, OSError) as exc:
+                            warnings.append(f'{actor} · {exc}')
+                        else:
+                            profile = dict(profile, request=target, enabled=True)
+                            profile.pop('needsTarget')
+                            calibrated.add(profile['name'])
+                resolved.append(profile)
+            inspection_cfg = dict(cfg, profiles=resolved)
         report = plan(z,inspection_cfg,rules,names,candidates,
                       wiki=dictionary, known_owned=known_agents(root), history=history, comparison=comparison,
                       previous_preview=previous if reuse_allocations else None,
@@ -160,7 +185,12 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
         report['triageOnly'] = True
     # Keep the last computed gear while a profile is disabled. Only enabled
     # profiles take part in today's locks, spares and per-disc team details.
+    if calibrated:
+        groups = {p.get('simultaneous') for p in profiles.values() if p['name'] in calibrated}
+        report['mysPanelProfiles'] = sorted(p['name'] for p in profiles.values() if p.get('simultaneous') in groups)
     saved_builds.update(saved_build_discs(report, profiles))
+    if calibrated:
+        warnings.append('米游社配装按静态面板估算，战斗条件与音擎被动需另行核对。')
     if saved_builds:
         report['savedBuildDiscs'] = saved_builds
     kept_builds = {name:keys for name, keys in saved_builds.items() if name in enabled}

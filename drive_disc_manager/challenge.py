@@ -42,6 +42,7 @@ def account_pool(root, snapshot, wiki, *, labels=None):
     from zzz_od.game_data.agent import AgentEnum
     from .roster import agent_id
     from .store import config, known_agents, observed_agents, read, roster_showcase
+    from .mys_roster import cached_roster
     labels = agent_labels(wiki) if labels is None else labels
     agents = {item.value.agent_name:item.value for item in AgentEnum}
     declared = read(root/'challenge-preferences.json', {}).get('agents', {})
@@ -60,27 +61,29 @@ def account_pool(root, snapshot, wiki, *, labels=None):
         if label in pool and type(value) is int and low <= value <= high:
             pool[label][stat] = value
 
-    def add_network():
-        if network.get('networkPreview'):
-            for field, key, owner, stat, low, high in [
-                    ('characters', 'level', 'key', 'level', 1, 60),
-                    ('characters', 'mindscape', 'key', 'mindscape', 0, 6),
-                    ('wengines', 'modification', 'location', 'engineRank', 1, 5)]:
-                for item in network.get(field, []):
-                    if isinstance(item, dict) and isinstance(item.get(owner), str):
-                        add_stat(item[owner], stat, item.get(key), low, high)
+    def add_inventory(source):
+        for field, attr, owner, stat, low, high in [
+                ('characters', 'level', 'key', 'level', 1, 60),
+                ('characters', 'mindscape', 'key', 'mindscape', 0, 6),
+                ('wengines', 'modification', 'location', 'engineRank', 1, 5)]:
+            for item in source.get(field, []):
+                if isinstance(item, dict) and isinstance(item.get(owner), str):
+                    add_stat(item[owner], stat, item.get(attr), low, high)
 
     def add_showcase():
         for actor, stats in show.get('training', {}).items():
             for stat, low, high in [('level', 1, 60), ('mindscape', 0, 6), ('engineRank', 1, 5)]:
                 add_stat(actor, stat, stats.get(stat), low, high)
 
-    if cfg.get('inventorySource') == 'network':
-        add_showcase()
-        add_network()
-    else:
-        add_network()
-        add_showcase()
+    if network is not snapshot and network.get('networkPreview'):
+        add_inventory(network)
+    add_showcase()
+    add_inventory(snapshot)
+    for row in cached_roster(root):
+        add_stat(row['name'], 'level', row['level'], 1, 60)
+        add_stat(row['name'], 'mindscape', row['mindscape_level'], 0, 6)
+        if row.get('weapon'):
+            add_stat(row['name'], 'engineRank', row['weapon']['star'], 1, 5)
     return pool
 
 

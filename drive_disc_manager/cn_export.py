@@ -101,8 +101,14 @@ def normalize(data):
     owners = [(d['location'].casefold(), d['slotKey']) for d in discs if d['location']]
     if len(set(owners)) != len(owners):
         raise ValueError('导出文件里同一代理人的一个号位有两张盘')
+    characters, wengines = data.get('characters', []), data.get('wengines', [])
+    if not isinstance(characters, list) or any(not isinstance(row, dict) or
+            not isinstance(row.get('key'), str) or not row['key'].strip() for row in characters):
+        raise ValueError('国服导出的角色清单无效')
+    if not isinstance(wengines, list) or any(not isinstance(row, dict) for row in wengines):
+        raise ValueError('国服导出的音擎清单无效')
     snapshot = dict(format='ZOD', version=1, dbVersion=2, networkPreview=True, source=SOURCE,
-                    discs=discs, characters=[], wengines=[])
+                    discs=discs, characters=characters, wengines=wengines)
     inventory(snapshot, preview_only=True)
     return snapshot
 

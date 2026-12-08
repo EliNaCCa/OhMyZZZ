@@ -25,10 +25,14 @@ def smoke(host, temp):
     actors = [('Lead','配装角色'), ('Support','队友甲'), ('Stun','队友乙'), ('Other','未拥有')]
     save(temp/'plugin_data/wiki_data/zzz_translation.json', dict(character={
         str(i):dict(code=code,EN=code,CHS=name) for i,(code,name) in enumerate(actors)}))
-    team = dict(name='常态队', agentKey='Lead', request=dict(characterName='配装角色', roleSystem='ATTACK'))
+    team = dict(name='常态队', agentKey='Lead', request=dict(characterName='配装角色', roleSystem='ATTACK'),
+                discSetPlans=[dict(four='SwingJazz', two='', reserve=True)])
     save(account/'config.json', dict(config(account), profiles=[team]))
     save(account/'owned-agents.json', ['Lead', 'Support', 'Stun'])
-    save(account/'challenge-preferences.json', {'agents': {'配装角色': {'mindscape': 6}, '新队友': {'mindscape': 4}, '队友甲': {'mindscape': 3}}})
+    save(account/'challenge-preferences.json', {
+        'agents': {'配装角色': {'mindscape': 6}, '新队友': {'mindscape': 4}, '队友甲': {'mindscape': 3}},
+        'parties': [['配装角色', '队友甲', '队友乙']],
+    })
     save(account/'network-inventory.json', dict(networkPreview=True, characters=[dict(key='Support', mindscape=0), dict(key='Stun', mindscape=2)]))
     widget = ManagerInterface(SimpleNamespace(current_instance_idx=1,get_plugin_data_dir=lambda _:account.parent))
     widget.on_interface_shown()
@@ -77,6 +81,50 @@ def smoke(host, temp):
     assert original == original_again and other['squad'] == [dict(agent='队友乙', mindscape=2)]
     assert window_requests(other)[0][2]['combatExtraStats'] == {}
     assert '队友乙 2影' in widget.team_score.text()
+
+    assert '关卡分队' not in widget.navigation.pages
+    widget.new_team_button.click()
+    native = widget.native_team_editor
+    assert widget.team_views.currentWidget() is native
+    native.preset.setCurrentIndex(1)
+    assert [actor.currentText() for actor in native.actors] == ['配装角色', '队友甲', '队友乙']
+    native.group.setText('日常一队')
+    native.bangboo.setText('巴特勒')
+    native.findChild(PrimaryPushButton).click()
+    created_cfg = config(account)
+    imported = created_cfg['profiles'][:2]
+    assert imported == [original_again, other]
+    created = [p for p in created_cfg['profiles'] if p.get('simultaneous') == '日常一队']
+    assert len(created) == 3 and all(p.get('bangboo') == '巴特勒' for p in created)
+    native_lead = next(p for p in created if p['request']['characterName'] == '配装角色')
+    assert native_lead['request'] == original_again['request']
+    assert native_lead['discSetPlans'] == original_again['discSetPlans']
+    assert not native_lead.get('needsTarget')
+    for profile in created:
+        if profile is not native_lead:
+            assert profile['request'] == {'characterName': profile['request']['characterName']}
+            assert profile['needsTarget'] and not profile['enabled']
+    lead_name = native_lead['name']
+    stun_name = next(p['name'] for p in created if p['request']['characterName'] == '队友乙')
+    widget.teams.selectRow(created_cfg['profiles'].index(native_lead))
+    widget.edit_team_button.click()
+    native.actors[0].setText('队友乙')
+    native.actors[1].setText('配装角色')
+    native.actors[2].setText('新队友')
+    native.bangboo.setText('艾米莉安')
+    native.findChild(PrimaryPushButton).click()
+    edited_cfg = config(account)
+    assert edited_cfg['profiles'][:2] == imported
+    edited = [p for p in edited_cfg['profiles'] if p.get('simultaneous') == '日常一队']
+    assert len(edited) == 3 and all(p.get('bangboo') == '艾米莉安' for p in edited)
+    assert {p['name'] for p in edited} == {lead_name, stun_name, '日常一队 · 新队友'}
+    edited_lead = next(p for p in edited if p['name'] == lead_name)
+    for field in ('request', 'discSetPlans', 'windows', 'mainWindow'):
+        assert edited_lead.get(field) == native_lead.get(field)
+    assert edited_lead['squad'] == [dict(agent='队友乙', mindscape=2), dict(agent='新队友', mindscape=4)]
+    added = next(p for p in edited if p['name'] == '日常一队 · 新队友')
+    assert added['request'] == {'characterName': '新队友'} and added['needsTarget'] and not added['enabled']
+
     second_account = account.parent/'2'
     save(second_account/'config.json', dict(config(second_account), profiles=[team]))
     save(second_account/'challenge-preferences.json', {'agents': {'配装角色': {'mindscape': 1}, '另一位队友': {}}})
@@ -94,4 +142,4 @@ if __name__ == '__main__':
     parser.add_argument('--home', type=Path, required=True)
     with TemporaryDirectory() as temp:
         smoke(parser.parse_args().home.resolve(), Path(temp))
-    print('PASS embedded party editor, save window buff, copy team and replace support')
+    print('PASS native three-agent team, retained preferences, embedded party editor, window buff and account isolation')
