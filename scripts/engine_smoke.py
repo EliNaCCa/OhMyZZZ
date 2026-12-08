@@ -118,6 +118,15 @@ def smoke(source):
             primary = select_candidate(candidate_pool(endpoint, set_profile, available, set()), set_profile, set())
             assert primary['setPlan']['index'] == 0
             assert set(primary['ids']) == {d['id'] for d in pieces[:4] + borrowed[4:]}
+            pen5 = dict(borrowed[4], id='preferred-pen5', mainStat=dict(type='PEN_RATIO', value=24))
+            preferred = dict(set_profile, teamSlotMains={'5':'pen_'})
+            choice = select_candidate(candidate_pool(endpoint, preferred, available+[pen5], set()), preferred, set())
+            assert choice['ids'][4] == pen5['id'] and choice['setPlan']['index'] == 0
+            choice = select_candidate(candidate_pool(endpoint, preferred, available, set()), preferred, set())
+            assert choice['ids'][4] == borrowed[4]['id'] and choice['setPlan']['index'] == 0
+            fixed_ice = dict(preferred, request=dict(target, slotAllowedMainStats={'5':['ICE_DMG']}))
+            choice = select_candidate(candidate_pool(endpoint, fixed_ice, available+[pen5], set()), fixed_ice, set())
+            assert choice['ids'][4] == borrowed[4]['id']
             other = dict(pieces[2],id='cd',subStats=[dict(type='CRIT_DMG',value=4.8)])
             weak = dict(target, baseCritRate=0.00001)
             result = loopback_json(endpoint,'/api/optimize',dict(weak,discs=pieces+[other]))

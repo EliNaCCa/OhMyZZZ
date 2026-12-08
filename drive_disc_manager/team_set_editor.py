@@ -1,6 +1,6 @@
-"""Edit one profile's primary and alternative four-piece/two-piece set plans."""
+"""Edit one profile's set plans and preferred main stats for the active party."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, ScrollArea, StrongBodyLabel
 
 from .set_rule_editor import SetRuleEditor
@@ -96,6 +96,18 @@ class TeamSetEditor(QWidget):
         note = BodyLabel('主方案始终专门留盘；备选默认只借用现有盘，勾选「专门留盘」后也计入备盘与试强化。')
         note.setWordWrap(True)
         box.addWidget(note)
+        main_note = BodyLabel('同一套装方案优先匹配更多盘位的主属性。缺盘时可选其他主属性，配装目标的限制始终生效。')
+        main_note.setWordWrap(True)
+        box.addWidget(main_note)
+        mains = QFormLayout()
+        box.addLayout(mains)
+        self.slot_mains = {}
+        for slot in ('4', '5', '6'):
+            label = f'{slot} 号位主属性偏好'
+            combo = QComboBox()
+            combo.setAccessibleName(label)
+            mains.addRow(label, combo)
+            self.slot_mains[slot] = combo
         self.scroll = ScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(ScrollArea.Shape.NoFrame)
@@ -139,6 +151,9 @@ class TeamSetEditor(QWidget):
         self.alternatives.clear()
 
     def present(self, item, fields, overrides, names):
+        from .optimizer import STATS
+        from .stat_reading import MAIN_STAT_NAMES
+        from .subscriptions import SLOT_MAIN
         from .team_sets import recommended_suits
 
         self.clear()
@@ -146,15 +161,30 @@ class TeamSetEditor(QWidget):
         self.names = dict(names)
         four, two = recommended_suits(item, fields, overrides, names)
         self.recommended = {'four': set(four), 'two': set(two)}
-        self.heading.setText(item['name'] + ' · 套装方案')
+        self.heading.setText(item['name'] + ' · 套装与主属性偏好')
+        request = item.get('request') or {}
+        allowed = request.get('slotAllowedMainStats') or {}
+        preferences = item.get('teamSlotMains', {})
+        for slot, combo in self.slot_mains.items():
+            combo.clear()
+            combo.addItem('沿用配装目标', '')
+            labels = {STATS[key][0]: MAIN_STAT_NAMES[key] for key in SLOT_MAIN[slot]}
+            for key in SLOT_MAIN[slot]:
+                combo.addItem(labels[STATS[key][0]], key)
+            required = '、'.join(labels.get(kind, kind) for kind in allowed.get(slot, ()))
+            restriction = '目标允许的主属性：' + (required or '不限')
+            combo.setItemText(0, '沿用配装目标（' + (required or '不限') + '）')
+            combo.setToolTip(restriction)
+            combo.setAccessibleDescription(restriction)
+            combo.setCurrentIndex(combo.findData(preferences.get(slot, '')))
         plans = item.get('discSetPlans') or []
         if plans:
             primary = plans[0]
         else:
-            request = item.get('request') or {}
             primary = dict(four=self.canonical(request.get('required4Set')),
                            two=self.canonical(request.get('required2Set')), reserve=True)
         self.primary = TeamSetRow(self, primary, primary=True)
+        self.inherited_plan = None if plans else self.primary.value()
         self.primary.title.setText('主方案')
         self.rows_layout.addWidget(self.primary)
         for plan in plans[1:]:
@@ -195,6 +225,9 @@ class TeamSetEditor(QWidget):
 
     def values(self):
         if self.inherit:
-            return dict(discSetPlans=[])
-        rows = [self.primary, *self.alternatives]
-        return dict(discSetPlans=[row.value() for row in rows])
+            return dict(discSetPlans=[], teamSlotMains={})
+        plans = [row.value() for row in (self.primary, *self.alternatives)]
+        if plans == [self.inherited_plan]:
+            plans = []
+        mains = {slot: combo.currentData() for slot, combo in self.slot_mains.items() if combo.currentData()}
+        return dict(discSetPlans=plans, teamSlotMains=mains)

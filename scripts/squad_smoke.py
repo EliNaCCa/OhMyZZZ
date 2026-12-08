@@ -11,6 +11,7 @@ from unittest.mock import patch
 def smoke(host, temp):
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(host/'src')]
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QInputDialog
     from qfluentwidgets import PrimaryPushButton
     from one_dragon.utils import os_utils
@@ -125,6 +126,54 @@ def smoke(host, temp):
     added = next(p for p in edited if p['name'] == '日常一队 · 新队友')
     assert added['request'] == {'characterName': '新队友'} and added['needsTarget'] and not added['enabled']
 
+    def team_names():
+        return [p['name'] for p in config(account)['profiles']]
+
+    def switch(slot, name):
+        listed = native.candidates[slot]
+        listed.itemDoubleClicked.emit(listed.findItems(name, Qt.MatchFlag.MatchExactly)[0])
+
+    def lead_plans():
+        return next(p for p in config(account)['profiles'] if p['name'] == lead_name)['discSetPlans']
+
+    assert all(p['nativeCandidates'] == [['配装角色', '队友乙'], ['队友甲', '配装角色'], ['队友乙', '新队友']] for p in edited)
+    lineup_plans = [dict(four='SwingJazz', two='WoodpeckerElectro', reserve=False)]
+    widget.teams.selectRow(team_names().index(lead_name))
+    widget.team_equipment_button.click()
+    assert widget.team_views.currentWidget() is widget.team_set_editor
+    with patch.object(widget.team_set_editor, 'values', return_value=dict(discSetPlans=lineup_plans)):
+        widget.team_set_editor.saved.emit()
+    assert lead_plans() == lineup_plans
+    widget.teams.selectRow(team_names().index(lead_name))
+    widget.edit_team_button.click()
+    assert [actor.currentText() for actor in native.actors] == ['队友乙', '配装角色', '新队友']
+    assert '当前阵容' in native.lineup_status.text()
+    for slot, name in enumerate(['配装角色', '队友甲', '队友乙']):
+        switch(slot, name)
+    assert '换回保存过的阵容' in native.lineup_status.text()
+    assert native.ranks_edit[2].value() == 2
+    native.findChild(PrimaryPushButton).click()
+    back = [p for p in config(account)['profiles'] if p.get('simultaneous') == '日常一队']
+    assert sorted(p['request']['characterName'] for p in back) == ['配装角色', '队友乙', '队友甲']
+    assert lead_plans() == native_lead['discSetPlans']
+    returned = next(p for p in back if p['request']['characterName'] == '队友甲')
+    assert returned['request'] == {'characterName': '队友甲'} and returned['needsTarget']
+    assert all(p['nativeCandidates'] == edited[0]['nativeCandidates'] and len(p['nativeVariants']) == 1 for p in back)
+    widget.teams.selectRow(team_names().index(lead_name))
+    widget.edit_team_button.click()
+    for slot, name in enumerate(['队友乙', '配装角色', '新队友']):
+        switch(slot, name)
+    native.findChild(PrimaryPushButton).click()
+    assert lead_plans() == lineup_plans
+    assert next(p for p in config(account)['profiles'] if p['request']['characterName'] == '新队友')['name'] == '日常一队 · 新队友'
+    widget.teams.selectRow(team_names().index(lead_name))
+    widget.edit_team_button.click()
+    native.candidates[2].setCurrentRow(0)
+    native.candidate_remove[2].click()
+    native.findChild(PrimaryPushButton).click()
+    pruned = [p for p in config(account)['profiles'] if p.get('simultaneous') == '日常一队']
+    assert all(p['nativeCandidates'][2] == ['新队友'] and 'nativeVariants' not in p for p in pruned)
+
     second_account = account.parent/'2'
     save(second_account/'config.json', dict(config(second_account), profiles=[team]))
     save(second_account/'challenge-preferences.json', {'agents': {'配装角色': {'mindscape': 1}, '另一位队友': {}}})
@@ -142,4 +191,4 @@ if __name__ == '__main__':
     parser.add_argument('--home', type=Path, required=True)
     with TemporaryDirectory() as temp:
         smoke(parser.parse_args().home.resolve(), Path(temp))
-    print('PASS native three-agent team, retained preferences, embedded party editor, window buff and account isolation')
+    print('PASS native three-agent team, slot candidates with per-lineup presets, retained preferences, embedded party editor, window buff and account isolation')

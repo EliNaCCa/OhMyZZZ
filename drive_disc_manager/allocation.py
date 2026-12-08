@@ -1,5 +1,5 @@
 """Assign complete builds to simultaneous profiles in player priority order."""
-from .optimizer import NoBuildCandidates, effective_crit_rate, number, plan_priority, select_candidate
+from .optimizer import NoBuildCandidates, candidate_priority, effective_crit_rate, number, plan_priority, select_candidate
 
 
 def reusable_assignments(report, allocation_key, groups, pool):
@@ -63,7 +63,7 @@ def arrange_profile(profiles, index, group, rank):
 
 
 def same_priority(left, right, current, profile):
-    if plan_priority(left) != plan_priority(right):
+    if candidate_priority(left) != candidate_priority(right):
         return False
     if len(current.intersection(left['ids'])) != len(current.intersection(right['ids'])):
         return False

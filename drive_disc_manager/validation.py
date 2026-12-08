@@ -3,6 +3,14 @@ from .optimizer import STATS
 from .store import defaults
 
 
+def validate_slot_mains(profile):
+    from .subscriptions import SLOT_MAIN
+    mains = profile.get('teamSlotMains', {})
+    if not isinstance(mains, dict) or any(slot not in ('4', '5', '6') or key not in SLOT_MAIN[slot]
+                                          for slot, key in mains.items()):
+        raise ValueError('主属性偏好须为 4、5、6 号位各自可用的一个主属性，沿用配装目标时请清除该项')
+
+
 def validate(value):
     cfg={**defaults(),**value}
     quota(cfg['reserve'])
@@ -50,6 +58,7 @@ def validate(value):
         from .combat_windows import window_requests
         from .team_sets import validate_set_plans
         validate_set_plans(p)
+        validate_slot_mains(p)
         window_requests(p)
     field = cfg['fieldProfile']
     if not isinstance(field,str) or (field and not any(p['name']==field and p.get('enabled',True) for p in cfg['profiles'])):

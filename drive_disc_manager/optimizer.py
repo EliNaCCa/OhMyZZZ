@@ -3,6 +3,7 @@ import http.client
 import json
 from collections import Counter
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from math import prod
 from urllib.parse import urlsplit
 from .store import fingerprint
@@ -317,26 +318,66 @@ def plan_priority(row):
     return row.get('setPlan', {}).get('priority', 0)
 
 
+def candidate_priority(row):
+    return plan_priority(row), -row.get('matchedSlotMains', 0)
+
+
+def _main_searches(profile, discs):
+    """Keep the original target and search each feasible subset of up to three preferences."""
+    preferences = {int(slot): STATS[key][0] for slot, key in profile.get('teamSlotMains', {}).items()}
+    filters = [{}]
+    matched_ids = set()
+    if preferences:
+        allowed = profile['request'].get('slotAllowedMainStats') or {}
+        mixed, matching = set(), set()
+        for disc in discs:
+            slot = disc['slot']
+            if slot not in preferences or disc.get('discarded'):
+                continue
+            kind = disc['mainStat']['type']
+            permitted = allowed.get(str(slot))
+            if permitted and kind not in permitted:
+                continue
+            if kind == preferences[slot]:
+                matched_ids.add(disc['id'])
+                matching.add(slot)
+            else:
+                mixed.add(slot)
+        # Only narrow slots where the available inventory allows both a match and a fallback.
+        slots = sorted(matching & mixed)
+        for count in range(len(slots), 0, -1):
+            for subset in combinations(slots, count):
+                limited = {str(slot): [preferences[slot]] for slot in subset}
+                filters.append({'slotAllowedMainStats': {**allowed, **limited}})
+    return filters, matched_ids
+
+
 def _planned_candidates(url, profile, discs, current, request):
     """Search each configured set plan; one physical build keeps its most preferred plan."""
     from .team_sets import optimizer_requests
     variants = list(optimizer_requests(profile))
     planned = bool(profile.get('discSetPlans'))
     builds, problems = {}, []
+    main_filters, matched_ids = _main_searches(profile, discs)
     for index, (priority, args) in enumerate(variants):
-        try:
-            rows = _profile_candidates(url, dict(profile, request=args), discs, current, request)
-        except NoBuildCandidates as exc:
-            problems.append(exc)
-            continue
-        for row in rows:
-            ids = tuple(row['ids'])
-            if ids in builds and plan_priority(builds[ids]) <= priority:
+        for extra in main_filters:
+            configured = dict(profile, request=dict(args, **extra) if extra else args)
+            try:
+                rows = _profile_candidates(url, configured, discs, current, request)
+            except NoBuildCandidates as exc:
+                if not extra:
+                    problems.append(exc)
                 continue
-            if planned:
-                row = dict(row, setPlan=dict(index=index, priority=priority, four=args.get('required4Set', ''),
-                                             two=args.get('required2Set', '')))
-            builds[ids] = row
+            for row in rows:
+                ids = tuple(row['ids'])
+                if ids in builds and plan_priority(builds[ids]) <= priority:
+                    continue
+                if planned:
+                    row['setPlan'] = dict(index=index, priority=priority, four=args.get('required4Set', ''),
+                                         two=args.get('required2Set', ''))
+                if matched_ids:
+                    row['matchedSlotMains'] = sum(fp in matched_ids for fp in ids)
+                builds[ids] = row
     if not builds:
         if len(problems) == 1:
             raise problems[0]
@@ -426,9 +467,9 @@ def _profile_candidates(url, profile, discs, current, request):
 
 
 def select_candidate(pool, profile, current):
-    # A feasible build of the primary set plan always outranks the alternatives.
-    first = min(map(plan_priority, pool))
-    pool = [row for row in pool if plan_priority(row) == first]
+    # Primary set first, then as many preferred slot mains as possible, then the role's ranking.
+    first = min(map(candidate_priority, pool))
+    pool = [row for row in pool if candidate_priority(row) == first]
     if 'outputScore' in pool[0]:
         return prefer(pool, current)
     if 'roleOrder' in pool[0]:

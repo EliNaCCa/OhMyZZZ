@@ -188,6 +188,8 @@ class ManagerInterface(BaseInterface):
         engine_bar = QHBoxLayout(); box.addLayout(engine_bar)
         self.new_team_button = self.button(engine_bar,'新建配队',self.new_native_team)
         self.edit_team_button = self.button(engine_bar,'编辑整队',self.edit_native_team)
+        self.team_equipment_button = self.button(engine_bar,'成员配装',self.edit_team_sets)
+        self.team_equipment_button.setToolTip('所选代理人在当前三人阵容里的套装与主属性偏好；换了阵容会分别保存')
         self.button(engine_bar,'导入旧方案',self.import_profile)
         self.profile_menu = DropDownPushButton('管理方案'); engine_bar.addWidget(self.profile_menu)
         menu = RoundMenu(parent=self.profile_menu); self.profile_menu.setMenu(menu)
@@ -990,6 +992,7 @@ class ManagerInterface(BaseInterface):
         selected = profiles[index] if 0 <= index < len(profiles) else {}
         self.profile_menu.setEnabled(bool(selected) and not self.equip_busy)
         self.edit_team_button.setEnabled(bool(selected) and bool(selected.get('simultaneous')) and not self.equip_busy)
+        self.team_equipment_button.setEnabled(bool(selected) and not self.equip_busy)
         self.window_action.setEnabled(bool(selected) and not selected.get('needsTarget'))
         self.refresh_target_button.setText('选择配装目标' if selected.get('needsTarget') else '同步角色目标')
         self.refresh_target_button.setEnabled(bool(selected.get('sourceId') or selected.get('needsTarget')) and not self.equip_busy)
@@ -1241,10 +1244,12 @@ class ManagerInterface(BaseInterface):
 
     def save_team_sets(self):
         from .team_sets import validate_set_plans
+        from .validation import validate_slot_mains
 
         token, index = self.team_set_edit
         changes = self.team_set_editor.values()
-        validate_set_plans(dict(token[2]['profiles'][index], **changes))
+        validate_set_plans(changes)
+        validate_slot_mains(changes)
         self.edit_profile_fields(token, index, changes)
         self.team_views.setCurrentIndex(0)
 
