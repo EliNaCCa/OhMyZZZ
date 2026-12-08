@@ -26,7 +26,7 @@ class TeamCard(CardWidget):
 
     def add_slot(self, layout, index, name, icon, action, swap):
         button = PushButton(name, icon=icon)
-        button.setIconSize(QSize(28, 28))
+        button.setIconSize(QSize(16, 16))
         button.setMinimumHeight(40)
         button.setMinimumWidth(0)
         button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)

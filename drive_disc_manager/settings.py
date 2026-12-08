@@ -221,6 +221,7 @@ class ManagerInterface(BaseInterface):
         library_column = QVBoxLayout(); library_bar.addLayout(library_column)
         library_column.addWidget(StrongBodyLabel('配队库'))
         library_column.addWidget(self.team_library)
+        library_column.addStretch()
         self.team_library.currentRowChanged.connect(self.select_library_team)
         self.team_members = []
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
@@ -1010,8 +1011,9 @@ class ManagerInterface(BaseInterface):
                 card = TeamCard(title, agents, images, lead.get('bangboo', ''),
                                 lambda row=row: self.team_library.setCurrentRow(row),
                                 lambda slot, row=row: self.invoke(lambda: self.swap_card_slot(row, slot)))
-                self.team_library.addItem(' · '.join([title, *agents]))
+                self.team_library.addItem('')
                 item = self.team_library.item(row)
+                item.setData(Qt.ItemDataRole.AccessibleTextRole, ' · '.join([title, *agents]))
                 item.setSizeHint(card.sizeHint())
                 self.team_library.setItemWidget(item, card)
             self.team_library.setCurrentRow(library_index)
