@@ -86,7 +86,12 @@ def smoke(host, temp):
     assert '关卡分队' not in widget.navigation.pages
     widget.new_team_button.click()
     native = widget.native_team_editor
-    assert widget.team_views.currentWidget() is native
+    assert widget.team_workspace.currentWidget() is widget.team_editor_scroll
+    assert widget.team_library.isVisible() and native.isVisible()
+    widget.native_team_editor.canceled.emit()
+    assert not native.isVisible() and widget.team_library.isVisible()
+    assert config(account)['profiles'] == [original_again, other]
+    widget.new_team_button.click()
     native.preset.setCurrentIndex(1)
     assert [actor.currentText() for actor in native.actors] == ['配装角色', '队友甲', '队友乙']
     native.group.setText('日常一队')

@@ -182,10 +182,11 @@ class ManagerInterface(BaseInterface):
         self.team_set_editor.saved.connect(lambda: self.invoke(self.save_team_sets))
         self.team_set_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
         from .native_team import NativeTeamEditor
-        self.native_team_editor = NativeTeamEditor(); self.team_views.addWidget(self.native_team_editor)
+        self.native_team_editor = NativeTeamEditor()
         self.native_team_editor.saved.connect(lambda: self.invoke(self.save_native_team))
-        self.native_team_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
-        engine_bar = QHBoxLayout(); box.addLayout(engine_bar)
+        self.native_team_editor.canceled.connect(self.close_native_team_editor)
+        self.team_actions = QWidget(); box.addWidget(self.team_actions)
+        engine_bar = QHBoxLayout(self.team_actions); engine_bar.setContentsMargins(0, 0, 0, 0)
         self.new_team_button = self.button(engine_bar,'新建配队',self.new_native_team)
         self.edit_team_button = self.button(engine_bar,'编辑整队',self.edit_native_team)
         self.team_equipment_button = self.button(engine_bar,'成员配装',self.edit_team_sets)
@@ -207,7 +208,8 @@ class ManagerInterface(BaseInterface):
         self.equip_busy = False
         self.equip_review = None
         self.equip_finished.connect(self.finish_equip, Qt.ConnectionType.QueuedConnection)
-        showcase_bar = QHBoxLayout(); box.addLayout(showcase_bar)
+        self.team_sources = QWidget(); box.addWidget(self.team_sources)
+        showcase_bar = QHBoxLayout(self.team_sources); showcase_bar.setContentsMargins(0, 0, 0, 0)
         self.read_agents_button = self.button(showcase_bar, '读取角色展柜', self.read_showcase_agents)
         self.button(showcase_bar, '米游社登录', self.open_mys_login)
         self.read_mys_button = self.button(showcase_bar, '读取米游社养成', self.read_mys_roster)
@@ -225,10 +227,12 @@ class ManagerInterface(BaseInterface):
         self.team_library.currentRowChanged.connect(self.select_library_team)
         self.team_members = []
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
-        self.teams.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        library_bar.addWidget(self.teams, 1, Qt.AlignmentFlag.AlignTop)
-        self.team_score = BodyLabel(); self.team_score.setWordWrap(True); box.addWidget(self.team_score)
-        self.build_tabs = DetailPages(); box.addWidget(self.build_tabs)
+        self.team_workspace = QStackedWidget(); library_bar.addWidget(self.team_workspace, 1)
+        details = QWidget(); self.team_workspace.addWidget(details)
+        detail_box = QVBoxLayout(details); detail_box.setContentsMargins(0, 0, 0, 0)
+        detail_box.addWidget(self.teams)
+        self.team_score = BodyLabel(); self.team_score.setWordWrap(True); detail_box.addWidget(self.team_score)
+        self.build_tabs = DetailPages(); detail_box.addWidget(self.build_tabs)
         self.slots = self.grid(['号位','套装','主属性','等级','当前装备者','用途'])
         self.build_tabs.addTab(self.slots,'方案用盘')
         self.panel_stats = self.grid(['面板属性','目标类型','目标值','当前装备','所选方案','相比当前','距目标'])
@@ -236,7 +240,13 @@ class ManagerInterface(BaseInterface):
         self.panel_note = BodyLabel(); self.panel_note.setWordWrap(True); panel_box.addWidget(self.panel_note)
         panel_box.addWidget(self.panel_stats); self.build_tabs.addTab(panel,'面板对比')
         self.score_detail = PlainTextEdit(); self.score_detail.setReadOnly(True); self.build_tabs.addTab(self.score_detail, '计算详情')
-        self.equip_status = BodyLabel(); self.equip_status.setWordWrap(True); box.addWidget(self.equip_status)
+        self.equip_status = BodyLabel(); self.equip_status.setWordWrap(True); detail_box.addWidget(self.equip_status)
+        detail_box.addStretch(1)
+        self.team_editor_scroll = ScrollArea()
+        self.team_editor_scroll.setWidgetResizable(True)
+        self.team_editor_scroll.setFrameShape(ScrollArea.Shape.NoFrame)
+        self.team_editor_scroll.setWidget(self.native_team_editor)
+        self.team_workspace.addWidget(self.team_editor_scroll)
         self.teams.itemSelectionChanged.connect(self.show_build)
         scroll = ScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(ScrollArea.Shape.NoFrame)
         page = QWidget(); scroll.setWidget(page); box = QVBoxLayout(page); tabs.addTab(scroll,'运行设置')
@@ -734,6 +744,7 @@ class ManagerInterface(BaseInterface):
 
     def reload(self):
         self.team_views.setCurrentIndex(0)
+        self.close_native_team_editor()
         self.read_agents_button.setEnabled(self.root not in self.showcase_jobs)
         self.read_mys_button.setEnabled(self.root not in self.mys_roster_jobs)
         if self.editor_account is not None:
@@ -1209,7 +1220,7 @@ class ManagerInterface(BaseInterface):
         self.native_team_edit = token, [], canonical
         self.native_team_editor.present(token[2]['profiles'], [], choices, parties, [suggestion, *groups],
                                         canonical=canonical, ranks=ranks)
-        self.team_views.setCurrentWidget(self.native_team_editor)
+        self.open_native_team_editor()
 
     def edit_native_team(self):
         from .native_team import native_team_indices
@@ -1220,7 +1231,21 @@ class ManagerInterface(BaseInterface):
         self.native_team_edit = token, indices, canonical
         self.native_team_editor.present(profiles, indices, choices, parties, groups,
                                         canonical=canonical, ranks=ranks)
-        self.team_views.setCurrentWidget(self.native_team_editor)
+        self.open_native_team_editor()
+
+    def open_native_team_editor(self):
+        self.team_library.setEnabled(False)
+        self.team_actions.setEnabled(False)
+        self.team_sources.setEnabled(False)
+        self.team_workspace.setCurrentWidget(self.team_editor_scroll)
+        self.team_editor_scroll.verticalScrollBar().setValue(0)
+        self.native_team_editor.team_name.setFocus()
+
+    def close_native_team_editor(self):
+        self.team_workspace.setCurrentIndex(0)
+        self.team_library.setEnabled(bool(self.team_members))
+        self.team_actions.setEnabled(True)
+        self.team_sources.setEnabled(True)
 
     def save_native_team(self):
         token, indices, canonical = self.native_team_edit
@@ -1272,6 +1297,7 @@ class ManagerInterface(BaseInterface):
         field = token[2].get('fieldProfile', '')
         self.finish_edit(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field))
         self.team_views.setCurrentIndex(0)
+        self.close_native_team_editor()
         self.refresh_teams(selected)
 
     def squad_text(self, profile):
