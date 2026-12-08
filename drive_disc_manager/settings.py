@@ -207,6 +207,7 @@ class ManagerInterface(BaseInterface):
         self.equip_finished.connect(self.finish_equip, Qt.ConnectionType.QueuedConnection)
         showcase_bar = QHBoxLayout(); box.addLayout(showcase_bar)
         self.read_agents_button = self.button(showcase_bar, '读取角色展柜', self.read_showcase_agents)
+        self.button(showcase_bar, '米游社登录', self.open_mys_login)
         self.read_mys_button = self.button(showcase_bar, '读取米游社养成', self.read_mys_roster)
         self.showcase_status = BodyLabel(); self.showcase_status.setWordWrap(True)
         showcase_bar.addWidget(self.showcase_status, 1)
@@ -343,6 +344,16 @@ class ManagerInterface(BaseInterface):
                 return
             self.disc_comparison.present(self.root, self.agent_labels, self.set_names, self.cfg,
                                          self.report if not self.preview_stale else {})
+
+    def open_mys_login(self):
+        from .mys_login_dialog import MysLoginDialog
+
+        self.check_account(self.root)
+        if self.root in self.mys_roster_jobs:
+            raise ValueError('请等本次米游社养成读取结束')
+        dialog = MysLoginDialog(int(self.root.name), self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def read_mys_roster(self):
         from .maintenance import exclusive
