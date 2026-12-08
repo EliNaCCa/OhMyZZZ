@@ -13,7 +13,8 @@ from .store import digest
 # Equipment preferences that belong to one agent in one actual three-agent lineup.
 LINEUP_FIELDS = ('discSetPlans', 'teamSlotMains', 'windows', 'windowsEnabled', 'mainWindow')
 # Fields that make a profile a member of one native party; a member leaving the party loses all of them.
-PARTY_FIELDS = ('bangboo', 'nativeTeamId', 'nativeTeamName', 'nativeCandidates', 'nativeBangbooCandidates', 'nativeVariants')
+PARTY_FIELDS = ('bangboo', 'nativeTeamId', 'nativeTeamName', 'nativeSlot', 'nativeCandidates',
+                'nativeBangbooCandidates', 'nativeVariants')
 # Party-level fields: never copied from another party and never kept in an agent's saved preset.
 TEAM_FIELDS = ('name', 'simultaneous', 'squad', 'lineupId', 'encounter', 'nativeCreated', *PARTY_FIELDS)
 
@@ -42,6 +43,11 @@ def team_slots(profiles, canonical):
     if not (isinstance(saved, list) and len(saved) == len(profiles) and all(isinstance(slot, list) for slot in saved)):
         return list(profiles), [[name] for name in names]
     candidates = [[canonical(name) for name in slot if isinstance(name, str)] for slot in saved]
+    positions = [profile.get('nativeSlot') for profile in profiles]
+    if all(type(slot) is int for slot in positions) and set(positions) == set(range(len(profiles))):
+        ordered = sorted(zip(positions, profiles, names), key=lambda entry: entry[0])
+        return [profile for _, profile, _ in ordered], [
+            list(dict.fromkeys([*slot, name])) for slot, (_, _, name) in zip(candidates, ordered)]
     for order in permutations(range(len(profiles))):
         if all(names[i] in slot for i, slot in zip(order, candidates)):
             return [profiles[i] for i in order], candidates
@@ -220,7 +226,7 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
                  if name in member_names or not profile.get('nativeCreated'))
 
     current = {}
-    for name in member_names:
+    for slot, name in enumerate(member_names):
         old = original_by_agent.get(name)
         saved = stored.get(name)
         if old is not None:
@@ -249,6 +255,7 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
             profile.update(name=_unique_name(taken, team_name, name), nativeCreated=True)
             taken.add(profile['name'])
         profile.update(simultaneous=group, mindscape=member_ranks[name], nativeTeamId=team_id, nativeTeamName=team_name)
+        profile['nativeSlot'] = slot
         if bangboo:
             profile['bangboo'] = bangboo
         else:

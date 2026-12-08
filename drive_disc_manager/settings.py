@@ -214,8 +214,8 @@ class ManagerInterface(BaseInterface):
         self.showcase_status = BodyLabel(); self.showcase_status.setWordWrap(True)
         showcase_bar.addWidget(self.showcase_status, 1)
         self.team_library = QListWidget()
-        self.team_library.setMinimumWidth(200)
-        self.team_library.setMaximumWidth(300)
+        self.team_library.setMinimumWidth(430)
+        self.team_library.setSpacing(4)
         self.team_library.setAccessibleName('配队库')
         library_bar = QHBoxLayout(); box.addLayout(library_bar)
         library_column = QVBoxLayout(); library_bar.addLayout(library_column)
@@ -988,22 +988,32 @@ class ManagerInterface(BaseInterface):
             if encounter:
                 terms = [title+encounter[key] for key, title in (('weak', '弱点 · '), ('resist', '抗性 · '), ('buffRole', '环境增益 · ')) if encounter.get(key)]
                 self.teams.item(i,0).setToolTip('\n'.join([profile['name'], *terms]))
-        from .native_team import team_library, profile_agent
+        from .native_team import team_library, profile_agent, team_slots
+        from .team_card import TeamCard
+        from . import game_data
         from .roster import agent_id
         self.team_members = team_library(profiles, agent_id)
         if selected is None and 0 <= self.teams.currentRow() < len(profiles):
             selected = profiles[self.teams.currentRow()]['name']
         index = next((i for i, p in enumerate(profiles) if p['name'] == selected), 0)
         library_index = next((i for i, members in enumerate(self.team_members) if index in members), -1)
+        portraits = {agent_id(name): avatar['circle'] for avatar in game_data.avatars().values()
+                     for name in (avatar['name'], avatar['en'])}
         with QSignalBlocker(self.team_library):
             self.team_library.clear()
-            for members in self.team_members:
-                lead = profiles[members[0]]
+            for row, members in enumerate(self.team_members):
+                lineup, _ = team_slots([profiles[i] for i in members], agent_id)
+                lead = lineup[0]
                 title = lead.get('nativeTeamName') or (lead.get('simultaneous') if len(members) == 3 else lead['name'])
-                lineup = ' / '.join(profile_agent(profiles[i]) for i in members)
-                bangboo = lead.get('bangboo')
-                self.team_library.addItem(' · '.join(filter(None, (title, lineup, bangboo))))
-                self.team_library.item(self.team_library.count()-1).setToolTip(' · '.join(filter(None, (title, lineup, bangboo))))
+                agents = [profile_agent(p) for p in lineup]
+                images = [game_data.portrait(portraits.get(agent_id(name), '')) for name in agents]
+                card = TeamCard(title, agents, images, lead.get('bangboo', ''),
+                                lambda row=row: self.team_library.setCurrentRow(row),
+                                lambda slot, row=row: self.invoke(lambda: self.swap_card_slot(row, slot)))
+                self.team_library.addItem(' · '.join([title, *agents]))
+                item = self.team_library.item(row)
+                item.setSizeHint(card.sizeHint())
+                self.team_library.setItemWidget(item, card)
             self.team_library.setCurrentRow(library_index)
         self.team_library.setEnabled(bool(profiles))
         self.select_library_team(library_index, index)
@@ -1018,7 +1028,9 @@ class ManagerInterface(BaseInterface):
         self.teams.resizeColumnsToContents()
         self.teams.setFixedHeight(self.teams.horizontalHeader().height() +
                                   self.teams.verticalHeader().defaultSectionSize() * max(1, len(members)) + 4)
-        self.team_library.setFixedHeight(max(90, self.teams.height()))
+        self.team_library.setFixedHeight(230 if self.team_members else 90)
+        for i in range(self.team_library.count()):
+            self.team_library.itemWidget(self.team_library.item(i)).set_selected(i == library_index)
         self.show_build()
 
     def show_build(self):
@@ -1209,12 +1221,51 @@ class ManagerInterface(BaseInterface):
         self.team_views.setCurrentWidget(self.native_team_editor)
 
     def save_native_team(self):
+        token, indices, canonical = self.native_team_edit
+        self.save_team_values(token, indices, canonical, self.native_team_editor.values())
+
+    def swap_card_slot(self, row, slot):
+        from .native_team import profile_agent, team_slots
+
+        if self.equip_busy:
+            return
+        token = self.edit_token()
+        indices = self.team_members[row]
+        profiles = token[2]['profiles']
+        canonical, ranks, choices, _, _ = self.native_team_context(profiles)
+        lineup, candidates = team_slots([profiles[i] for i in indices], canonical)
+        lead = lineup[0]
+        members = []
+        for profile in lineup:
+            name = canonical(profile_agent(profile))
+            members.append(dict(agent=name, mindscape=profile.get('mindscape', ranks.get(name, 0))))
+        bangboo = lead.get('bangboo', '')
+        bangboos = lead.get('nativeBangbooCandidates', [])
+        if slot < 3:
+            active = members[slot]['agent']
+            occupied = {member['agent'] for i, member in enumerate(members) if i != slot}
+            options = list(dict.fromkeys([active, *candidates[slot], *(canonical(name) for name in choices)]))
+            options = [name for name in options if name and name not in occupied]
+            choice, ok = QInputDialog.getItem(self, '更换代理人', f'位置 {slot + 1}', options, 0, False)
+            if not ok or choice == active:
+                return
+            members[slot] = dict(agent=choice, mindscape=ranks.get(choice, 0))
+        else:
+            options = list(dict.fromkeys([bangboo, *bangboos, '']))
+            choice, ok = QInputDialog.getItem(self, '更换邦布', '选择候选或输入邦布名称', options, 0, True)
+            if not ok or choice.strip() == bangboo:
+                return
+            bangboo = choice.strip()
+        values = dict(name=lead.get('nativeTeamName', ''), simultaneous=lead['simultaneous'],
+                      members=members, candidates=candidates, bangboo=bangboo, bangbooCandidates=bangboos)
+        self.save_team_values(token, indices, canonical, values)
+
+    def save_team_values(self, token, indices, canonical, values):
         from .native_team import apply_native_team
         from .roster import scanner_agent_key
-        token, indices, canonical = self.native_team_edit
         wiki = read(wiki_path(), {})
         profiles, removed, selected = apply_native_team(
-            token[2]['profiles'], indices, self.native_team_editor.values(), canonical=canonical,
+            token[2]['profiles'], indices, values, canonical=canonical,
             agent_key=lambda name: scanner_agent_key(wiki, name))
         field = token[2].get('fieldProfile', '')
         self.finish_edit(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field))

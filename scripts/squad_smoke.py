@@ -180,6 +180,22 @@ def smoke(host, temp):
     assert [i for i in range(widget.teams.rowCount()) if not widget.teams.isRowHidden(i)] == [0]
     widget.team_library.setCurrentRow(2)
     assert [i for i in range(widget.teams.rowCount()) if not widget.teams.isRowHidden(i)] == [2, 3, 4]
+    def card():
+        return widget.team_library.itemWidget(widget.team_library.item(2))
+
+    before = config(account)
+    with patch.object(QInputDialog, 'getItem', return_value=('', False)):
+        card().slots[0].click()
+    assert config(account) == before
+    with patch.object(QInputDialog, 'getItem', return_value=('队友甲', True)):
+        card().slots[0].click()
+    assert card().slots[0].text() == '队友甲'
+    with patch.object(QInputDialog, 'getItem', return_value=('巴特勒', True)):
+        card().slots[3].click()
+    assert card().slots[3].text() == '巴特勒'
+    saved_team = [p for p in config(account)['profiles'] if p.get('nativeTeamId') == pruned[0]['nativeTeamId']]
+    assert len(saved_team) == 3 and all(p['bangboo'] == '巴特勒' for p in saved_team)
+    assert '队友甲' in saved_team[0]['nativeCandidates'][0]
 
     second_account = account.parent/'2'
     save(second_account/'config.json', dict(config(second_account), profiles=[team]))
