@@ -164,8 +164,16 @@ def build_fields(raw, note=None):
         if not name or '/' in name or prefix + 'sets4' in result:
             raise ValueError('Prydwen Builds 角色名缺失或重复 · '+name)
         for group, fields in groups.items():
-            result[prefix + group] = sorted({s.strip().replace(' ', '') for col in fields
-                for s in (record[col] or '').split(',') if s.strip()})
+            ranked = []
+            for col in sorted(fields, key=lambda name: int(name.rsplit('_', 1)[1])):
+                values = list(dict.fromkeys(s.strip().replace(' ', '')
+                                            for s in (record[col] or '').split(',') if s.strip()))
+                if values:
+                    ranked.append(values)
+            result[prefix + group] = [suit for values in ranked for suit in values]
+            # The numbered columns rank four- and two-piece sets independently;
+            # entries in one cell are tied, not an additional ranking.
+            result[prefix + group + '/ranks'] = ranked
         for slot in '456':
             raw_stats = (record['Disc '+slot] or '').strip()
             result[prefix+'slot'+slot] = [raw_stats] if raw_stats else []
@@ -178,6 +186,37 @@ def build_fields(raw, note=None):
     if not result:
         raise ValueError('Prydwen Builds 缺少角色记录')
     return result
+
+
+def with_set_rankings(fields, source_cells):
+    """Recover the build sheet's independent set rankings in older snapshots.
+
+    Current snapshots store these groups beside sets4/sets2. Older ones sorted
+    those two lists but retained the numbered source cells, which carry the same
+    ranking without guessing an order from the sorted values.
+    """
+    if not source_cells:
+        return fields
+    recovered = {}
+    for key, sources in source_cells.items():
+        parts = key.split('/')
+        if len(parts) != 3 or parts[0] != 'build' or parts[2] not in ('sets4', 'sets2'):
+            continue
+        rank_key = key + '/ranks'
+        if rank_key in fields:
+            continue
+        ranks = {}
+        for source in sources.values():
+            for _, heading, value in source.get('cells', ()):
+                match = re.fullmatch(r'(4pc|All 2pc)_([0-9]+)', heading.strip())
+                if not match or (parts[2] == 'sets4') != (match[1] == '4pc'):
+                    continue
+                values = [s.strip().replace(' ', '') for s in value.split(',') if s.strip()]
+                if values:
+                    ranks.setdefault(int(match[2]), []).extend(values)
+        if ranks:
+            recovered[rank_key] = [list(dict.fromkeys(ranks[rank])) for rank in sorted(ranks)]
+    return dict(fields, **recovered) if recovered else fields
 
 
 def sources():

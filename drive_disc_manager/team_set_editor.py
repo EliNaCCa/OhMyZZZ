@@ -154,7 +154,7 @@ class TeamSetEditor(QWidget):
         from .optimizer import STATS
         from .stat_reading import MAIN_STAT_NAMES
         from .subscriptions import SLOT_MAIN
-        from .team_sets import recommended_suits
+        from .team_sets import recommended_plan, recommended_suits
 
         self.clear()
         self.inherit = False
@@ -183,6 +183,11 @@ class TeamSetEditor(QWidget):
         else:
             primary = dict(four=self.canonical(request.get('required4Set')),
                            two=self.canonical(request.get('required2Set')), reserve=True)
+            if item.get('nativeCreated') and not any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets')):
+                recommendation = recommended_plan(item, fields, overrides, names)
+                if recommendation:
+                    primary = recommendation
+                    self.heading.setText(self.heading.text() + ' · 订阅推荐')
         self.primary = TeamSetRow(self, primary, primary=True)
         self.inherited_plan = None if plans else self.primary.value()
         self.primary.title.setText('主方案')

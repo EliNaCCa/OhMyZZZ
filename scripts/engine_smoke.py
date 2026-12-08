@@ -11,9 +11,66 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))     # the smokes' share
 import game_data_fixture
 from drive_disc_manager.engine import NAME, VERSION, managed
 from drive_disc_manager.optimizer import loopback_json, saved_targets, candidate_pool, select_candidate
+from drive_disc_manager.planner import plan
 from drive_disc_manager.service import preview
+from drive_disc_manager.subscriptions import build_fields, with_set_rankings
+from drive_disc_manager.team_sets import recommended_plan
 from drive_disc_manager.store import defaults, save
 from drive_disc_manager.allocation import assign_group
+
+
+def smoke_subscription_plans():
+    names = {'PolarMetal':'极地重金属', 'WoodpeckerElectro':'啄木鸟电音',
+             'PufferElectro':'河豚电音', 'SwingJazz':'摇摆爵士'}
+    header = 'Name,Disc 4,Disc 5,Disc 6,Substats,4pc_0,4pc_1,All 2pc_0,All 2pc_1\n'
+    fields = build_fields(header + 'Ellen Joe,,,,,Polar Metal,Woodpecker Electro,Puffer Electro,Swing Jazz\n')
+    item = dict(builds=['Ellen Joe'], guides=[])
+    expected = dict(four='PolarMetal', two='PufferElectro', reserve=True)
+    assert recommended_plan(item, fields, {}, names) == expected
+
+    # Four- and two-piece columns are independent rankings. Skip only an illegal
+    # equal-set pair; never treat equal column numbers as an upstream pairing.
+    conflict = build_fields(header + 'Ellen Joe,,,,,Puffer Electro,Polar Metal,Puffer Electro,Swing Jazz\n')
+    assert recommended_plan(item, conflict, {}, names) == dict(four='PufferElectro', two='SwingJazz', reserve=True)
+    tied = build_fields(header + 'Ellen Joe,,,,,"Polar Metal,Woodpecker Electro",,Puffer Electro,\n')
+    assert recommended_plan(item, tied, {}, names) is None
+    override = {'build/Ellen Joe/sets4':dict(mode='only', values=['Woodpecker Electro'])}
+    assert recommended_plan(item, fields, override, names) == dict(
+        four='WoodpeckerElectro', two='PufferElectro', reserve=True)
+    manual = dict(item, discSetPlans=[dict(four='SwingJazz', two='PolarMetal', reserve=False)])
+    assert recommended_plan(manual, fields, {}, names) == dict(four='SwingJazz', two='PolarMetal', reserve=True)
+    legacy = {'build/Ellen Joe/sets4':['PolarMetal', 'WoodpeckerElectro'],
+              'build/Ellen Joe/sets2':['PufferElectro', 'SwingJazz']}
+    assert recommended_plan(item, legacy, {}, names) is None
+    source_cells = {
+        'build/Ellen Joe/sets4':{'Prydwen Builds':{'cells':[['F2','4pc_0','Polar Metal'],
+                                                           ['G2','4pc_1','Woodpecker Electro']]}},
+        'build/Ellen Joe/sets2':{'Prydwen Builds':{'cells':[['H2','All 2pc_0','Puffer Electro'],
+                                                           ['I2','All 2pc_1','Swing Jazz']]}}}
+    assert recommended_plan(item, with_set_rankings(legacy, source_cells), {}, names) == expected
+
+    # The native profile inherits a copy at planning time. Its saved dictionary
+    # stays target-only, and the allocation sees an ordinary primary set plan.
+    profile = dict(name='默认队', nativeCreated=True, request=dict(characterName='Ellen Joe'))
+    discs = []
+    mains = [('hp',2200), ('atk',316), ('def',184), ('crit_',24), ('ice_dmg_',30), ('atk_',30)]
+    for slot, (main, value) in enumerate(mains, 1):
+        substats = [key for key in ('crit_dmg_', 'atk_', 'hp_', 'pen', 'anomProf') if key != main][:4]
+        discs.append(dict(id=str(slot), setKey='PolarMetal' if slot <= 4 else 'PufferElectro',
+                          slotKey=str(slot), level=15, rarity='S', mainStatKey=main, mainStatValue=value,
+                          substats=[dict(key=key, upgrades=upgrade)
+                                    for key, upgrade in zip(substats, (2,1,1,1))]))
+    inventory = dict(format='ZOD', version=1, dbVersion=2, characters=[], wengines=[], discs=discs,
+                     audit=dict(game_total=6, exported=6, delta=0))
+    cfg = dict(defaults(), includeOwned=False, reserve=0, trimRecommended=False, profiles=[profile])
+    seen = []
+    def candidates(_url, planned, pool, _current):
+        seen.append(planned)
+        return [dict(ids=[d['id'] for d in sorted(pool, key=lambda d:d['slot'])], outputScore=100, critRate=100)]
+    report = plan(inventory, cfg, dict(fields=fields), names, candidates)
+    assert not report['issues'] and seen[0]['discSetPlans'] == [expected]
+    assert 'discSetPlans' not in profile and 'discSetPlans' not in cfg['profiles'][0]
+    print('PASS independent subscription ranks supply an unpersisted native 4+2 default')
 
 
 def smoke_role_targets(endpoint, pieces):
@@ -81,6 +138,7 @@ def smoke_contested_shortlist(endpoint, pieces):
 
 
 def smoke(source):
+    smoke_subscription_plans()
     with TemporaryDirectory() as tmp:
         root = Path(tmp)/'1'
         game_data_fixture.install(root)          # the names the plan shows are the game's own data

@@ -4,11 +4,11 @@ from .optimizer import as_disc, candidate_pool, STATS
 from .allocation import assign_group, group_conflict, reusable_assignments
 from .drive_disc_manager_const import PLUGIN_VERSION
 from .store import digest, equipment_keys, fingerprint, inventory, is_pinned, pin_keys, roll_base
-from .subscriptions import effective, current_conflicts, matrix_keys, SLOT_MAIN
+from .subscriptions import effective, current_conflicts, matrix_keys, with_set_rankings, SLOT_MAIN
 from .reserve_policy import assess_growth, plan_reserves
 from .roster import compile_roster, explain, parse_main, preview_bindings, roster_catalog, scanner_agent_key
 from .stat_reading import MAIN_STAT_NAMES, checked_values
-from .team_sets import reserve_targets
+from .team_sets import reserve_targets, with_recommended_plans
 
 
 def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, matrix, local_matrix):
@@ -95,10 +95,12 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     # Live actions and marker history still use the raw scanner fingerprint.
     optimizer_names = {d['setKey']:names[set_key(d)] for d in ds if set_key(d) in names}
     base = roll_base(z)
-    fields = rules.get('fields',{})
+    fields = with_set_rankings(rules.get('fields', {}), rules.get('sourceCells', {}))
     matrix, local_matrix = matrix_keys(fields), matrix_keys(cfg['overrides'])
     catalog = roster_catalog(z, fields, cfg, wiki or {}, known_owned)
-    reserve_profiles = cfg['profiles'] if reserve_profiles is None else reserve_profiles
+    profiles = with_recommended_plans(cfg['profiles'], catalog, fields, cfg['overrides'], names, wiki or {})
+    reserve_profiles = profiles if reserve_profiles is None else with_recommended_plans(
+        reserve_profiles, catalog, fields, cfg['overrides'], names, wiki or {})
     targets = reserve_targets(reserve_profiles, catalog, names, wiki or {})
     if targets:
         catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
@@ -121,7 +123,6 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
                     for agent in (wiki or {}).get('character', {}).values() if agent.get('CHS')}
     by_piece = {}
     inputs = {}
-    profiles = cfg['profiles']
     pending_groups = defaultdict(list)
     for profile in profiles:
         if profile.get('nativeCreated') and profile.get('needsTarget') and profile.get('simultaneous'):

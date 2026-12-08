@@ -41,24 +41,124 @@ def recommended_suits(item, fields, overrides, names):
     return four, two
 
 
-def reserve_targets(profiles, catalog, names, wiki):
+def recommended_plan(item, fields, overrides, names):
+    """Return the manual primary plan or one unambiguous subscription default.
+
+    Prydwen's numbered columns rank the four- and two-piece sets independently.
+    Prefer the best ranked legal four-piece set, then its best ranked legal
+    two-piece partner. Tied cells never acquire an invented order: if more than
+    one pair wins, there is no default. An old snapshot without source cells can
+    still supply a default when its effective values identify exactly one pair.
+    """
+    reverse = equipment_keys(names)
+
+    def canonical(value):
+        return equipment_key(value, names, reverse)
+
+    plans = item.get('discSetPlans') or ()
+    if plans:
+        primary = plans[0]
+        four, two = (canonical(primary.get(key, '')) for key in ('four', 'two'))
+        if not four or not two or four == two:
+            return None
+        return dict(four=four, two=two, reserve=True)
+
+    def ranked_choices(actor, group):
+        field = f'build/{actor}/{group}'
+        selected = {canonical(value) for value in effective(fields.get(field), overrides.get(field)) or ()
+                    if value != UNKNOWN}
+        selected.discard('')
+        ranks = fields.get(field + '/ranks')
+        if ranks is None:
+            return [[next(iter(selected))]] if len(selected) == 1 else None
+        choices = []
+        for values in ranks:
+            tied = []
+            for value in values:
+                if value == UNKNOWN:
+                    continue
+                key = canonical(value)
+                if key in selected and key not in tied:
+                    tied.append(key)
+            if tied:
+                choices.append(tied)
+        # Local additions have no source rank. A sole effective value is still
+        # unambiguous; otherwise ranked source values remain the only defaults.
+        if not choices and len(selected) == 1:
+            choices = [[next(iter(selected))]]
+        return choices
+
+    recommendations = {}
+    for actor in item.get('builds', ()):
+        fours = ranked_choices(actor, 'sets4')
+        twos = ranked_choices(actor, 'sets2')
+        if not fours or not twos:
+            continue
+        chosen = None
+        for four_group in fours:
+            legal = False
+            for two_group in twos:
+                pairs = [(four, two) for four in four_group for two in two_group if four != two]
+                if not pairs:
+                    continue
+                legal = True
+                if len(pairs) == 1:
+                    chosen = pairs[0]
+                break
+            if legal:
+                break
+        if chosen:
+            four, two = chosen
+            recommendations[four, two] = dict(four=four, two=two, reserve=True)
+    return next(iter(recommendations.values())) if len(recommendations) == 1 else None
+
+
+def _catalog_actors(catalog, wiki):
     from .roster import agent_id, scanner_agent_key
 
     actors = {}
     for item in catalog:
         for name in (item['label'], item['name'], item['key']):
-            actors[agent_id(name)] = item['key']
+            actors[agent_id(name)] = item
             scanner = scanner_agent_key(wiki, name)
             if scanner:
-                actors[agent_id(scanner)] = item['key']
+                actors[agent_id(scanner)] = item
+    return actors
+
+
+def with_recommended_plans(profiles, catalog, fields, overrides, names, wiki):
+    """Copy native profiles that need a runtime default; never persist it."""
+    actors = _catalog_actors(catalog, wiki)
+    from .roster import agent_id
+    result = []
+    for profile in profiles:
+        request = profile.get('request') or {}
+        explicit_target = any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets'))
+        if not profile.get('nativeCreated') or profile.get('discSetPlans') or explicit_target:
+            result.append(profile)
+            continue
+        item = (actors.get(agent_id(request.get('characterName', '')))
+                or actors.get(agent_id(profile.get('agentKey', ''))))
+        if item is None:
+            result.append(profile)
+            continue
+        candidate = dict(profile, builds=item.get('builds', ()), guides=item.get('guides', ()))
+        plan = recommended_plan(candidate, fields, overrides, names)
+        result.append(dict(profile, discSetPlans=[plan]) if plan else profile)
+    return result
+
+
+def reserve_targets(profiles, catalog, names, wiki):
     targets = {}
+    actors = _catalog_actors(catalog, wiki)
+    from .roster import agent_id
     for profile in profiles:
         if not profile.get('enabled', True) or not profile.get('discSetPlans'):
             continue
         actor = profile['request'].get('characterName', '')
-        key = actors.get(agent_id(actor)) or actors.get(agent_id(profile.get('agentKey', '')))
-        if key:
-            targets.setdefault(key, set()).update(reserve_suits(profile, names))
+        item = actors.get(agent_id(actor)) or actors.get(agent_id(profile.get('agentKey', '')))
+        if item:
+            targets.setdefault(item['key'], set()).update(reserve_suits(profile, names))
     return targets
 
 

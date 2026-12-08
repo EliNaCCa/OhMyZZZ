@@ -5,7 +5,7 @@ from threading import Thread
 from PySide6.QtCore import Signal, Qt, QSignalBlocker, QTimer
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QWidget,
-    QTableWidgetItem,QFileDialog,QInputDialog,QMessageBox,QAbstractItemView,QStackedWidget)
+    QTableWidgetItem,QFileDialog,QInputDialog,QMessageBox,QAbstractItemView,QStackedWidget,QListWidget)
 from .store import account_folder, read,save,config,import_inventory,digest,equipment_names,equipment_keys,snapshot_path,preview_path
 from .store import is_pinned, known_agents, toggle_pin
 from .service import daily_preview_inventory, preview
@@ -213,9 +213,19 @@ class ManagerInterface(BaseInterface):
         self.read_mys_button = self.button(showcase_bar, '读取米游社养成', self.read_mys_roster)
         self.showcase_status = BodyLabel(); self.showcase_status.setWordWrap(True)
         showcase_bar.addWidget(self.showcase_status, 1)
+        self.team_library = QListWidget()
+        self.team_library.setMinimumWidth(200)
+        self.team_library.setMaximumWidth(300)
+        self.team_library.setAccessibleName('配队库')
+        library_bar = QHBoxLayout(); box.addLayout(library_bar)
+        library_column = QVBoxLayout(); library_bar.addLayout(library_column)
+        library_column.addWidget(StrongBodyLabel('配队库'))
+        library_column.addWidget(self.team_library)
+        self.team_library.currentRowChanged.connect(self.select_library_team)
+        self.team_members = []
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
         self.teams.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        box.addWidget(self.teams)
+        library_bar.addWidget(self.teams, 1, Qt.AlignmentFlag.AlignTop)
         self.team_score = BodyLabel(); self.team_score.setWordWrap(True); box.addWidget(self.team_score)
         self.build_tabs = DetailPages(); box.addWidget(self.build_tabs)
         self.slots = self.grid(['号位','套装','主属性','等级','当前装备者','用途'])
@@ -837,7 +847,7 @@ class ManagerInterface(BaseInterface):
         self.game_data_note.setToolTip('游戏数据下载于 '+game_data.when() if game_data.when() else '')
         self.coverage = {tuple(group[k] for k in SELECTORS):group for group in self.report.get('reserveCoverage',[])}
         conflicts=self.conflicts=current_conflicts(self.rules,self.cfg['overrides']); fields=self.rules.get('fields',{})
-        self.keys=sorted((set(fields)|set(self.cfg['overrides']))-{k for k in fields if k.endswith('/known')},key=lambda k:(k not in conflicts,k))
+        self.keys=sorted((set(fields)|set(self.cfg['overrides']))-{k for k in fields if k.endswith(('/known', '/ranks'))},key=lambda k:(k not in conflicts,k))
         self.set_names = equipment_names(wiki) | self.cfg.get('aliases', {})
         self.inventory_filter.present(self.rows, self.set_names, self.root, self.fill)
         for index, row in enumerate(self.rows):
@@ -978,12 +988,37 @@ class ManagerInterface(BaseInterface):
             if encounter:
                 terms = [title+encounter[key] for key, title in (('weak', '弱点 · '), ('resist', '抗性 · '), ('buffRole', '环境增益 · ')) if encounter.get(key)]
                 self.teams.item(i,0).setToolTip('\n'.join([profile['name'], *terms]))
+        from .native_team import team_library, profile_agent
+        from .roster import agent_id
+        self.team_members = team_library(profiles, agent_id)
+        if selected is None and 0 <= self.teams.currentRow() < len(profiles):
+            selected = profiles[self.teams.currentRow()]['name']
+        index = next((i for i, p in enumerate(profiles) if p['name'] == selected), 0)
+        library_index = next((i for i, members in enumerate(self.team_members) if index in members), -1)
+        with QSignalBlocker(self.team_library):
+            self.team_library.clear()
+            for members in self.team_members:
+                lead = profiles[members[0]]
+                title = lead.get('nativeTeamName') or (lead.get('simultaneous') if len(members) == 3 else lead['name'])
+                lineup = ' / '.join(profile_agent(profiles[i]) for i in members)
+                bangboo = lead.get('bangboo')
+                self.team_library.addItem(' · '.join(filter(None, (title, lineup, bangboo))))
+                self.team_library.item(self.team_library.count()-1).setToolTip(' · '.join(filter(None, (title, lineup, bangboo))))
+            self.team_library.setCurrentRow(library_index)
+        self.team_library.setEnabled(bool(profiles))
+        self.select_library_team(library_index, index)
+
+    def select_library_team(self, library_index, selected=None):
+        members = self.team_members[library_index] if 0 <= library_index < len(self.team_members) else []
+        with QSignalBlocker(self.teams):
+            for i in range(self.teams.rowCount()):
+                self.teams.setRowHidden(i, i not in members)
+            if members:
+                self.teams.selectRow(selected if selected in members else members[0])
         self.teams.resizeColumnsToContents()
-        visible_rows = min(4, max(1, len(profiles)))
-        self.teams.setFixedHeight(self.teams.horizontalHeader().height() + self.teams.verticalHeader().defaultSectionSize() * visible_rows + 4)
-        if profiles:
-            index = next((i for i,p in enumerate(profiles) if p['name']==selected),0)
-            self.teams.selectRow(index)
+        self.teams.setFixedHeight(self.teams.horizontalHeader().height() +
+                                  self.teams.verticalHeader().defaultSectionSize() * max(1, len(members)) + 4)
+        self.team_library.setFixedHeight(max(90, self.teams.height()))
         self.show_build()
 
     def show_build(self):
@@ -991,7 +1026,9 @@ class ManagerInterface(BaseInterface):
         profiles = self.cfg['profiles']
         selected = profiles[index] if 0 <= index < len(profiles) else {}
         self.profile_menu.setEnabled(bool(selected) and not self.equip_busy)
-        self.edit_team_button.setEnabled(bool(selected) and bool(selected.get('simultaneous')) and not self.equip_busy)
+        library_index = self.team_library.currentRow()
+        whole_team = 0 <= library_index < len(self.team_members) and len(self.team_members[library_index]) == 3
+        self.edit_team_button.setEnabled(whole_team and not self.equip_busy)
         self.team_equipment_button.setEnabled(bool(selected) and not self.equip_busy)
         self.window_action.setEnabled(bool(selected) and not selected.get('needsTarget'))
         self.refresh_target_button.setText('选择配装目标' if selected.get('needsTarget') else '同步角色目标')
@@ -1239,7 +1276,9 @@ class ManagerInterface(BaseInterface):
                 or actors.get(agent_id(profile['request'].get('characterName', ''))) or {})
         item = dict(profile, builds=item.get('builds', ()), guides=item.get('guides', ()))
         self.team_set_edit = token, index
-        self.team_set_editor.present(item, self.rules.get('fields', {}), token[2].get('overrides', {}), self.set_names)
+        from .subscriptions import with_set_rankings
+        fields = with_set_rankings(self.rules.get('fields', {}), self.rules.get('sourceCells', {}))
+        self.team_set_editor.present(item, fields, token[2].get('overrides', {}), self.set_names)
         self.team_views.setCurrentWidget(self.team_set_editor)
 
     def save_team_sets(self):
@@ -1308,8 +1347,10 @@ class ManagerInterface(BaseInterface):
                 raise ValueError('请输入尚未使用的方案名称')
             if duplicate:
                 profiles.insert(index+1, dict(deepcopy(profile), name=name, simultaneous=''))
-                profiles[index+1].pop('lineupId', None)
-                profiles[index+1].pop('encounter', None)
+                from .native_team import TEAM_FIELDS
+                for field in TEAM_FIELDS:
+                    if field not in ('name', 'simultaneous', 'squad'):
+                        profiles[index+1].pop(field, None)
             else:
                 profiles[index] = dict(profile, name=name)
                 if cfg['fieldProfile'] == old:

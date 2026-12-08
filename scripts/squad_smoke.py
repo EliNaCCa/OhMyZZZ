@@ -91,6 +91,7 @@ def smoke(host, temp):
     assert [actor.currentText() for actor in native.actors] == ['配装角色', '队友甲', '队友乙']
     native.group.setText('日常一队')
     native.bangboo.setText('巴特勒')
+    native.set_bangboo_candidates(['巴特勒', '艾米莉安'])
     native.findChild(PrimaryPushButton).click()
     created_cfg = config(account)
     imported = created_cfg['profiles'][:2]
@@ -168,11 +169,17 @@ def smoke(host, temp):
     assert next(p for p in config(account)['profiles'] if p['request']['characterName'] == '新队友')['name'] == '日常一队 · 新队友'
     widget.teams.selectRow(team_names().index(lead_name))
     widget.edit_team_button.click()
-    native.candidates[2].setCurrentRow(0)
-    native.candidate_remove[2].click()
+    native.set_candidates(2, ['新队友'])
     native.findChild(PrimaryPushButton).click()
     pruned = [p for p in config(account)['profiles'] if p.get('simultaneous') == '日常一队']
     assert all(p['nativeCandidates'][2] == ['新队友'] and 'nativeVariants' not in p for p in pruned)
+    assert len({p['nativeTeamId'] for p in pruned}) == 1
+    assert all(set(p['nativeBangbooCandidates']) == {'巴特勒', '艾米莉安'} for p in pruned)
+    assert [len(members) for members in widget.team_members] == [1, 1, 3]
+    widget.team_library.setCurrentRow(0)
+    assert [i for i in range(widget.teams.rowCount()) if not widget.teams.isRowHidden(i)] == [0]
+    widget.team_library.setCurrentRow(2)
+    assert [i for i in range(widget.teams.rowCount()) if not widget.teams.isRowHidden(i)] == [2, 3, 4]
 
     second_account = account.parent/'2'
     save(second_account/'config.json', dict(config(second_account), profiles=[team]))
