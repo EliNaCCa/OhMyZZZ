@@ -261,10 +261,22 @@ with TemporaryDirectory() as tmp:
         assert batch['beforeCounts'] == {fingerprint(d):1 for d in bag.values()}
         assert batch['beforeUids'] == {k:uid_item(d) for k,d in bag.items()} and len(batch['upgradeMoves'])==3
         last = read(root/RECEIPT); upgrade.finalize(root, last, last['after'])
-        from drive_disc_manager.trial_history import latest_trials
+        from drive_disc_manager.trial_history import latest_trials, verified_trials
         history = latest_trials(root)
         assert [(step['before'], step['level']) for step in history] == [(0,3), (0,3), (3,6)]
         assert [step['change'] for step in history] == ['新增暴击伤害 4.8%', '新增暴击率 2.4%', '暴击伤害 4.8% → 9.6%']
+        evidence = verified_trials(root)
+        assert [step['uid'] for step in evidence] == ['1', '2', '1']
+        assert [step['beforeFingerprint'] for step in evidence] == [fingerprint(one), fingerprint(two), fingerprint(evidence[0]['after'])]
+        assert [(step['after']['level'], step['marked']) for step in evidence] == [(3,False), (3,False), (6,False)]
+        # Old summaries remain readable but cannot be used to rebase inventory. A current
+        # verified receipt replaces its archived copy without duplicating its evidence.
+        archive = root/'upgrade-runs'/f"{last['runStartedNs']}.json"
+        legacy = dict(history[0]); legacy.pop('evidence')
+        save(archive, [legacy, *history[1:]])
+        overlaid = latest_trials(root)
+        assert 'evidence' not in overlaid[0] and overlaid[-1] == history[-1]
+        assert verified_trials(root) == evidence[1:]
         assert '暴击伤害 4.8% → 9.6%' in last['note']
         assert read(root/'dismantle-preview.json') == batch
     print('PASS two trials, updated spare floors, three-tier budget, hand lock and replayable UID ledger')
