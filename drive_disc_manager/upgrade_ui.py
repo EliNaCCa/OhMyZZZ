@@ -179,10 +179,15 @@ class UpgradeUI:
         self.expected_values = before['observedValues']
         self.title = self.expected_set + '[' + str(before['slotKey']) + ']'
         self.click((1580 + button[0], 800 + button[1]))
-        shot = self.frame()
-        words = tokens(self.ocr, shot)
-        if not one(words, {self.title}) or not self.is_detail(words):
-            raise ValueError('没读到这张盘的详情')
+        end = monotonic() + 6
+        while True:
+            shot = self.frame()
+            words = tokens(self.ocr, shot)
+            if one(words, {self.title}) and self.is_detail(words):
+                break
+            if monotonic() >= end:
+                raise ValueError('没读到这张盘的详情')
+            sleep(.2)
         # Current CN client: the green double chevron next to the level opens the material picker.
         roi = shot[207:244,1391:1455].astype('int16')
         if ((roi[:,:,1]>100) & (roi[:,:,1]>roi[:,:,2]+40)).sum() < 55:
