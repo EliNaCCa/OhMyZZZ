@@ -153,9 +153,8 @@ class SlotTile(QAbstractButton):
         self.update()
 
     def face_rect(self):
-        height = self.height() - self.LABEL - 4
-        width = min(self.width() - 4, 120)
-        return QRectF((self.width() - width) / 2, 2, width, height)
+        side = min(self.width(), self.height() - self.LABEL) - 4
+        return QRectF((self.width() - side) / 2, 2, side, side)
 
     def paintEvent(self, _event):
         painter = QPainter(self)

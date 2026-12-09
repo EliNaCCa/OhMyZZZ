@@ -1260,11 +1260,11 @@ class ManagerInterface(BaseInterface):
             if isinstance(party, (list, tuple)):
                 choices.extend(party)
         groups = list(dict.fromkeys(p.get('simultaneous') for p in profiles if p.get('simultaneous')))
-        return canonical, ranks, choices, parties, groups
+        return canonical, ranks, choices, parties, groups, frozenset(pool)
 
     def new_native_team(self, slot):
         token = self.edit_token()
-        canonical, ranks, choices, parties, groups = self.native_team_context(token[2]['profiles'])
+        canonical, ranks, choices, parties, groups, owned = self.native_team_context(token[2]['profiles'])
         suggestion = '我的配队'
         serial = 2
         while suggestion in groups:
@@ -1273,7 +1273,7 @@ class ManagerInterface(BaseInterface):
         values = dict(name=suggestion, simultaneous=suggestion,
                       members=[dict(agent='', mindscape=0) for _ in range(3)], candidates=[[], [], []],
                       bangboo='', bangbooCandidates=[])
-        self.open_team_draft(len(self.team_members), token, [], canonical, ranks, choices, values, parties)
+        self.open_team_draft(len(self.team_members), token, [], canonical, ranks, choices, values, parties, owned)
         self.swap_card_slot(len(self.team_members), slot)
 
     def edit_native_team(self):
@@ -1287,7 +1287,7 @@ class ManagerInterface(BaseInterface):
         token = self.edit_token()
         indices = self.team_members[row]
         profiles = token[2]['profiles']
-        canonical, ranks, choices, _, _ = self.native_team_context(profiles)
+        canonical, ranks, choices, _, _, owned = self.native_team_context(profiles)
         lineup, candidates = team_slots([profiles[i] for i in indices], canonical)
         lead = lineup[0]
         group = lead.get('simultaneous') or lead['name']
@@ -1301,13 +1301,13 @@ class ManagerInterface(BaseInterface):
         values = dict(name=lead.get('nativeTeamName') or group, simultaneous=group,
                       members=members, candidates=candidates, bangboo=lead.get('bangboo', ''),
                       bangbooCandidates=lead.get('nativeBangbooCandidates', []))
-        self.open_team_draft(row, token, indices, canonical, ranks, choices, values, ())
+        self.open_team_draft(row, token, indices, canonical, ranks, choices, values, (), owned)
 
-    def open_team_draft(self, row, token, indices, canonical, ranks, choices, values, parties):
+    def open_team_draft(self, row, token, indices, canonical, ranks, choices, values, parties, owned):
         if self.team_draft is not None or self.equip_busy:
             return
         self.team_draft = dict(row=row, token=token, indices=indices, canonical=canonical, ranks=ranks,
-                               choices=choices, values=values)
+                               choices=choices, values=values, owned=owned)
         self.team_draft_name.setText(values['name'])
         self.team_draft_group.setText(values['simultaneous'])
         with QSignalBlocker(self.team_draft_preset):
@@ -1386,7 +1386,8 @@ class ManagerInterface(BaseInterface):
             self.render_team_cards(row)
             return True
 
-        self.team_library.open_picker(row, slot, options, selected, active, apply, allow_text=slot == 3)
+        self.team_library.open_picker(row, slot, options, selected, active, apply,
+                                      allow_text=slot == 3, owned=draft['owned'])
 
     def save_team_values(self, token, indices, canonical, values):
         from .native_team import apply_native_team

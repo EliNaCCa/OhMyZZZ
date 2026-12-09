@@ -93,6 +93,16 @@ def smoke(host, temp):
     assert widget.team_library.editing == (len(widget.team_members), 1)
     assert widget.team_library.new_card is None
     picker = widget.team_library.picker
+    picker.tiles['未拥有'].check.setChecked(True)
+    picker.owned_only.setChecked(True)
+    assert picker.tiles['队友甲'].isVisible() and not picker.tiles['未拥有'].isVisible()
+    assert '未拥有' in picker.result()[1]
+    picker.search.setText('未拥有')
+    assert picker.empty.isVisible()
+    picker.owned_only.setChecked(False)
+    assert picker.tiles['未拥有'].isVisible() and not picker.empty.isVisible()
+    picker.search.clear()
+    gaps = []
     for width in (1140, 820, 1140):
         widget.resize(width, 786)
         app.processEvents()
@@ -101,9 +111,12 @@ def smoke(host, temp):
         visible = [tile for tile in picker.tiles.values() if tile.isVisible()]
         assert visible and all(tile.geometry().right() < viewport.width() for tile in visible)
         assert picker.scroll.horizontalScrollBar().maximum() == 0
+        gaps.append(picker.flow.horizontalSpacing())
+    assert gaps[0] == gaps[2] and gaps[0] != gaps[1], gaps
     widget.team_draft_cancel.click()
     widget.team_library.new_card.slots[3].click()
     assert widget.team_library.editing == (len(widget.team_members), 3) and picker.allow_text
+    assert not picker.owned_only.isVisible()
     assert widget.team_draft_bar.isVisible() and widget.team_library.isVisible()
     widget.team_draft_cancel.click()
     assert not widget.team_draft_bar.isVisible() and widget.team_library.isVisible()

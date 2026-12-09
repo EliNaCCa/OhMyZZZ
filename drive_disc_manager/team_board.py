@@ -21,7 +21,7 @@ def transparent(scroll, content, name):
 
 
 class FaceButton(QAbstractButton):
-    """A round portrait; clicking it makes this option the fielded member."""
+    """Click the square portrait to field this member."""
     SIZE = 82
 
     def __init__(self, name, image, parent=None):
@@ -52,7 +52,7 @@ class FaceButton(QAbstractButton):
         accent = themeColor()
         rect = QRectF(self.rect()).adjusted(4, 4, -4, -4)
         clip = QPainterPath()
-        clip.addEllipse(rect)
+        clip.addRoundedRect(rect, 6, 6)
         painter.save()
         painter.setClipPath(clip)
         draw_face(painter, rect, self.name, self.image)
@@ -62,10 +62,10 @@ class FaceButton(QAbstractButton):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         if self.active or self.chosen:
             painter.setPen(QPen(accent, 3 if self.active else 1.5))
-            painter.drawEllipse(rect.adjusted(-1, -1, 1, 1))
+            painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 7, 7)
         if self.hasFocus():
             painter.setPen(QPen(accent, 1.2, Qt.PenStyle.DotLine))
-            painter.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 8, 8)
         if self.active:
             font = QFont(self.font())
             font.setPixelSize(10)
@@ -125,6 +125,7 @@ class TeamPicker(SimpleCardWidget):
         super().__init__(parent)
         self.cancel = cancel
         self.allow_text = False
+        self.owned = frozenset()
         self.names = []
         self.checked = []
         self.active = ''
@@ -145,6 +146,9 @@ class TeamPicker(SimpleCardWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         box.addWidget(self.search)
+        self.owned_only = CheckBox('筛选已有代理人')
+        self.owned_only.toggled.connect(self.reflow)
+        box.addWidget(self.owned_only)
         self.entry_row = QWidget()
         entry = QHBoxLayout(self.entry_row)
         entry.setContentsMargins(0, 0, 0, 0)
@@ -168,13 +172,16 @@ class TeamPicker(SimpleCardWidget):
         self.flow = QGridLayout(self.options)
         self.flow.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
         self.flow.setContentsMargins(0, 0, 0, 0)
-        self.flow.setHorizontalSpacing(4)
+        self.flow.setHorizontalSpacing(8)
         self.flow.setVerticalSpacing(6)
         self.flow.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         transparent(self.scroll, self.options, 'teamPickerOptions')
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.viewport().installEventFilter(self)
         box.addWidget(self.scroll, 1)
+        self.empty = BodyLabel('没有符合条件的候选')
+        self.empty.hide()
+        box.addWidget(self.empty)
         self.status = BodyLabel()
         self.status.setWordWrap(True)
         box.addWidget(self.status)
@@ -188,9 +195,11 @@ class TeamPicker(SimpleCardWidget):
         bar.addStretch(1)
         box.addLayout(bar)
 
-    def load(self, heading, options, selected, active, allow_text):
+    def load(self, heading, options, selected, active, allow_text, owned):
         self.heading.setText(heading)
         self.allow_text = allow_text
+        self.owned = owned
+        self.owned_only.setVisible(not allow_text)
         self.hint.setText(f'勾选最多 {SLOT_LIMIT} 位候选，点头像选定出场成员。' +
                           ('也可以输入名称添加，或不设出场。' if allow_text else ''))
         images = {}
@@ -228,18 +237,25 @@ class TeamPicker(SimpleCardWidget):
 
     def filter(self, text):
         terms = text.casefold().split()
-        gap = self.flow.horizontalSpacing()
-        columns = max(1, (self.scroll.viewport().width() + gap) // (OptionTile.WIDTH + gap))
+        gap = 8
+        width = self.scroll.viewport().width() - 12
+        columns = max(1, (width + gap) // (OptionTile.WIDTH + gap))
+        if columns > 1:
+            gap = (width - columns * OptionTile.WIDTH) // (columns - 1)
+        self.flow.setHorizontalSpacing(gap)
+        self.flow.setVerticalSpacing(min(gap, 16))
+        owned_only = not self.allow_text and self.owned_only.isChecked()
         index = 0
         for name, tile in self.tiles.items():
             self.flow.removeWidget(tile)
-            visible = all(term in name.casefold() for term in terms)
+            visible = (not owned_only or name in self.owned) and all(term in name.casefold() for term in terms)
             tile.setVisible(visible)
             if visible:
                 self.flow.addWidget(tile, index // columns, index % columns)
                 index += 1
         self.flow.invalidate()
         self.options.setMinimumHeight(self.flow.sizeHint().height())
+        self.empty.setVisible(index == 0)
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.Resize and watched is self.scroll.viewport():
@@ -374,7 +390,7 @@ class TeamBoard(QWidget):
             card.set_selected(index == self.selected)
         self.reveal()
 
-    def open_picker(self, row, slot, options, selected, active, accept, allow_text=False):
+    def open_picker(self, row, slot, options, selected, active, accept, *, allow_text=False, owned=frozenset()):
         """Choose members for `slot` of card `row` from `options` ((name, image) pairs), starting from the
         `selected` candidates and the `active` one. Apply calls accept(active, selected) — selected has active
         first — and closes the chooser when it returns true. Without `allow_text` an active member is required;
@@ -390,7 +406,7 @@ class TeamBoard(QWidget):
         self.box.removeWidget(self.picker)
         self.box.insertWidget(1 if column == 0 else 0, self.picker, 1)
         title = self.cards[row].title.text()
-        self.picker.load(f"{SLOT_ACTIONS[slot]}{' · ' + title if title else ''}", options, selected, active, allow_text)
+        self.picker.load(f"{SLOT_ACTIONS[slot]}{' · ' + title if title else ''}", options, selected, active, allow_text, owned)
         self.picker.show()
         self.arrange()
         self.reveal()
