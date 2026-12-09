@@ -1024,7 +1024,7 @@ class ManagerInterface(BaseInterface):
         from .team_core import agent_traits, lineup_status
         from .subscriptions import with_set_rankings
         from .team_sets import _catalog_actors, primary_set_plan
-        from .suit_effects import selected_effects
+        from .suit_effects import selected_effects, suit_icon
 
         portrait = self.team_portraits()
         traits = agent_traits(cached_roster(self.root))
@@ -1065,11 +1065,12 @@ class ManagerInterface(BaseInterface):
             item = dict(profile, builds=actor.get('builds', ()), guides=actor.get('guides', ()))
             plan, source = primary_set_plan(item, fields, overrides, names)
             if not plan:
-                return '', '尚未选定主选套装'
+                return (), '尚未选定主选套装'
             four, two = plan['four'], plan['two']
-            label = '\n'.join(f'{count}件 · {names.get(key, key)}' for count, key in ((4, four), (2, two)) if key)
+            icons = [(count, names.get(key, key), suit_icon(key))
+                     for count, key in ((4, four), (2, two)) if key]
             origins = {'lineup': '阵容主方案', 'target': '配装目标', 'subscription': '订阅默认'}
-            return label, f'{origins[source]}\n{selected_effects(four, two, names)}'.strip()
+            return icons, f'{origins[source]}\n{selected_effects(four, two, names)}'.strip()
         for members in self.team_members:
             lineup, candidates = team_slots([profiles[i] for i in members], lambda name: game_data.agent_name_of(agent_id(name)) or name)
             lead = lineup[0]

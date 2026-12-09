@@ -233,9 +233,13 @@ def smoke(host, temp):
     with patch.object(widget.team_set_editor.primary, 'value', return_value=lineup_plans[0]):
         widget.team_set_editor.saved.emit()
     assert lead_plans() == lineup_plans
-    summary = next(button for button in board.cards[row].findChildren(QAbstractButton)
-                   if button.accessibleName().startswith('配装角色的主选套装'))
-    assert '4件' in summary.text() and '2件' in summary.text()
+    summaries = [button for button in board.cards[row].findChildren(QAbstractButton)
+                 if button.accessibleName().startswith('配装角色的主选套装')]
+    from drive_disc_manager.suit_effects import suit_icon
+    assert [button.caption.split()[0] for button in summaries] == ['4', '2']
+    assert all(not button.icon().pixmap(17, 17).isNull() for button in summaries)
+    assert all(suit_icon(key) for key in ('SwingJazz', 'WoodpeckerElectro'))
+    summary = summaries[0]
     assert '四件套' in summary.toolTip() and '能量自动回复' in summary.toolTip()
     assert '暴击率' in summary.toolTip()
     widget.teams.selectRow(team_names().index(lead_name))

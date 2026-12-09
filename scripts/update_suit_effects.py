@@ -3,19 +3,23 @@
 Run with OneDragon's own Python from the repository root:
     python scripts/update_suit_effects.py
 
-Effects come from the official HoYoWiki zh-cn drive-disc pages, through the same
-endpoints as update_agent_traits.py. Stable suit keys and official names come
-from the Enka store already used by game_data.py. The command refuses to write a
-partial or ambiguous catalog.
+Effects and native set icons come from the official HoYoWiki zh-cn drive-disc
+pages, through the same endpoints as update_agent_traits.py. Stable suit keys
+and official names come from the Enka store already used by game_data.py. The
+command refuses to write a partial or ambiguous catalog. Icons are converted
+to compact PNG files with Pillow.
 """
 from concurrent.futures import ThreadPoolExecutor
 import datetime
 import html
+import io
 import json
 from pathlib import Path
 import re
 import sys
 import urllib.request
+
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -23,6 +27,8 @@ from drive_disc_manager import game_data  # noqa: E402
 from drive_disc_manager import maintenance  # noqa: E402
 
 OUT = ROOT/'drive_disc_manager'/'assets'/'suit_effects.json'
+ICON_DIR = OUT.parent/'suit_icons'
+ICON_SIZE = 96
 HOYOWIKI_LIST = 'https://sg-wiki-api.hoyolab.com/hoyowiki/zzz/wapi/get_entry_page_list'
 HOYOWIKI_PAGE = 'https://sg-wiki-api-static.hoyolab.com/hoyowiki/zzz/wapi/entry_page?entry_page_id='
 HOYOWIKI_CATALOG = 'https://wiki.hoyolab.com/pc/zzz/aggregate/12?lang=zh-cn'
@@ -72,7 +78,7 @@ def effect_page(entry):
                 two, four = plain(data.get('two_set_effect')), plain(data.get('four_set_effect'))
                 if not two or not four:
                     raise ValueError(f'{page["name"]} 的两件套或四件套效果为空')
-                return page['name'].strip(), two, four
+                return page['name'].strip(), two, four, page['icon_url']
             if component_id == 'baseInfo':
                 # New pages put the same official text in baseInfo and leave the older effect component empty.
                 for row in data.get('list', ()):
@@ -80,7 +86,7 @@ def effect_page(entry):
                     if key in ('2件套', '4件套') and row.get('value'):
                         basic[key] = plain(row['value'][0])
     if all(basic.get(key) for key in ('2件套', '4件套')):
-        return page['name'].strip(), basic['2件套'], basic['4件套']
+        return page['name'].strip(), basic['2件套'], basic['4件套'], page['icon_url']
     raise ValueError(f'{page["name"]} 没有完整的两件套和四件套效果')
 
 
@@ -99,7 +105,7 @@ def build():
     with ThreadPoolExecutor(8) as pool:
         pages = list(pool.map(effect_page, entries()))
     suits, used = {}, set()
-    for name, two, four in pages:
+    for name, two, four, icon_url in pages:
         match = by_name.get(''.join(name.split()))
         if match is None:
             raise ValueError(f'HoYoWiki 的 {name} 在游戏数据里找不到')
@@ -107,7 +113,7 @@ def build():
         if key in used:
             raise ValueError(f'HoYoWiki 的套装重复：{name}')
         used.add(key)
-        suits[key] = dict(name=official_name, two=two, four=four)
+        suits[key] = dict(name=official_name, two=two, four=four, icon_url=icon_url)
     expected = {key for sid, key in names['suits_en'].items() if sid in names['suits']}
     if used != expected:
         raise ValueError('套装目录不完整：缺 ' + '、'.join(sorted(expected - used))
@@ -120,10 +126,37 @@ def build():
                 suits={key: suits[key] for key in sorted(suits, key=order.__getitem__)})
 
 
+def icon_png(item):
+    key, url = item
+    request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0',
+                                                   'Referer': 'https://wiki.hoyolab.com/'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        raw = response.read()
+    with Image.open(io.BytesIO(raw)) as source:
+        source.seek(0)  # HoYoWiki serves some native set icons as short animated GIFs.
+        image = source.convert('RGBA')
+    if not image.getbbox():
+        raise ValueError(f'{key} 的套装图标为空')
+    image.thumbnail((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+    image = image.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+    output = io.BytesIO()
+    image.save(output, format='PNG', optimize=True)
+    return key, output.getvalue()
+
+
 def main():
     data = build()
+    with ThreadPoolExecutor(8) as pool:
+        icons = dict(pool.map(icon_png, ((key, entry['icon_url']) for key, entry in data['suits'].items())))
+    ICON_DIR.mkdir(exist_ok=True)
+    for path in ICON_DIR.glob('*.png'):
+        if path.stem not in icons:
+            path.unlink()
+    for key, png in icons.items():
+        (ICON_DIR/f'{key}.png').write_bytes(png)
     OUT.write_text(json.dumps(data, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
     print(f'{OUT.relative_to(ROOT)}: {len(data["suits"])} 套，均含官方中文两件套和四件套效果')
+    print(f'{ICON_DIR.relative_to(ROOT)}: {len(icons)} 个原生套装图标，最大 {ICON_SIZE}px')
 
 
 if __name__ == '__main__':

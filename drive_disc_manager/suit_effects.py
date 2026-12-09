@@ -11,7 +11,9 @@ from typing import Mapping
 
 from .game_data import suit_key
 
-CATALOG = Path(__file__).with_name('assets')/'suit_effects.json'
+ASSETS = Path(__file__).with_name('assets')
+CATALOG = ASSETS/'suit_effects.json'
+ICON_DIR = ASSETS/'suit_icons'
 MISSING = '暂无套装效果资料'
 
 
@@ -31,6 +33,14 @@ def effect(key, kind):
         return ''
     entry = _data()['suits'].get(suit_key(key), {})
     return entry.get(kind, '')
+
+
+def suit_icon(key) -> Path | None:
+    """The shipped native set icon for a suit key, or None when unavailable."""
+    if not key:
+        return None
+    path = ICON_DIR/f'{suit_key(key)}.png'
+    return path if path.is_file() else None
 
 
 def _name(key, names=None):

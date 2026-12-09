@@ -1,6 +1,6 @@
 """Team cards on the native team board: three agents as portrait tiles."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentPushButton, TransparentToggleToolButton, TransparentToolButton, isDarkTheme, themeColor
 
@@ -377,6 +377,20 @@ class TeamCard(ActionCard):
     With `link`, the heading shows the slot 2/3 link toggle and link() runs when it is clicked.
     With `delete`, the heading shows a delete button that runs delete() when clicked."""
 
+    class SuitButton(TransparentPushButton):
+        def __init__(self, count, name, image, parent):
+            super().__init__(parent)
+            self.caption = f'{count} {name}' if count else '选套装'
+            self.setIcon(QIcon(str(image)) if image else (FluentIcon.ALBUM if count else FluentIcon.ADD))
+            self.setIconSize(QSize(17, 17))
+            self.setFixedHeight(24)
+            self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+        def resizeEvent(self, event):
+            super().resizeEvent(event)
+            self.setText(self.fontMetrics().elidedText(self.caption, Qt.TextElideMode.ElideRight,
+                                                       max(0, self.width() - 30)))
+
     def __init__(self, card, select, choose, parent=None, *, move=None, link=None, rename=None, delete=None, equip=None):
         super().__init__(select, parent)
         self.selected = False
@@ -437,31 +451,22 @@ class TeamCard(ActionCard):
         for index, members in enumerate(slots):
             tile = SlotTile(index, members, self, host=self if move is not None else None)
             tile.clicked.connect(lambda _checked=False, slot=index: choose(slot))
-            cell = QHBoxLayout()
-            cell.setSpacing(0)
-            cell.addWidget(tile, 1)
-            if members and equip is not None and not card.get('draft'):
-                button = TransparentToolButton(FluentIcon.SETTING, self)
-                button.setFixedSize(24, 24)
-                button.setIconSize(QSize(14, 14))
-                action = f'{members[0][0]}的配装'
-                button.setToolTip(action)
-                button.setAccessibleName(action)
-                button.clicked.connect(lambda _checked=False, slot=index: equip(slot))
-                cell.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
             column = QVBoxLayout()
             column.setSpacing(0)
-            column.addLayout(cell)
+            column.addWidget(tile)
             if index < len(equipment) and equip is not None:
-                label, tip = equipment[index]
-                summary = TransparentPushButton('', self)
-                summary.setFixedHeight(44)
-                summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-                summary.setToolTip(tip)
-                summary.setAccessibleName(f'{members[0][0]}的主选套装 · {label or "待选"}')
-                summary.clicked.connect(lambda _checked=False, slot=index: equip(slot))
-                summary.setText(label or '选择主选套装')
-                column.addWidget(summary)
+                icons, tip = equipment[index]
+                summary = QHBoxLayout()
+                summary.setSpacing(2)
+                summary.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+                for count, name, image in icons or [(None, '待选', None)]:
+                    button = self.SuitButton(count, name, image, self)
+                    button.setToolTip(tip)
+                    label = f'{count}件 {name}' if count else name
+                    button.setAccessibleName(f'{members[0][0]}的主选套装 · {label}')
+                    button.clicked.connect(lambda _checked=False, slot=index: equip(slot))
+                    summary.addWidget(button, 1)
+                column.addLayout(summary)
             row.addLayout(column, 1)
             self.slots.append(tile)
         self.layer = DragLayer(self)
@@ -471,7 +476,7 @@ class TeamCard(ActionCard):
         if self.badge.status:
             description += ' · ' + self.badge.accessibleDescription()
         self.setAccessibleDescription(description)
-        self.setFixedHeight(188)
+        self.setFixedHeight(166)
 
     def accepts(self, source_slot, source_index, target_slot, target_index):
         """Whether the member at `source_index` of `source_slot` can go to `target_index` of `target_slot`."""
