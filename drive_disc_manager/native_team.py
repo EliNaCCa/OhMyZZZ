@@ -9,7 +9,7 @@ from .store import digest
 LINEUP_FIELDS = ('discSetPlans', 'teamSlotMains', 'teamWEngines', 'windows', 'windowsEnabled', 'mainWindow')
 # Fields that make a profile a member of one native party; a member leaving the party loses all of them.
 PARTY_FIELDS = ('bangboo', 'nativeTeamId', 'nativeTeamName', 'nativeSlot', 'nativeCandidates',
-                'nativeBangbooCandidates', 'nativeVariants')
+                'nativeBangbooCandidates', 'nativeVariants', 'nativeLinkedSlots')
 # Party-level fields: never copied from another party and never kept in an agent's saved preset.
 TEAM_FIELDS = ('name', 'simultaneous', 'squad', 'lineupId', 'encounter', 'nativeCreated', *PARTY_FIELDS)
 
@@ -155,7 +155,7 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
     team_name = values.get('name', '').strip() or group
     bangboo = values.get('bangboo', '').strip()
     bangboos = []
-    for entry in [*(values.get('bangbooCandidates') or ()), bangboo]:
+    for entry in [bangboo, *(values.get('bangbooCandidates') or ())]:
         entry = entry.strip() if isinstance(entry, str) else ''
         if entry and all(entry.casefold() != known.casefold() for known in bangboos):
             bangboos.append(entry)
@@ -175,8 +175,15 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
     slots = values.get('candidates') or [[] for _ in member_names]
     if len(slots) != len(member_names):
         raise ValueError('每个位置需要一组候选代理人')
-    candidates = [list(dict.fromkeys([*(canonical(other.strip()) for other in slot if isinstance(other, str) and other.strip()), name]))
+    candidates = [list(dict.fromkeys([name, *(canonical(other.strip()) for other in slot
+                                             if isinstance(other, str) and other.strip())]))
                   for name, slot in zip(member_names, slots)]
+    linked = values.get('linked') is True
+    if linked:
+        if len(candidates[1]) != len(candidates[2]):
+            raise ValueError('二、三号位已连接，请为两边选择相同数量的候选')
+        if any(left == right for left, right in zip(candidates[1], candidates[2])):
+            raise ValueError('二、三号位连接的同一组候选不能是同一位代理人')
 
     originals = [profiles[i] for i in original_indices]
     original_by_agent = {}
@@ -275,6 +282,10 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
             squad.append(row)
         profile['squad'] = squad
         profile['nativeCandidates'] = candidates
+        if linked:
+            profile['nativeLinkedSlots'] = True
+        else:
+            profile.pop('nativeLinkedSlots', None)
         if variants:
             profile['nativeVariants'] = variants
         else:

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QGridLayout, QHBoxL
 from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PrimaryPushButton, PushButton, ScrollArea,
                             SearchLineEdit, SimpleCardWidget, StrongBodyLabel, themeColor)
 
-from .team_card import SLOT_ACTIONS, SLOT_LIMIT, NewTeamCard, TeamCard, draw_face, text_color
+from .team_card import PORTRAIT_RADIUS, SLOT_ACTIONS, SLOT_LIMIT, NewTeamCard, TeamCard, draw_face, text_color
 
 # Below this board width the cards stack in one column.
 CARD_WIDTH = 300
@@ -21,8 +21,8 @@ def transparent(scroll, content, name):
 
 
 class FaceButton(QAbstractButton):
-    """Click the square portrait to field this member."""
-    SIZE = 82
+    """Click the square portrait to add or remove this candidate."""
+    SIZE = 72
 
     def __init__(self, name, image, parent=None):
         super().__init__(parent)
@@ -34,13 +34,13 @@ class FaceButton(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setToolTip(f'设为出场 · {name}')
+        self.setToolTip(f'选择候选 · {name}')
         self.set_state(False, False)
 
     def set_state(self, chosen, active):
         self.chosen, self.active = chosen, active
-        self.setAccessibleName(f'设为出场 · {self.name}')
-        self.setAccessibleDescription('当前出场' if active else ('已勾选候选' if chosen else '未勾选'))
+        self.setAccessibleName(f'选择候选 · {self.name}')
+        self.setAccessibleDescription('当前出场' if active else ('已选候选' if chosen else '未选候选'))
         self.update()
 
     def sizeHint(self):
@@ -50,9 +50,9 @@ class FaceButton(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         accent = themeColor()
-        rect = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        rect = QRectF(self.rect()).adjusted(3, 3, -3, -3)
         clip = QPainterPath()
-        clip.addRoundedRect(rect, 6, 6)
+        clip.addRoundedRect(rect, PORTRAIT_RADIUS, PORTRAIT_RADIUS)
         painter.save()
         painter.setClipPath(clip)
         draw_face(painter, rect, self.name, self.image)
@@ -62,10 +62,11 @@ class FaceButton(QAbstractButton):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         if self.active or self.chosen:
             painter.setPen(QPen(accent, 3 if self.active else 1.5))
-            painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 7, 7)
+            painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), PORTRAIT_RADIUS + 1, PORTRAIT_RADIUS + 1)
         if self.hasFocus():
             painter.setPen(QPen(accent, 1.2, Qt.PenStyle.DotLine))
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 8, 8)
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1),
+                                    PORTRAIT_RADIUS + 2, PORTRAIT_RADIUS + 2)
         if self.active:
             font = QFont(self.font())
             font.setPixelSize(10)
@@ -88,52 +89,46 @@ class FaceButton(QAbstractButton):
 
 
 class OptionTile(QWidget):
-    """Click the portrait to field the member, or tick the checkbox to keep a candidate."""
+    """A compact, clickable candidate portrait with its name below."""
 
-    WIDTH = 98
+    WIDTH = 82
 
-    def __init__(self, name, image, activate, toggle, parent=None):
+    def __init__(self, name, image, toggle, parent=None):
         super().__init__(parent)
         self.name = name
         self.setFixedWidth(self.WIDTH)
         box = QVBoxLayout(self)
-        box.setContentsMargins(2, 2, 2, 2)
+        box.setContentsMargins(1, 1, 1, 1)
         box.setSpacing(2)
         self.portrait = FaceButton(name, image)
-        self.portrait.clicked.connect(lambda _checked=False: activate(name))
+        self.portrait.clicked.connect(lambda _checked=False: toggle(name))
         box.addWidget(self.portrait, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.check = CheckBox(name)
-        label = self.check.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, self.WIDTH - 28)
-        self.check.setText(label)
-        self.check.setToolTip(name)
-        self.check.setAccessibleName(f'候选 · {name}')
-        self.check.setMinimumWidth(0)
-        self.check.toggled.connect(lambda checked: toggle(name, checked))
-        box.addWidget(self.check, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.label = BodyLabel(name)
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setText(self.label.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, self.WIDTH))
+        self.label.setToolTip(name)
+        box.addWidget(self.label)
 
-    def set_state(self, chosen, active, open_slot):
-        with QSignalBlocker(self.check):
-            self.check.setChecked(chosen)
-        self.check.setEnabled(chosen or open_slot)
+    def set_state(self, chosen, active):
         self.portrait.set_state(chosen, active)
 
 
 class TeamPicker(SimpleCardWidget):
-    """Choose up to SLOT_LIMIT candidates for one position and which of them is fielded."""
+    """Choose up to SLOT_LIMIT candidates in click order; the first candidate is fielded."""
 
     def __init__(self, apply, cancel, parent=None):
         super().__init__(parent)
         self.cancel = cancel
         self.allow_text = False
         self.owned = frozenset()
+        self.fielded = frozenset()
         self.names = []
         self.checked = []
-        self.active = ''
         self.tiles = {}
         self.setAccessibleName('选择成员')
         box = QVBoxLayout(self)
-        box.setContentsMargins(12, 10, 12, 12)
-        box.setSpacing(8)
+        box.setContentsMargins(10, 8, 10, 10)
+        box.setSpacing(6)
         self.heading = StrongBodyLabel()
         self.heading.setWordWrap(True)
         box.addWidget(self.heading)
@@ -146,9 +141,17 @@ class TeamPicker(SimpleCardWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         box.addWidget(self.search)
+        filters = QHBoxLayout()
+        filters.setContentsMargins(0, 0, 0, 0)
+        filters.setSpacing(8)
         self.owned_only = CheckBox('筛选已有代理人')
         self.owned_only.toggled.connect(self.reflow)
-        box.addWidget(self.owned_only)
+        filters.addWidget(self.owned_only)
+        self.fielded_only = CheckBox('已上场角色')
+        self.fielded_only.toggled.connect(self.reflow)
+        filters.addWidget(self.fielded_only)
+        filters.addStretch(1)
+        box.addLayout(filters)
         self.entry_row = QWidget()
         entry = QHBoxLayout(self.entry_row)
         entry.setContentsMargins(0, 0, 0, 0)
@@ -157,23 +160,23 @@ class TeamPicker(SimpleCardWidget):
         self.entry.setAccessibleName('输入名称添加候选')
         self.entry.returnPressed.connect(self.add_entry)
         entry.addWidget(self.entry, 1)
-        self.add_button = PushButton('添加并出场')
+        self.add_button = PushButton('添加候选')
         self.add_button.clicked.connect(self.add_entry)
         entry.addWidget(self.add_button)
-        self.clear_button = PushButton('不设出场')
-        self.clear_button.setToolTip('保留勾选的候选，暂不设出场成员')
-        self.clear_button.clicked.connect(lambda: self.activate(''))
+        self.clear_button = PushButton('清空候选')
+        self.clear_button.setToolTip('移除全部候选，不设出场成员')
+        self.clear_button.clicked.connect(self.clear_candidates)
         entry.addWidget(self.clear_button)
         box.addWidget(self.entry_row)
         self.scroll = ScrollArea()
-        self.scroll.setMinimumHeight(160)
+        self.scroll.setMinimumHeight(144)
         self.options = QWidget()
         self.options.setAccessibleName('候选列表')
         self.flow = QGridLayout(self.options)
         self.flow.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
         self.flow.setContentsMargins(0, 0, 0, 0)
-        self.flow.setHorizontalSpacing(8)
-        self.flow.setVerticalSpacing(6)
+        self.flow.setHorizontalSpacing(6)
+        self.flow.setVerticalSpacing(4)
         self.flow.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         transparent(self.scroll, self.options, 'teamPickerOptions')
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -195,19 +198,24 @@ class TeamPicker(SimpleCardWidget):
         bar.addStretch(1)
         box.addLayout(bar)
 
-    def load(self, heading, options, selected, active, allow_text, owned):
+    @property
+    def active(self):
+        return self.checked[0] if self.checked else ''
+
+    def load(self, heading, options, selected, active, allow_text, owned, fielded):
         self.heading.setText(heading)
         self.allow_text = allow_text
         self.owned = owned
+        self.fielded = fielded
         self.owned_only.setVisible(not allow_text)
-        self.hint.setText(f'勾选最多 {SLOT_LIMIT} 位候选，点头像选定出场成员。' +
-                          ('也可以输入名称添加，或不设出场。' if allow_text else ''))
+        self.fielded_only.setVisible(not allow_text)
+        self.hint.setText(f'点头像选择最多 {SLOT_LIMIT} 位候选，按选择顺序排列，第一位出场。' +
+                          ('也可以输入名称添加，或清空候选。' if allow_text else ''))
         images = {}
         for name, image in options:
             if name:
                 images.setdefault(name, image)
         self.checked = [name for name in dict.fromkeys([active, *selected]) if name]
-        self.active = active or ''
         for name in self.checked:
             images.setdefault(name, None)
         self.names = list(images)
@@ -226,7 +234,7 @@ class TeamPicker(SimpleCardWidget):
         self.refresh()
 
     def add_tile(self, name, image):
-        tile = OptionTile(name, image, self.activate, self.toggle, self.options)
+        tile = OptionTile(name, image, self.toggle, self.options)
         self.tiles[name] = tile
         return tile
 
@@ -237,18 +245,19 @@ class TeamPicker(SimpleCardWidget):
 
     def filter(self, text):
         terms = text.casefold().split()
-        gap = 8
+        gap = 6
         width = self.scroll.viewport().width() - 12
         columns = max(1, (width + gap) // (OptionTile.WIDTH + gap))
-        if columns > 1:
-            gap = (width - columns * OptionTile.WIDTH) // (columns - 1)
         self.flow.setHorizontalSpacing(gap)
-        self.flow.setVerticalSpacing(min(gap, 16))
+        self.flow.setVerticalSpacing(gap)
         owned_only = not self.allow_text and self.owned_only.isChecked()
+        fielded_only = not self.allow_text and self.fielded_only.isChecked()
         index = 0
         for name, tile in self.tiles.items():
             self.flow.removeWidget(tile)
-            visible = (not owned_only or name in self.owned) and all(term in name.casefold() for term in terms)
+            visible = ((not owned_only or name in self.owned) and
+                       (not fielded_only or name in self.fielded) and
+                       all(term in name.casefold() for term in terms))
             tile.setVisible(visible)
             if visible:
                 self.flow.addWidget(tile, index // columns, index % columns)
@@ -265,25 +274,18 @@ class TeamPicker(SimpleCardWidget):
     def reflow(self):
         self.filter(self.search.text())
 
-    def toggle(self, name, checked):
-        if checked and name not in self.checked:
-            if len(self.checked) >= SLOT_LIMIT:
-                self.refresh(f'最多 {SLOT_LIMIT} 位候选，先取消勾选一位。')
-                return
-            self.checked.append(name)
-        elif not checked and name in self.checked:
+    def toggle(self, name):
+        if name in self.checked:
             self.checked.remove(name)
-            if name == self.active:
-                self.active = ''
+        elif len(self.checked) >= SLOT_LIMIT:
+            self.refresh(f'最多 {SLOT_LIMIT} 位候选，先取消一位。')
+            return
+        else:
+            self.checked.append(name)
         self.refresh()
 
-    def activate(self, name):
-        if name and name not in self.checked:
-            if len(self.checked) >= SLOT_LIMIT:
-                self.refresh(f'已勾选 {SLOT_LIMIT} 位，先取消勾选一位再选 {name} 出场。')
-                return
-            self.checked.append(name)
-        self.active = name
+    def clear_candidates(self):
+        self.checked.clear()
         self.refresh()
 
     def add_entry(self):
@@ -295,20 +297,20 @@ class TeamPicker(SimpleCardWidget):
             self.add_tile(name, None)
             self.filter(self.search.text())
         self.entry.clear()
-        self.activate(name)
-        if self.active == name:
+        if name not in self.checked:
+            self.toggle(name)
+        if name in self.checked:
             self.scroll.ensureWidgetVisible(self.tiles[name])
 
     def valid(self):
-        return len(self.checked) <= SLOT_LIMIT and (self.active in self.checked if self.active else self.allow_text)
+        return len(self.checked) <= SLOT_LIMIT and bool(self.checked or self.allow_text)
 
     def refresh(self, note=''):
-        open_slot = len(self.checked) < SLOT_LIMIT
         for name, tile in self.tiles.items():
-            tile.set_state(name in self.checked, name == self.active, open_slot)
+            tile.set_state(name in self.checked, name == self.active)
         count = f'已选 {len(self.checked)}/{SLOT_LIMIT}'
         if len(self.checked) > SLOT_LIMIT:
-            status = f'已勾选 {len(self.checked)} 位，最多 {SLOT_LIMIT} 位候选，请取消勾选 {len(self.checked) - SLOT_LIMIT} 位。'
+            status = f'已选 {len(self.checked)} 位，最多 {SLOT_LIMIT} 位候选，请取消 {len(self.checked) - SLOT_LIMIT} 位。'
         elif self.active:
             status = f'出场：{self.active} · {count}'
         elif self.allow_text:
@@ -317,12 +319,11 @@ class TeamPicker(SimpleCardWidget):
             status = f'点头像选定出场成员 · {count}'
         self.status.setText('　'.join(filter(None, (note, status))))
         self.apply_button.setEnabled(self.valid())
-        self.clear_button.setEnabled(bool(self.active))
+        self.clear_button.setEnabled(bool(self.checked))
 
     def result(self):
-        """(active, selected): the fielded name ('' when none) and the candidates with it first, in option order."""
-        rest = [name for name in self.names if name in self.checked and name != self.active]
-        return self.active, [self.active, *rest] if self.active else rest
+        """(active, selected): the first candidate is fielded; candidates retain click order."""
+        return self.active, list(self.checked)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
@@ -338,9 +339,10 @@ class TeamBoard(QWidget):
     select(row) runs when a card is clicked, choose(row, slot) when one of its tiles is (slot 3 is the bangboo),
     create(slot) for a position in the new-team card. The board never selects on its own."""
 
-    def __init__(self, select, choose, create, parent=None):
+    def __init__(self, select, choose, create, parent=None, *, move, link):
         super().__init__(parent)
         self.on_select, self.on_choose, self.on_create = select, choose, create
+        self.on_move, self.on_link = move, link
         self.cards = []
         self.new_card = None
         self.selected = -1
@@ -350,12 +352,12 @@ class TeamBoard(QWidget):
         self.setAccessibleName('配队库')
         self.box = QHBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
-        self.box.setSpacing(12)
+        self.box.setSpacing(8)
         self.scroll = ScrollArea()
         self.content = QWidget()
         self.grid = QGridLayout(self.content)
         self.grid.setContentsMargins(2, 2, 2, 2)
-        self.grid.setSpacing(8)
+        self.grid.setSpacing(6)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         transparent(self.scroll, self.content, 'teamBoardCards')
         self.box.addWidget(self.scroll, 1)
@@ -376,7 +378,9 @@ class TeamBoard(QWidget):
                 widget.hide()
                 widget.deleteLater()
         self.cards = [TeamCard(card, lambda row=row: self.on_select(row),
-                               lambda slot, row=row: self.on_choose(row, slot), self.content)
+                               lambda slot, row=row: self.on_choose(row, slot), self.content,
+                               move=lambda *cells, row=row: self.on_move(row, *cells),
+                               link=lambda row=row: self.on_link(row))
                       for row, card in enumerate(cards)]
         self.new_card = NewTeamCard(self.on_create, self.content) if show_new else None
         self.arrange()
@@ -390,7 +394,7 @@ class TeamBoard(QWidget):
             card.set_selected(index == self.selected)
         self.reveal()
 
-    def open_picker(self, row, slot, options, selected, active, accept, *, allow_text=False, owned=frozenset()):
+    def open_picker(self, row, slot, options, selected, active, accept, *, allow_text=False, owned=(), fielded=()):
         """Choose members for `slot` of card `row` from `options` ((name, image) pairs), starting from the
         `selected` candidates and the `active` one. Apply calls accept(active, selected) — selected has active
         first — and closes the chooser when it returns true. Without `allow_text` an active member is required;
@@ -406,7 +410,8 @@ class TeamBoard(QWidget):
         self.box.removeWidget(self.picker)
         self.box.insertWidget(1 if column == 0 else 0, self.picker, 1)
         title = self.cards[row].title.text()
-        self.picker.load(f"{SLOT_ACTIONS[slot]}{' · ' + title if title else ''}", options, selected, active, allow_text, owned)
+        self.picker.load(f"{SLOT_ACTIONS[slot]}{' · ' + title if title else ''}", options, selected, active,
+                         allow_text, owned, fielded)
         self.picker.show()
         self.arrange()
         self.reveal()

@@ -227,7 +227,9 @@ class ManagerInterface(BaseInterface):
         self.team_draft_bar.hide()
         self.team_library = TeamBoard(self.select_library_team,
                                       lambda row, slot: self.invoke(lambda: self.swap_card_slot(row, slot)),
-                                      lambda slot: self.invoke(lambda: self.new_native_team(slot)))
+                                      lambda slot: self.invoke(lambda: self.new_native_team(slot)),
+                                      move=lambda row, *cells: self.invoke(lambda: self.move_card_candidate(row, *cells)),
+                                      link=lambda row: self.invoke(lambda: self.toggle_card_link(row)))
         box.addWidget(self.team_library, 1)
         self.team_members = []
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
@@ -1013,26 +1015,25 @@ class ManagerInterface(BaseInterface):
         from .native_team import profile_agent, team_slots
         from .roster import agent_id
         from .mys_roster import cached_roster
-        from .team_core import agent_traits, lineup_options, lineup_status
+        from .team_core import agent_traits, lineup_status
 
         portrait = self.team_portraits()
         traits = agent_traits(cached_roster(self.root))
 
-        def card(title, agents, candidates, bangboo, bangboos):
+        def card(title, agents, candidates, bangboo, bangboos, linked=False):
             slots = [[(name, portrait(name)) for name in dict.fromkeys([active, *choices]) if name]
                      for active, choices in zip(agents, candidates)]
             slots.extend([] for _ in range(3 - len(slots)))
             slots.append([(name, None) for name in dict.fromkeys([bangboo, *bangboos]) if name])
-            current = ['unknown'] * 3
-            statuses = current.copy()
-            if len(agents) == 3 and all(agents) and len(set(agents)) == 3:
-                current = [entry['state'] for entry in lineup_status(agents, traits)['agents']]
-                alternatives = lineup_options([[name for name, _ in slot[:4]] for slot in slots[:3]], agents, traits)
-                for i, state in enumerate(current):
-                    known = {option['agents'][i]['state'] for option in alternatives} - {'unknown'}
-                    statuses[i] = 'mixed' if len(known) > 1 else state
-            return dict(title=title, slots=slots, statuses=statuses, current_statuses=current,
-                        bangboo_active=bool(bangboo))
+            view = dict(title=title, slots=slots, bangboo_active=bool(bangboo), linked=linked)
+            if len(agents) != 3 or not all(agents) or len(set(agents)) != 3:
+                return view
+            current = lineup_status(agents, traits)
+            tip = [f"额外能力 · {current['counts']['active']}/3 生效",
+                   *(f"{entry['name']} · {entry['reason']}" for entry in current['agents'])]
+            view.update(status=current['state'], current_status='inactive' if current['state'] == 'mixed' else current['state'],
+                        status_tip='\n'.join(tip))
+            return view
 
         cards = []
         profiles = self.cfg['profiles']
@@ -1042,13 +1043,14 @@ class ManagerInterface(BaseInterface):
             title = lead.get('nativeTeamName') or (lead.get('simultaneous') if len(members) == 3 else lead['name'])
             cards.append(card(title, [game_data.agent_name_of(agent_id(profile_agent(p))) or profile_agent(p)
                                       for p in lineup], candidates,
-                              lead.get('bangboo', ''), lead.get('nativeBangbooCandidates', ())))
+                              lead.get('bangboo', ''), lead.get('nativeBangbooCandidates', ()),
+                              lead.get('nativeLinkedSlots', False)))
         if self.team_draft is not None:
             draft = self.team_draft
             values = draft['values']
             view = card(self.team_draft_name.text().strip() or values['name'],
                         [member['agent'] for member in values['members']], values['candidates'],
-                        values['bangboo'], values['bangbooCandidates'])
+                        values['bangboo'], values['bangbooCandidates'], values.get('linked', False))
             selected = draft['row']
             if selected == len(cards):
                 cards.append(view)
@@ -1300,7 +1302,7 @@ class ManagerInterface(BaseInterface):
         candidates.extend([] for _ in range(3 - len(candidates)))
         values = dict(name=lead.get('nativeTeamName') or group, simultaneous=group,
                       members=members, candidates=candidates, bangboo=lead.get('bangboo', ''),
-                      bangbooCandidates=lead.get('nativeBangbooCandidates', []))
+                      bangbooCandidates=lead.get('nativeBangbooCandidates', []), linked=lead.get('nativeLinkedSlots', False))
         self.open_team_draft(row, token, indices, canonical, ranks, choices, values, (), owned)
 
     def open_team_draft(self, row, token, indices, canonical, ranks, choices, values, parties, owned):
@@ -1353,17 +1355,13 @@ class ManagerInterface(BaseInterface):
         self.save_team_values(draft['token'], draft['indices'], draft['canonical'], values)
 
     def swap_card_slot(self, row, slot):
-        if self.equip_busy:
-            return
-        if self.team_draft is None:
-            self.select_library_team(row)
-            self.edit_card_team(row)
-        draft = self.team_draft
-        if draft is None or row != draft['row']:
+        draft = self.card_draft(row)
+        if not draft:
             return
         portrait = self.team_portraits() if slot < 3 else None
 
         values = draft['values']
+        fielded = {member['agent'] for member in values['members'] if member['agent']}
         if slot < 3:
             active = values['members'][slot]['agent']
             selected = values['candidates'][slot]
@@ -1387,7 +1385,52 @@ class ManagerInterface(BaseInterface):
             return True
 
         self.team_library.open_picker(row, slot, options, selected, active, apply,
-                                      allow_text=slot == 3, owned=draft['owned'])
+                                      allow_text=slot == 3, owned=draft['owned'], fielded=fielded)
+
+    def card_draft(self, row):
+        if self.equip_busy:
+            return None
+        if self.team_draft is None:
+            self.select_library_team(row)
+            self.edit_card_team(row)
+        draft = self.team_draft
+        return draft if draft is not None and draft['row'] == row else None
+
+    def toggle_card_link(self, row):
+        draft = self.card_draft(row)
+        if draft:
+            values = draft['values']
+            values['linked'] = not values.get('linked', False)
+            self.render_team_cards(row)
+
+    def move_card_candidate(self, row, source, start, target, end):
+        draft = self.card_draft(row)
+        if not draft:
+            return
+        values = draft['values']
+        slots = [list(dict.fromkeys(name for name in [member['agent'], *candidates] if name))
+                 for member, candidates in zip(values['members'], values['candidates'])]
+        slots.append(list(dict.fromkeys(name for name in [values['bangboo'], *values['bangbooCandidates']] if name)))
+        if source == target:
+            slots[source][start], slots[source][end] = slots[source][end], slots[source][start]
+            if values.get('linked') and source in (1, 2):
+                paired = slots[3 - source]
+                if max(start, end) >= len(paired):
+                    raise ValueError('请先给二、三号位选相同数量的候选，再拖动配对')
+                paired[start], paired[end] = paired[end], paired[start]
+        elif slots[target]:
+            slots[source][start], slots[target][end] = slots[target][end], slots[source][start]
+        else:
+            slots[target].append(slots[source].pop(start))
+        if any(len(slot) != len(set(slot)) for slot in slots):
+            raise ValueError('同一位置不能重复放入该代理人')
+        values['candidates'] = slots[:3]
+        for i, slot in enumerate(slots[:3]):
+            name = slot[0] if slot else ''
+            values['members'][i] = dict(agent=name, mindscape=draft['ranks'].get(name, 0))
+        values['bangbooCandidates'] = slots[3]
+        values['bangboo'] = slots[3][0] if slots[3] else ''
+        self.render_team_cards(row)
 
     def save_team_values(self, token, indices, canonical, values):
         from .native_team import apply_native_team

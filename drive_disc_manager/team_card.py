@@ -1,15 +1,19 @@
 """Team cards on the native team board: three agents and a bangboo as portrait tiles."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QSizePolicy, QVBoxLayout
-from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, isDarkTheme, themeColor
+from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentToggleToolButton, isDarkTheme, themeColor
 
 # A slot shows its active member and at most three more candidates; older saves may hold more.
 SLOT_LIMIT = 4
-# Core passive extra ability of the agent in a slot.
+# Corner radius of every portrait tile, its outlines and the dragged portrait.
+PORTRAIT_RADIUS = 6
+# Core passive extra ability of the team's fielded agents.
 STATUS_TEXT = {'active': '当前阵容触发额外能力', 'inactive': '当前阵容未触发额外能力',
                'mixed': '更换候选会影响额外能力', 'unknown': '缺少额外能力规则'}
 SLOT_ACTIONS = ('更换位置 1 的代理人', '更换位置 2 的代理人', '更换位置 3 的代理人', '更换邦布')
+LINK_TEXT = '二、三号位按候选顺序配对，拖动一边时另一边一起换'
+BANGBOO = 3
 
 _pixmaps = {}
 
@@ -65,7 +69,7 @@ def status_color(status):
 
 def draw_status(painter, center, radius, status, current):
     """A face badge: smiling when the extra ability triggers, flat when it does not, '?' without a rule.
-    'mixed' draws the current member's face inside an amber ring."""
+    'mixed' draws the current team's face inside an amber ring."""
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     shown = current if status == 'mixed' else status
@@ -109,25 +113,46 @@ def status_text(status, current=''):
     return STATUS_TEXT.get(status, '')
 
 
-class SlotTile(QAbstractButton):
-    """One position on a team card: the active member first, candidates split beside it, the name underneath."""
-    LABEL = 20
+class StatusBadge(QWidget):
+    """The team's extra-ability face in the card heading; its tooltip lists each fielded agent."""
+    RADIUS = 7
 
-    def __init__(self, index, members, status='', current='', parent=None, *, has_active=True):
+    def __init__(self, status, current, tip, parent=None):
+        super().__init__(parent)
+        self.status = status if status in STATUS_TEXT else ''
+        self.current = current if current in STATUS_TEXT else ''
+        text = tip or status_text(self.status, self.current)
+        self.setFixedSize(2 * self.RADIUS + 6, 2 * self.RADIUS + 6)
+        self.setToolTip(text)
+        self.setAccessibleName('额外能力')
+        self.setAccessibleDescription(text.replace('\n', '；'))
+        self.setVisible(bool(self.status))
+
+    def paintEvent(self, _event):
+        draw_status(QPainter(self), QRectF(self.rect()).center(), self.RADIUS, self.status, self.current)
+
+
+class SlotTile(QAbstractButton):
+    """One position on a team card: the active member first, candidates split beside it, the name underneath.
+    With a `host` card a portrait can be dragged onto another one of the card."""
+    LABEL = 16
+
+    def __init__(self, index, members, parent=None, *, has_active=True, host=None):
         super().__init__(parent)
         self.index = index
         self.members = list(members)
         self.has_active = has_active and bool(self.members)
-        self.status = status if status in STATUS_TEXT else ''
-        self.current = current if current in STATUS_TEXT else ''
+        self.host = host
         self.editing = False
+        self.press = None
+        self.dragging = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumSize(48, 48 + self.LABEL)
+        self.setMinimumSize(44, 44 + self.LABEL)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         names = [name for name, _ in self.members]
-        active = names[0] if self.has_active else ('未选择邦布' if index == 3 else '未选择代理人')
+        active = names[0] if self.has_active else ('未选择邦布' if index == BANGBOO else '未选择代理人')
         self.setText(active)
         extra = len(names) - SLOT_LIMIT
         tip = [f'{SLOT_ACTIONS[index]} · {active}']
@@ -136,8 +161,8 @@ class SlotTile(QAbstractButton):
             tip.append('候选：' + '、'.join(candidates))
         if extra > 0:
             tip.append(f'另有 {extra} 位候选未显示')
-        if self.status:
-            tip.append(status_text(self.status, self.current))
+        if host is not None and self.members:
+            tip.append('拖动头像可换位置或调整候选顺序')
         self.setToolTip('\n'.join(tip))
         self.setAccessibleName(tip[0])
         self.setAccessibleDescription('；'.join(tip[1:]))
@@ -146,15 +171,67 @@ class SlotTile(QAbstractButton):
         return max(0, len(self.members) - SLOT_LIMIT)
 
     def sizeHint(self):
-        return QSize(92, 100 + self.LABEL)
+        return QSize(88, 92 + self.LABEL)
 
     def set_editing(self, editing):
         self.editing = editing
         self.update()
 
     def face_rect(self):
-        side = min(self.width(), self.height() - self.LABEL) - 4
-        return QRectF((self.width() - side) / 2, 2, side, side)
+        side = min(self.width(), self.height() - self.LABEL) - 2
+        return QRectF((self.width() - side) / 2, 1, side, side)
+
+    def cells(self):
+        return face_cells(self.face_rect(), len(self.members[:SLOT_LIMIT]))
+
+    def cell_at(self, pos):
+        """The shown member under `pos` (tile coordinates), clamped into the portrait; 0 for an empty slot."""
+        rect = self.face_rect()
+        point = QPointF(min(max(pos.x(), rect.left()), rect.right() - 0.5),
+                        min(max(pos.y(), rect.top()), rect.bottom() - 0.5))
+        return next((i for i, cell in enumerate(self.cells()) if cell.contains(point)), 0)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        pos = event.position()
+        draggable = self.host is not None and self.members and event.button() == Qt.MouseButton.LeftButton
+        self.press = (pos, self.cell_at(pos)) if draggable and self.face_rect().contains(pos) else None
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        if self.press and not self.dragging and event.buttons() & Qt.MouseButton.LeftButton and \
+                (pos - self.press[0]).manhattanLength() >= QApplication.startDragDistance():
+            self.dragging = True
+            self.setDown(False)
+            self.host.drag_start(self, self.press[1])
+        if self.dragging:
+            self.host.drag_move(self.mapTo(self.host, pos.toPoint()))
+            return
+        super().mouseMoveEvent(event)
+
+    def end_drag(self, pos):
+        """Finish a drag at `pos` (tile coordinates), or cancel it when `pos` is None."""
+        self.press = None
+        if not self.dragging:
+            return False
+        self.dragging = False
+        self.host.drag_finish(None if pos is None else self.mapTo(self.host, pos.toPoint()))
+        return True
+
+    def mouseReleaseEvent(self, event):
+        if self.end_drag(event.position()):
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.end_drag(None):
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        self.end_drag(None)
+        super().focusOutEvent(event)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -162,7 +239,7 @@ class SlotTile(QAbstractButton):
         accent = themeColor()
         rect = self.face_rect()
         clip = QPainterPath()
-        clip.addRoundedRect(rect, 8, 8)
+        clip.addRoundedRect(rect, PORTRAIT_RADIUS, PORTRAIT_RADIUS)
         shown = self.members[:SLOT_LIMIT]
         if self.underMouse() or self.isDown():
             painter.fillPath(clip, text_color(14 if self.isDown() else 9))
@@ -184,14 +261,14 @@ class SlotTile(QAbstractButton):
                     active = cells[0].adjusted(1, 1, -1, -1)
                     painter.setPen(QPen(accent, 2))
                     painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawRoundedRect(active, 4, 4)
+                    painter.drawRoundedRect(active, PORTRAIT_RADIUS - 2, PORTRAIT_RADIUS - 2)
                     painter.fillRect(QRectF(active.left(), active.bottom() - 3, active.width(), 3), accent)
             painter.restore()
         else:
             painter.setPen(QPen(text_color(90), 1.2, Qt.PenStyle.DashLine))
-            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 8, 8)
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), PORTRAIT_RADIUS - 1, PORTRAIT_RADIUS - 1)
             icon = rect.width() * 0.36
-            (FluentIcon.GAME if self.index == 3 else FluentIcon.ADD).render(
+            (FluentIcon.GAME if self.index == BANGBOO else FluentIcon.ADD).render(
                 painter, QRectF(rect.center().x() - icon / 2, rect.center().y() - icon / 2, icon, icon).toRect())
         if self.overflow():
             badge = f'+{self.overflow()}'
@@ -206,13 +283,11 @@ class SlotTile(QAbstractButton):
             painter.drawRoundedRect(pill, 8, 8)
             painter.setPen(QColor(255, 255, 255))
             painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, badge)
-        if self.status:
-            draw_status(painter, QPointF(rect.right() - 7, rect.top() + 7), 6.5, self.status, self.current)
         if self.editing or self.hasFocus():
             painter.setPen(QPen(accent, 2.5 if self.editing else 1.5))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 9, 9)
-        label = QRectF(0, rect.bottom() + 2, self.width(), self.height() - rect.bottom() - 2)
+            painter.drawRoundedRect(rect, PORTRAIT_RADIUS, PORTRAIT_RADIUS)
+        label = QRectF(0, rect.bottom() + 1, self.width(), self.height() - rect.bottom() - 1)
         font = QFont(self.font())
         font.setPixelSize(12)
         font.setBold(self.editing)
@@ -221,6 +296,51 @@ class SlotTile(QAbstractButton):
         text = self.text() + (f' +{self.overflow()}' if self.overflow() else '')
         painter.drawText(label, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                          painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width()))
+
+
+class DragLayer(QWidget):
+    """Drawn over a team card while a portrait is dragged: the dimmed source, the drop target and the portrait."""
+    GHOST = 36
+
+    def __init__(self, card):
+        super().__init__(card)
+        self.card = card
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def cell(self, slot, index):
+        tile = self.card.slots[slot]
+        cells = tile.cells() if tile.members else [tile.face_rect()]
+        return cells[min(index, len(cells) - 1)].translated(QPointF(tile.pos()))
+
+    def paintEvent(self, _event):
+        card = self.card
+        if card.dragging is None:
+            return
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        slot, index = card.dragging
+        painter.fillRect(self.cell(slot, index), QColor(0, 0, 0, 110))
+        if card.drop_target is not None and card.accepts(slot, index, *card.drop_target):
+            accent = themeColor()
+            fill = QColor(accent)
+            fill.setAlpha(50)
+            painter.setBrush(fill)
+            painter.setPen(QPen(accent, 2))
+            painter.drawRoundedRect(self.cell(*card.drop_target).adjusted(1, 1, -1, -1), PORTRAIT_RADIUS, PORTRAIT_RADIUS)
+        if card.pointer is not None:
+            name, image = card.slots[slot].members[index]
+            ghost = QRectF(card.pointer.x() - self.GHOST / 2, card.pointer.y() - self.GHOST / 2, self.GHOST, self.GHOST)
+            clip = QPainterPath()
+            clip.addRoundedRect(ghost, PORTRAIT_RADIUS, PORTRAIT_RADIUS)
+            painter.save()
+            painter.setOpacity(0.85)
+            painter.setClipPath(clip)
+            draw_face(painter, ghost, name, image)
+            painter.restore()
+            painter.setPen(QPen(themeColor(), 1.5))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(ghost, PORTRAIT_RADIUS, PORTRAIT_RADIUS)
 
 
 class ActionCard(CardWidget):
@@ -249,41 +369,116 @@ class ActionCard(CardWidget):
 
 
 class TeamCard(ActionCard):
-    """A team in the library: its name over three agent tiles and a bangboo tile."""
+    """A team in the library: its name, link toggle and extra-ability face over three agent tiles and a bangboo tile.
 
-    def __init__(self, card, select, choose, parent=None):
+    `card` holds title, slots ((name, image) lists, active first), and optionally bangboo_active, status,
+    current_status, status_tip and linked. select() runs when the card is clicked, choose(slot) when a tile is.
+    With `move`, dragging a portrait onto another one of the card (or onto an empty slot) calls
+    move(source_slot, source_index, target_slot, target_index); agents and the bangboo never swap.
+    With `link`, the heading shows the slot 2/3 link toggle and link() runs when it is clicked."""
+
+    def __init__(self, card, select, choose, parent=None, *, move=None, link=None):
         super().__init__(select, parent)
         self.selected = False
         self.editing = None
+        self.move = move
+        self.dragging = None
+        self.drop_target = None
+        self.pointer = None
         box = QVBoxLayout(self)
-        box.setContentsMargins(8, 7, 8, 8)
-        box.setSpacing(3)
+        box.setContentsMargins(6, 5, 6, 6)
+        box.setSpacing(2)
+        heading = QHBoxLayout()
+        heading.setSpacing(2)
+        box.addLayout(heading)
         title = card.get('title') or ''
         self.title = StrongBodyLabel(title)
         self.title.setToolTip(title)
         self.title.setMinimumWidth(0)
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        box.addWidget(self.title)
+        heading.addWidget(self.title, 1)
+        linked = bool(card.get('linked'))
+        self.link_button = TransparentToggleToolButton(FluentIcon.SYNC, self)
+        self.link_button.setFixedSize(24, 24)
+        self.link_button.setIconSize(QSize(14, 14))
+        self.link_button.setChecked(linked)
+        self.link_button.setToolTip(f"{'已联动' if linked else '未联动'}：{LINK_TEXT}\n点击{'取消' if linked else ''}联动")
+        self.link_button.setAccessibleName('联动二、三号位')
+        self.link_button.setAccessibleDescription(LINK_TEXT)
+        self.link_button.setVisible(link is not None)
+        if link is not None:
+            self.link_button.clicked.connect(lambda _checked=False: link())
+        heading.addWidget(self.link_button)
+        self.badge = StatusBadge(card.get('status', ''), card.get('current_status', ''), card.get('status_tip', ''), self)
+        heading.addWidget(self.badge)
         row = QHBoxLayout()
         row.setSpacing(2)
         box.addLayout(row)
         slots = [list(members) for members in card.get('slots', ())][:4]
         slots += [[] for _ in range(4 - len(slots))]
-        statuses = list(card.get('statuses') or ())
-        current = list(card.get('current_statuses') or ())
         self.slots = []
         for index, members in enumerate(slots):
-            tile = SlotTile(index, members, statuses[index] if index < min(3, len(statuses)) else '',
-                            current[index] if index < min(3, len(current)) else '',
-                            has_active=index != 3 or card.get('bangboo_active', True))
+            tile = SlotTile(index, members, self, has_active=index != BANGBOO or card.get('bangboo_active', True),
+                            host=self if move is not None else None)
             tile.clicked.connect(lambda _checked=False, slot=index: choose(slot))
-            if index == 3:
-                row.addSpacing(4)
+            if index == BANGBOO:
+                row.addSpacing(3)
             row.addWidget(tile, 1)
             self.slots.append(tile)
+        self.layer = DragLayer(self)
         names = [tile.text() for tile in self.slots]
         self.setAccessibleName(f'配队 · {title}')
-        self.setAccessibleDescription('、'.join(names[:3]) + ' · 邦布 ' + names[3])
+        description = '、'.join(names[:3]) + ' · 邦布 ' + names[3]
+        if self.badge.status:
+            description += ' · ' + self.badge.accessibleDescription()
+        self.setAccessibleDescription(description)
+
+    def accepts(self, source_slot, source_index, target_slot, target_index):
+        """Whether the member at `source_index` of `source_slot` can go to `target_index` of `target_slot`."""
+        if not (0 <= source_slot < len(self.slots) and 0 <= target_slot < len(self.slots)):
+            return False
+        if (source_slot == BANGBOO) != (target_slot == BANGBOO) or (source_slot, source_index) == (target_slot, target_index):
+            return False
+        return 0 <= source_index < len(self.slots[source_slot].members) and \
+            0 <= target_index < max(1, len(self.slots[target_slot].members))
+
+    def drop(self, source_slot, source_index, target_slot, target_index):
+        """Hand a move to the board as a finished drag does; returns whether it was accepted."""
+        if self.move is None or not self.accepts(source_slot, source_index, target_slot, target_index):
+            return False
+        self.move(source_slot, source_index, target_slot, target_index)
+        return True
+
+    def target_at(self, pos):
+        """(slot, index) under `pos` (card coordinates), or None outside every tile."""
+        tile = next((tile for tile in self.slots if tile.geometry().contains(pos)), None)
+        return None if tile is None else (tile.index, tile.cell_at(QPointF(pos - tile.pos())))
+
+    def drag_start(self, tile, index):
+        self.dragging = (tile.index, index)
+        self.drop_target = None
+        self.pointer = None
+        self.layer.setGeometry(self.rect())
+        self.layer.raise_()
+        self.layer.show()
+
+    def drag_move(self, pos):
+        self.pointer = QPointF(pos)
+        self.drop_target = self.target_at(pos)
+        accepted = self.drop_target is not None and self.accepts(*self.dragging, *self.drop_target)
+        self.slots[self.dragging[0]].setCursor(
+            Qt.CursorShape.ClosedHandCursor if accepted else Qt.CursorShape.ForbiddenCursor)
+        self.layer.update()
+
+    def drag_finish(self, pos):
+        """End the drag; drop at `pos` (card coordinates), or cancel when it is None."""
+        source = self.dragging
+        target = None if pos is None else self.target_at(pos)
+        self.slots[source[0]].setCursor(Qt.CursorShape.PointingHandCursor)
+        self.dragging = self.drop_target = self.pointer = None
+        self.layer.hide()
+        if target is not None:
+            self.drop(*source, *target)
 
     def set_selected(self, selected):
         self.selected = selected
