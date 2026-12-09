@@ -89,7 +89,21 @@ def smoke(host, temp):
     assert '关卡分队' not in widget.navigation.pages
     widget.resize(1140, 786)
     app.processEvents()
-    widget.team_library.new_card.clicked.emit()
+    widget.team_library.new_card.slots[1].click()
+    assert widget.team_library.editing == (len(widget.team_members), 1)
+    assert widget.team_library.new_card is None
+    picker = widget.team_library.picker
+    for width in (1140, 820, 1140):
+        widget.resize(width, 786)
+        app.processEvents()
+        app.processEvents()
+        viewport = picker.scroll.viewport()
+        visible = [tile for tile in picker.tiles.values() if tile.isVisible()]
+        assert visible and all(tile.geometry().right() < viewport.width() for tile in visible)
+        assert picker.scroll.horizontalScrollBar().maximum() == 0
+    widget.team_draft_cancel.click()
+    widget.team_library.new_card.slots[3].click()
+    assert widget.team_library.editing == (len(widget.team_members), 3) and picker.allow_text
     assert widget.team_draft_bar.isVisible() and widget.team_library.isVisible()
     widget.team_draft_cancel.click()
     assert not widget.team_draft_bar.isVisible() and widget.team_library.isVisible()
@@ -99,7 +113,7 @@ def smoke(host, temp):
     assert board.picker_column() == 0 and board.cards[1].editing == 0
     board.picker.cancel_button.click()
     widget.team_draft_cancel.click()
-    widget.team_library.new_card.clicked.emit()
+    widget.team_library.new_card.slots[0].click()
     row = len(widget.team_members)
     widget.team_draft_preset.setCurrentIndex(1)
     widget.team_draft_name.setText('日常一队')

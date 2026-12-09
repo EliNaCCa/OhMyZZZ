@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QSizePolicy, QVBoxLayout
-from qfluentwidgets import BodyLabel, CardWidget, FluentIcon, IconWidget, StrongBodyLabel, isDarkTheme, themeColor
+from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, isDarkTheme, themeColor
 
 # A slot shows its active member and at most three more candidates; older saves may hold more.
 SLOT_LIMIT = 4
@@ -146,15 +146,16 @@ class SlotTile(QAbstractButton):
         return max(0, len(self.members) - SLOT_LIMIT)
 
     def sizeHint(self):
-        return QSize(72, 72 + self.LABEL)
+        return QSize(92, 100 + self.LABEL)
 
     def set_editing(self, editing):
         self.editing = editing
         self.update()
 
     def face_rect(self):
-        side = min(self.width() - 4, self.height() - self.LABEL - 4)
-        return QRectF((self.width() - side) / 2, 2, side, side)
+        height = self.height() - self.LABEL - 4
+        width = min(self.width() - 4, 120)
+        return QRectF((self.width() - width) / 2, 2, width, height)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -256,8 +257,8 @@ class TeamCard(ActionCard):
         self.selected = False
         self.editing = None
         box = QVBoxLayout(self)
-        box.setContentsMargins(10, 8, 10, 10)
-        box.setSpacing(6)
+        box.setContentsMargins(8, 7, 8, 8)
+        box.setSpacing(3)
         title = card.get('title') or ''
         self.title = StrongBodyLabel(title)
         self.title.setToolTip(title)
@@ -265,7 +266,7 @@ class TeamCard(ActionCard):
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         box.addWidget(self.title)
         row = QHBoxLayout()
-        row.setSpacing(6)
+        row.setSpacing(2)
         box.addLayout(row)
         slots = [list(members) for members in card.get('slots', ())][:4]
         slots += [[] for _ in range(4 - len(slots))]
@@ -278,7 +279,7 @@ class TeamCard(ActionCard):
                             has_active=index != 3 or card.get('bangboo_active', True))
             tile.clicked.connect(lambda _checked=False, slot=index: choose(slot))
             if index == 3:
-                row.addSpacing(6)
+                row.addSpacing(4)
             row.addWidget(tile, 1)
             self.slots.append(tile)
         names = [tile.text() for tile in self.slots]
@@ -314,21 +315,17 @@ class TeamCard(ActionCard):
         painter.drawRoundedRect(rect, self.borderRadius, self.borderRadius)
 
 
-class NewTeamCard(ActionCard):
-    """The board's last card: start a new team."""
+class NewTeamCard(TeamCard):
+    """An empty formation with four direct entry points."""
 
     def __init__(self, create, parent=None):
-        super().__init__(create, parent)
+        super().__init__({'title': '新建配队'}, lambda: create(0), create, parent)
         self.setAccessibleName('新建配队')
-        self.setToolTip('选择三位代理人和邦布，新建一支队伍')
-        box = QHBoxLayout(self)
-        box.setContentsMargins(10, 8, 10, 10)
-        box.addStretch(1)
-        icon = IconWidget(FluentIcon.ADD)
-        icon.setFixedSize(20, 20)
-        box.addWidget(icon)
-        box.addWidget(BodyLabel('新建配队'))
-        box.addStretch(1)
+        for slot, tile in enumerate(self.slots):
+            name = f'选择代理人 {slot + 1}' if slot < 3 else '选择邦布'
+            tile.setText(name)
+            tile.setToolTip(name)
+            tile.setAccessibleName(name)
 
     def paintEvent(self, event):
         super().paintEvent(event)

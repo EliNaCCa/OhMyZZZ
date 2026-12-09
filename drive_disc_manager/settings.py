@@ -186,7 +186,6 @@ class ManagerInterface(BaseInterface):
         self.team_row = -1
         self.team_actions = QWidget(); box.addWidget(self.team_actions)
         engine_bar = QHBoxLayout(self.team_actions); engine_bar.setContentsMargins(0, 0, 0, 0)
-        self.new_team_button = self.button(engine_bar,'新建配队',self.new_native_team)
         self.edit_team_button = self.button(engine_bar,'编辑整队',self.edit_native_team)
         self.team_equipment_button = self.button(engine_bar,'成员配装',self.edit_team_sets)
         self.team_equipment_button.setToolTip('所选代理人在当前阵容里的套装、主属性和音擎偏好')
@@ -228,7 +227,7 @@ class ManagerInterface(BaseInterface):
         self.team_draft_bar.hide()
         self.team_library = TeamBoard(self.select_library_team,
                                       lambda row, slot: self.invoke(lambda: self.swap_card_slot(row, slot)),
-                                      lambda: self.invoke(self.new_native_team))
+                                      lambda slot: self.invoke(lambda: self.new_native_team(slot)))
         box.addWidget(self.team_library, 1)
         self.team_members = []
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
@@ -1055,7 +1054,7 @@ class ManagerInterface(BaseInterface):
                 cards.append(view)
             else:
                 cards[selected] = view
-        self.team_library.populate(cards, selected)
+        self.team_library.populate(cards, selected, show_new=self.team_draft is None)
 
     def select_library_team(self, library_index, selected=None):
         if self.team_draft is not None and library_index != self.team_draft['row']:
@@ -1263,7 +1262,7 @@ class ManagerInterface(BaseInterface):
         groups = list(dict.fromkeys(p.get('simultaneous') for p in profiles if p.get('simultaneous')))
         return canonical, ranks, choices, parties, groups
 
-    def new_native_team(self):
+    def new_native_team(self, slot):
         token = self.edit_token()
         canonical, ranks, choices, parties, groups = self.native_team_context(token[2]['profiles'])
         suggestion = '我的配队'
@@ -1275,6 +1274,7 @@ class ManagerInterface(BaseInterface):
                       members=[dict(agent='', mindscape=0) for _ in range(3)], candidates=[[], [], []],
                       bangboo='', bangbooCandidates=[])
         self.open_team_draft(len(self.team_members), token, [], canonical, ranks, choices, values, parties)
+        self.swap_card_slot(len(self.team_members), slot)
 
     def edit_native_team(self):
         self.edit_card_team(self.team_row)

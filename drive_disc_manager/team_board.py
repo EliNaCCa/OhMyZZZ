@@ -1,5 +1,5 @@
 """The native team board: team cards in two columns and a member chooser beside the card being edited."""
-from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QApplication, QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PrimaryPushButton, PushButton, ScrollArea,
@@ -22,7 +22,7 @@ def transparent(scroll, content, name):
 
 class FaceButton(QAbstractButton):
     """A round portrait; clicking it makes this option the fielded member."""
-    SIZE = 64
+    SIZE = 82
 
     def __init__(self, name, image, parent=None):
         super().__init__(parent)
@@ -88,12 +88,14 @@ class FaceButton(QAbstractButton):
 
 
 class OptionTile(QWidget):
-    """One choosable member: its portrait sets it fielded, its checkbox keeps it as a candidate."""
+    """Click the portrait to field the member, or tick the checkbox to keep a candidate."""
+
+    WIDTH = 98
 
     def __init__(self, name, image, activate, toggle, parent=None):
         super().__init__(parent)
         self.name = name
-        self.setFixedWidth(100)
+        self.setFixedWidth(self.WIDTH)
         box = QVBoxLayout(self)
         box.setContentsMargins(2, 2, 2, 2)
         box.setSpacing(2)
@@ -101,6 +103,8 @@ class OptionTile(QWidget):
         self.portrait.clicked.connect(lambda _checked=False: activate(name))
         box.addWidget(self.portrait, 0, Qt.AlignmentFlag.AlignHCenter)
         self.check = CheckBox(name)
+        label = self.check.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, self.WIDTH - 28)
+        self.check.setText(label)
         self.check.setToolTip(name)
         self.check.setAccessibleName(f'候选 · {name}')
         self.check.setMinimumWidth(0)
@@ -162,11 +166,14 @@ class TeamPicker(SimpleCardWidget):
         self.options = QWidget()
         self.options.setAccessibleName('候选列表')
         self.flow = QGridLayout(self.options)
+        self.flow.setSizeConstraint(QGridLayout.SizeConstraint.SetNoConstraint)
         self.flow.setContentsMargins(0, 0, 0, 0)
         self.flow.setHorizontalSpacing(4)
         self.flow.setVerticalSpacing(6)
         self.flow.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         transparent(self.scroll, self.options, 'teamPickerOptions')
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().installEventFilter(self)
         box.addWidget(self.scroll, 1)
         self.status = BodyLabel()
         self.status.setWordWrap(True)
@@ -221,7 +228,8 @@ class TeamPicker(SimpleCardWidget):
 
     def filter(self, text):
         terms = text.casefold().split()
-        columns = max(1, (self.scroll.viewport().width() - 16) // 104)
+        gap = self.flow.horizontalSpacing()
+        columns = max(1, (self.scroll.viewport().width() + gap) // (OptionTile.WIDTH + gap))
         index = 0
         for name, tile in self.tiles.items():
             self.flow.removeWidget(tile)
@@ -230,9 +238,15 @@ class TeamPicker(SimpleCardWidget):
             if visible:
                 self.flow.addWidget(tile, index // columns, index % columns)
                 index += 1
+        self.flow.invalidate()
+        self.options.setMinimumHeight(self.flow.sizeHint().height())
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize and watched is self.scroll.viewport():
+            QTimer.singleShot(0, self, self.reflow)
+        return super().eventFilter(watched, event)
+
+    def reflow(self):
         self.filter(self.search.text())
 
     def toggle(self, name, checked):
@@ -306,7 +320,7 @@ class TeamBoard(QWidget):
     column and opens the chooser in the other.
 
     select(row) runs when a card is clicked, choose(row, slot) when one of its tiles is (slot 3 is the bangboo),
-    create() for the new-team card. The board does not change selection or open the chooser by itself."""
+    create(slot) for a position in the new-team card. The board never selects on its own."""
 
     def __init__(self, select, choose, create, parent=None):
         super().__init__(parent)
@@ -334,7 +348,7 @@ class TeamBoard(QWidget):
         self.picker.hide()
         self.box.addWidget(self.picker, 1)
 
-    def populate(self, cards, selected=-1):
+    def populate(self, cards, selected=-1, *, show_new=True):
         """Show `cards` (dicts with title, slots and optional statuses/current_statuses) and select row `selected`.
         Closes the chooser."""
         focus = QApplication.focusWidget()
@@ -348,7 +362,7 @@ class TeamBoard(QWidget):
         self.cards = [TeamCard(card, lambda row=row: self.on_select(row),
                                lambda slot, row=row: self.on_choose(row, slot), self.content)
                       for row, card in enumerate(cards)]
-        self.new_card = NewTeamCard(lambda: self.on_create(), self.content)
+        self.new_card = NewTeamCard(self.on_create, self.content) if show_new else None
         self.arrange()
         self.select_row(selected)
         if refocus and refocus[0] < len(self.cards):
@@ -415,7 +429,7 @@ class TeamBoard(QWidget):
     def arrange(self):
         columns = 1 if self.editing is not None else self.fitting_columns()
         self.columns = columns
-        widgets = [*self.cards, self.new_card] if self.new_card is not None else []
+        widgets = [*self.cards, self.new_card] if self.new_card is not None else self.cards
         for widget in widgets:
             self.grid.removeWidget(widget)
         for index, widget in enumerate(widgets):
