@@ -98,18 +98,19 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     fields = with_set_rankings(rules.get('fields', {}), rules.get('sourceCells', {}))
     matrix, local_matrix = matrix_keys(fields), matrix_keys(cfg['overrides'])
     catalog = roster_catalog(z, fields, cfg, wiki or {}, known_owned)
-    profiles, targets = team_plan_inputs(cfg['profiles'], reserve_profiles, catalog, fields,
-                                         cfg['overrides'], names, wiki or {})
+    profiles, targets, pen_targets = team_plan_inputs(cfg['profiles'], reserve_profiles, catalog, fields,
+                                                      cfg['overrides'], names, wiki or {}, rina=cfg.get('rinaPenPriority'))
     if targets:
         catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
                    else item for item in catalog]
-    by_set, unresolved, excluded = compile_roster(catalog, fields, cfg['overrides'], reverse, set_targets=targets)
+    by_set, unresolved, excluded = compile_roster(catalog, fields, cfg['overrides'], reverse,
+                                                  set_targets=targets, pen_targets=pen_targets)
     stock = cfg.get('includeOwned', True)
     owned = [item for item in catalog if item['owned'] and item['selected'] and not item['excluded']]
     if stock:
         # An unused disc may still have a known build on a character outside the account.
         all_sets, _, _ = compile_roster([dict(item, selected=True) for item in catalog], fields,
-                                        cfg['overrides'], reverse, set_targets=targets)
+                                        cfg['overrides'], reverse, set_targets=targets, pen_targets=pen_targets)
     if stats_only:
         slots = Counter((d['location'], d['slotKey']) for d in ds if d.get('location') and d.get('ownerSource') != 'showcase')
         if any(count > 1 for count in slots.values()):

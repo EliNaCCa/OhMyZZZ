@@ -3,7 +3,7 @@ import http.client
 import json
 from collections import Counter
 from decimal import Decimal, InvalidOperation
-from itertools import combinations
+from itertools import product
 from math import prod
 from urllib.parse import urlsplit
 from .store import fingerprint
@@ -319,37 +319,41 @@ def plan_priority(row):
 
 
 def candidate_priority(row):
-    return plan_priority(row), -row.get('matchedSlotMains', 0)
+    return plan_priority(row), -row.get('rinaSlot5Pen', False), -row.get('matchedSlotMains', 0)
 
 
 def _main_searches(profile, discs):
     """Keep the original target and search each feasible subset of up to three preferences."""
     preferences = {int(slot): STATS[key][0] for slot, key in profile.get('teamSlotMains', {}).items()}
     filters = [{}]
-    matched_ids = set()
-    if preferences:
+    matched_ids, pen_ids = set(), set()
+    preferred = {slot: {kind} for slot, kind in preferences.items()}
+    if profile.get('rinaPenPriority'):
+        preferred.setdefault(5, set()).add('PEN_RATIO')
+    if preferred:
         allowed = profile['request'].get('slotAllowedMainStats') or {}
-        mixed, matching = set(), set()
+        available = {slot: set() for slot in preferred}
         for disc in discs:
             slot = disc['slot']
-            if slot not in preferences or disc.get('discarded'):
+            if slot not in preferred or disc.get('discarded'):
                 continue
             kind = disc['mainStat']['type']
             permitted = allowed.get(str(slot))
             if permitted and kind not in permitted:
                 continue
-            if kind == preferences[slot]:
+            available[slot].add(kind)
+            if kind == preferences.get(slot):
                 matched_ids.add(disc['id'])
-                matching.add(slot)
-            else:
-                mixed.add(slot)
-        # Only narrow slots where the available inventory allows both a match and a fallback.
-        slots = sorted(matching & mixed)
-        for count in range(len(slots), 0, -1):
-            for subset in combinations(slots, count):
-                limited = {str(slot): [preferences[slot]] for slot in subset}
+            if profile.get('rinaPenPriority') and slot == 5 and kind == 'PEN_RATIO':
+                pen_ids.add(disc['id'])
+        # Search each feasible narrow preference as well as the unrestricted fallback.
+        options = [(slot, sorted(kinds & preferred[slot])) for slot, kinds in available.items()
+                   if len(kinds) > 1 and kinds & preferred[slot]]
+        for choices in product(*([None, *kinds] for _, kinds in options)):
+            limited = {str(slot): [kind] for (slot, _), kind in zip(options, choices) if kind}
+            if limited:
                 filters.append({'slotAllowedMainStats': {**allowed, **limited}})
-    return filters, matched_ids
+    return filters, matched_ids, pen_ids
 
 
 def _planned_candidates(url, profile, discs, current, request):
@@ -358,7 +362,7 @@ def _planned_candidates(url, profile, discs, current, request):
     variants = list(optimizer_requests(profile))
     planned = bool(profile.get('discSetPlans'))
     builds, problems = {}, []
-    main_filters, matched_ids = _main_searches(profile, discs)
+    main_filters, matched_ids, pen_ids = _main_searches(profile, discs)
     for index, priority, args in variants:
         for extra in main_filters:
             configured = dict(profile, request=dict(args, **extra) if extra else args)
@@ -377,6 +381,8 @@ def _planned_candidates(url, profile, discs, current, request):
                                          two=args.get('required2Set', ''))
                 if matched_ids:
                     row['matchedSlotMains'] = sum(fp in matched_ids for fp in ids)
+                if pen_ids:
+                    row['rinaSlot5Pen'] = not pen_ids.isdisjoint(ids)
                 builds[ids] = row
     if not builds:
         if len(problems) == 1:

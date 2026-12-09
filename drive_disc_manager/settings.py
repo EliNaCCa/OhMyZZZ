@@ -312,6 +312,10 @@ class ManagerInterface(BaseInterface):
                 steps.valueChanged.connect(lambda value: self.invoke(lambda: self.set_limit('upgradeSteps', value)))
                 self.limits['upgradeSteps'] = steps
                 budget.addWidget(steps); budget.addStretch(); box.addWidget(self.upgrade_budget)
+        self.rina_priority = CheckBox('丽娜队优先穿透率')
+        self.rina_priority.setToolTip('丽娜出场时，一号位代理人优先选五号位穿透率，河豚电音与最高档两件套并列。')
+        self.rina_priority.clicked.connect(lambda checked: self.set_flag('rinaPenPriority', checked))
+        box.addWidget(self.rina_priority)
         self.scanner_note = BodyLabel(); self.scanner_note.setWordWrap(True); box.addWidget(self.scanner_note)
         bar = QHBoxLayout(); box.addLayout(bar)
         self.button(bar,'配装器地址',self.configure_optimizer)
@@ -853,6 +857,7 @@ class ManagerInterface(BaseInterface):
         self.last_seen_title, can_recount = show_observations(self.last_seen, self.fill, self.root, not self.rows and not self.report, self.agent_labels)
         self.recount_account = self.root if can_recount else None
         for key,toggle in self.flags.items(): toggle.setValue(bool(self.cfg.get(key)), emit_signal=False)
+        self.rina_priority.setChecked(self.cfg['rinaPenPriority'])
         self.flags['autoFullReview'].setVisible(cn_export)
         for key in ('protect15', 'protectNaturalCrit'):
             self.flags[key].setVisible(not self.cfg.get('includeOwned', True))
@@ -1060,12 +1065,15 @@ class ManagerInterface(BaseInterface):
         names = self.set_names
         overrides = self.cfg['overrides']
 
-        def equipment(profile):
+        def equipment(profile, lineup):
+            from .team_sets import rina_pen_active
+
+            rina = self.cfg.get('rinaPenPriority', False) and rina_pen_active(profile, lineup)
             actor = actors.get(agent_id(profile_agent(profile))) or actors.get(agent_id(profile.get('agentKey') or '')) or {}
             item = dict(profile, builds=actor.get('builds', ()), guides=actor.get('guides', ()))
-            plan, source = primary_set_plan(item, fields, overrides, names)
+            plan, source = primary_set_plan(item, fields, overrides, names, rina=rina)
             if not plan:
-                return (), '尚未选定主选套装'
+                return (), ('丽娜队 · 五号位优先穿透率\n' if rina else '') + '尚未选定主选套装'
             four = plan['four']
             twos = plan_twos(plan)
             two = twos[0] if twos else ''
@@ -1078,7 +1086,8 @@ class ManagerInterface(BaseInterface):
             effects = selected_effects(four, two, names)
             if len(twos) > 1:
                 effects += '\n同优先级两件套：' + '、'.join(names.get(key, key) for key in twos)
-            return icons, f'{origins[source]}\n{effects}'.strip()
+            bonus = '\n丽娜队 · 五号位优先穿透率' if rina else ''
+            return icons, f'{origins[source]}{bonus}\n{effects}'.strip()
         if self.team_draft is not None:
             draft = self.team_draft
             values = self.team_draft_values()
@@ -1095,7 +1104,7 @@ class ManagerInterface(BaseInterface):
                     lead = next(p for p in predicted if p['name'] == lead_name)
                     lineup = sorted((p for p in predicted if p.get('nativeTeamId') == lead['nativeTeamId']
                                      and p.get('simultaneous') == lead['simultaneous']), key=lambda p: p['nativeSlot'])
-                    view['equipment'] = [equipment(p) for p in lineup]
+                    view['equipment'] = [equipment(p, lineup) for p in lineup]
             if keep_picker:
                 self.team_library.update_card(draft['row'], view)
                 return
@@ -1105,7 +1114,7 @@ class ManagerInterface(BaseInterface):
             title = lead.get('nativeTeamName') or (lead.get('simultaneous') if len(members) == 3 else lead['name'])
             view_saved = card(title, [game_data.agent_name_of(agent_id(profile_agent(p))) or profile_agent(p)
                                       for p in lineup], candidates, lead.get('nativeLinkedSlots', False))
-            view_saved['equipment'] = [equipment(profile) for profile in lineup]
+            view_saved['equipment'] = [equipment(profile, lineup) for profile in lineup]
             cards.append(view_saved)
         if self.team_draft is not None:
             selected = draft['row']
@@ -1626,7 +1635,31 @@ class ManagerInterface(BaseInterface):
         from .mys_roster import cached_roster
         from .roster import agent_id, scanner_agent_key
         from .wengines import agent_engine_preferences
+        from .native_team import profile_agent
+        from .challenge import agent_labels
         wiki = read(wiki_path(), {})
+        aliases = agent_labels(wiki)
+
+        def identity(name):
+            key = agent_id(name)
+            return aliases.get(key, key)
+
+        actor_name = identity(profile_agent(profile))
+        disc_sources = []
+        seen_lineups = set()
+        for other_index, other in enumerate(token[2]['profiles']):
+            if other_index != index and identity(profile_agent(other)) == actor_name:
+                if other.get('discSetPlans') or other.get('teamSlotMains'):
+                    disc_sources.append((other['name'], other))
+            for key, variant in (other.get('nativeVariants') or {}).items():
+                lineup_key = other.get('nativeTeamId'), key
+                if lineup_key in seen_lineups:
+                    continue
+                seen_lineups.add(lineup_key)
+                for name, member in variant['members'].items():
+                    if identity(name) == actor_name and (member.get('discSetPlans') or member.get('teamSlotMains')):
+                        label = other.get('nativeTeamName') or other['name']
+                        disc_sources.append((f"{label} · {' / '.join(variant['roster'])}", member))
         actors = {}
         for choice in self.agents:
             for name in (choice['label'], choice['name'], choice['key']):
@@ -1643,7 +1676,8 @@ class ManagerInterface(BaseInterface):
         inventory = read(snapshot_path(self.root, self.cfg), {})
         self.team_set_editor.present(item, fields, token[2].get('overrides', {}), self.set_names,
                                      wiki=wiki, inventory=inventory, roster=cached_roster(self.root),
-                                     engine_preferences=agent_engine_preferences(token[2], profile))
+                                     engine_preferences=agent_engine_preferences(token[2], profile),
+                                     disc_sources=disc_sources)
         self.team_library.open_equipment(self.team_set_panel, self.team_row)
 
     def save_team_sets(self):

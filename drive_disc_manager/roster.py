@@ -234,7 +234,7 @@ def parse_substats(values):
     return stat_parts('subs', values)[0]
 
 
-def compile_roster(catalog, fields, overrides, set_aliases=None, *, set_targets=None):
+def compile_roster(catalog, fields, overrides, set_aliases=None, *, set_targets=None, pen_targets=None):
     aliases = set_aliases or {}
     def set_id(name):
         return identifier(aliases.get(name, name))
@@ -293,8 +293,12 @@ def compile_roster(catalog, fields, overrides, set_aliases=None, *, set_targets=
             unresolved.append((item['label'], field))
         if not unclear_fields and not sets and not (has_set_fields and all_set_fields_excluded):
             unresolved.append(item['label'])
+        pen_sets = {set_id(name) for name in (pen_targets or {}).get(item.get('key'), ())}
         for key, set_fields in sets.items():
-            by_set[key].append((item,set_fields,slot_rules,preferred,sub_fields,unknown_substats))
+            rules = slot_rules
+            if key in pen_sets:
+                rules = {**rules, '5': [*rules.get('5', ()), ('丽娜队优先穿透率', {'pen_'}, False)]}
+            by_set[key].append((item,set_fields,rules,preferred,sub_fields,unknown_substats))
     return by_set, unresolved, excluded
 
 

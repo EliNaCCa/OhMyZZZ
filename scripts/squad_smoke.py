@@ -217,7 +217,9 @@ def smoke(host, temp):
 
     expected_candidates = [{'配装角色', '队友乙'}, {'队友甲', '配装角色'}, {'队友乙', '新队友'}]
     assert all([set(slot) for slot in p['nativeCandidates']] == expected_candidates for p in edited)
-    lineup_plans = [dict(four='SwingJazz', two='WoodpeckerElectro', reserve=False)]
+    lineup_plans = [dict(four='SwingJazz', two='WoodpeckerElectro', reserve=True),
+                    dict(four='SwingJazz', two='PufferElectro', reserve=False),
+                    dict(four='SwingJazz', twos=['PolarMetal', 'FreedomBlues'], reserve=True)]
     buttons = board.cards[row].findChildren(QAbstractButton)
     summary = next(button for button in buttons if button.accessibleName().startswith('配装角色的主选套装'))
     summary.click()
@@ -233,9 +235,29 @@ def smoke(host, temp):
 
     with patch.object(WEngineChoiceEditor, 'exec', select_test_engine):
         widget.team_set_editor.engine_button.click()
-    with patch.object(widget.team_set_editor.primary, 'value', return_value=lineup_plans[0]):
-        widget.team_set_editor.saved.emit()
+    setup = widget.team_set_editor
+    setup.load_plan_rows(lineup_plans)
+    main_choice = setup.slot_mains['5']
+    main_choice.setCurrentIndex(1)
+    preferred_main = main_choice.currentData()
+    setup.saved.emit()
     assert lead_plans() == lineup_plans
+    widget.open_team_sets(team_names().index(lead_name))
+    assert setup.values()['discSetPlans'] == lineup_plans
+    from drive_disc_manager.team_set_editor import SuitPlanChoiceEditor
+    pairs = [('SwingJazz', two) for two in ('WoodpeckerElectro', 'PufferElectro', 'PolarMetal', 'FreedomBlues', 'ChaosJazz')]
+    with patch.object(SuitPlanChoiceEditor, 'exec', return_value=1), patch.object(SuitPlanChoiceEditor, 'values', return_value=pairs):
+        setup.choose_plans()
+    assert setup.values()['discSetPlans'] == [*lineup_plans, dict(four='SwingJazz', two='ChaosJazz', reserve=False)]
+    setup.canceled.emit()
+    widget.open_team_sets(0)
+    source_index = setup.copy_plan.findText(lead_name)
+    assert source_index > 0
+    setup.copy_plan.activated.emit(source_index)
+    assert setup.values()['discSetPlans'] == lineup_plans
+    assert setup.values()['teamSlotMains'] == {'5': preferred_main}
+    assert config(account)['profiles'][0]['discSetPlans'] == imported[0]['discSetPlans']
+    setup.canceled.emit()
     summaries = [button for button in board.cards[row].findChildren(QAbstractButton)
                  if button.accessibleName().startswith('配装角色的主选套装')]
     from drive_disc_manager.suit_effects import suit_icon

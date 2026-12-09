@@ -105,7 +105,8 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
             assess_growth(row, cfg)
         fields = with_set_rankings(rules.get('fields', {}), rules.get('sourceCells', {}))
         catalog = roster_catalog({'discs':[disc]}, fields, cfg, wiki, known_owned)
-        _, targets = team_plan_inputs((), cfg['profiles'], catalog, fields, cfg['overrides'], names, wiki)
+        _, targets, pen_targets = team_plan_inputs((), cfg['profiles'], catalog, fields, cfg['overrides'], names, wiki,
+                                                   rina=cfg.get('rinaPenPriority'))
         if targets:
             catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
                        else item for item in catalog]
@@ -113,14 +114,14 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
             row['ownedUses'] = {}
         from .subscriptions import matrix_keys
         assess_rules(row, cfg, fields, reverse, *compile_roster(catalog, fields, cfg['overrides'], reverse,
-                                                                 set_targets=targets),
+                                                                 set_targets=targets, pen_targets=pen_targets),
                      matrix=matrix_keys(fields), local_matrix=matrix_keys(cfg['overrides']))
         if cfg.get('includeOwned', True):
             from .owned_stock import BLANKET, apply_stock, describe_stock
             from .potential import group_key
             from .reserve_policy import normalized_rule
             all_sets, _, _ = compile_roster([dict(item, selected=True) for item in catalog], fields,
-                                            cfg['overrides'], reverse, set_targets=targets)
+                                            cfg['overrides'], reverse, set_targets=targets, pen_targets=pen_targets)
             describe_stock(row, [item for item in catalog if item['selected'] and item['owned'] and not item['excluded']], all_sets)
             row['reasons'] = [r for r in row['reasons'] if r not in BLANKET]
             if not row['review'] and not row['reasons'] and row.get('development'):

@@ -62,9 +62,10 @@ def smoke_subscription_plans():
             continue
         raise AssertionError(bad)
     searched = [(index, priority, args['required4Set'], args['required2Set'])
-                for index, priority, args in optimizer_requests(dict(request={}, discSetPlans=plans))]
+                for index, priority, args in optimizer_requests(dict(request={}, discSetPlans=[
+                    *plans, dict(four='SwingJazz', two='WoodpeckerElectro')]))]
     assert searched == [(0, 0, 'PolarMetal', 'PufferElectro'), (0, 0, 'PolarMetal', 'SwingJazz'),
-                        (1, 1, 'SwingJazz', 'PolarMetal')]
+                        (1, 1, 'SwingJazz', 'PolarMetal'), (2, 2, 'SwingJazz', 'WoodpeckerElectro')]
     source_cells = {
         'build/Ellen Joe/sets4':{'Prydwen Builds':{'cells':[['F2','4pc_0','Polar Metal'],
                                                            ['G2','4pc_1','Woodpecker Electro']]}},
@@ -94,6 +95,62 @@ def smoke_subscription_plans():
     assert not report['issues'] and seen[0]['discSetPlans'] == [expected]
     assert 'discSetPlans' not in profile and 'discSetPlans' not in cfg['profiles'][0]
     print('PASS independent subscription ranks supply an unpersisted native 4+2 default')
+
+
+def smoke_rina_priority():
+    from copy import deepcopy
+    from drive_disc_manager.roster import compile_roster, explain
+    from drive_disc_manager.team_sets import plan_twos, primary_set_plan, team_plan_inputs
+
+    names = {'PolarMetal':'极地重金属', 'PufferElectro':'河豚电音', 'SwingJazz':'摇摆爵士'}
+    lead = dict(nativeTeamId='team', nativeSlot=0, request=dict(characterName='Ellen',
+                slotAllowedMainStats={'5':['ICE_DMG'], '4':['CRIT_RATE']}),
+                discSetPlans=[dict(four='PolarMetal', two='SwingJazz'),
+                              dict(four='PolarMetal', twos=['河豚电音', 'WoodpeckerElectro']),
+                              dict(four='SwingJazz', two='PufferElectro')])
+    rina = dict(nativeTeamId='team', nativeSlot=2, request=dict(characterName='Alexandrina Sebastiane (Rina)'))
+    actor = dict(name='Ellen', label='艾莲', key='ellen', builds=['Ellen'], guides=[], selected=True, owned=True)
+    fields = {'build/Ellen/sets4':['PolarMetal'], 'build/Ellen/sets2':['SwingJazz'], 'build/Ellen/slot5':['Ice DMG']}
+
+    def inputs(party, enabled=True, rules=fields):
+        return team_plan_inputs(party, None, [actor], rules, {}, names, {}, rina=enabled)
+
+    saved = deepcopy(lead)
+    (other, effective), targets, pen = inputs([rina, lead])
+    assert 'rinaPenPriority' not in other and effective['request']['slotAllowedMainStats'] == {
+        '5':['PEN_RATIO', 'ICE_DMG'], '4':['CRIT_RATE']}
+    assert [plan_twos(row) for row in effective['discSetPlans']] == [
+        ('SwingJazz', 'PufferElectro'), ('WoodpeckerElectro',), ('PufferElectro',)]
+    assert targets == pen == {'ellen': {'PolarMetal', 'SwingJazz', 'PufferElectro'}}
+    assert lead == saved and 'rinaPenPriority' not in inputs([rina, lead], False)[0][1]
+    assert 'rinaPenPriority' not in inputs([dict(rina, nativeTeamId='other'), lead])[0][1]
+
+    target = dict(lead, discSetPlans=[], request=dict(characterName='Ellen', required4Set='极地重金属', required2Set='摇摆爵士'))
+    pair = primary_set_plan(target, fields, {}, names, rina=True)
+    assert pair == (dict(four='PolarMetal', twos=['SwingJazz', 'PufferElectro'], reserve=True), 'target')
+    assert inputs([rina, target])[0][1]['discSetPlans'] == [pair[0]]
+    inherited = dict(lead, discSetPlans=[])
+    assert inputs([rina, inherited])[0][1]['discSetPlans'] == [pair[0]]
+    assert not inputs([rina, inherited], rules={})[0][1]['discSetPlans']
+    illegal = dict(lead, discSetPlans=[dict(four='河豚电音', two='SwingJazz')])
+    assert inputs([rina, illegal])[0][1]['discSetPlans'] == illegal['discSetPlans']
+
+    # Benched Rina only affects the saved roster where she actually starts.
+    variant = dict(roster=['Ellen', 'Rina', 'Lycaon'], members={'Ellen': target})
+    bench = dict(lead, nativeCandidates=[['Ellen'], ['Lycaon'], ['Rina']], nativeVariants={'old': variant},
+                 discSetPlans=[dict(four='HormonePunk', two='WoodpeckerElectro')])
+    (current,), stock, pen = inputs([bench])
+    assert 'rinaPenPriority' not in current and 'PufferElectro' in pen['ellen']
+    compiled = compile_roster([actor], fields, {}, set_targets=stock, pen_targets=pen)
+    def useful(suit, main):
+        row = dict(set=suit, slot='5', main=main, recommendations=[], ruleUses=[], review=[], rolls={}, ownedUses={})
+        explain(row, *compiled)
+        return bool(row['ownedUses'])
+    assert useful('PufferElectro', 'pen_') and not useful('HormonePunk', 'pen_')
+    assert not inputs([dict(bench, nativeCandidates=[['Ellen','Lycaon'], ['Lycaon','Ellen'], ['Rina']])])[2]
+    assert not inputs([dict(bench, nativeCandidates=[['Ellen'], ['Lycaon','Other'], ['Other','Rina']],
+                            nativeLinkedSlots=True)])[2]
+    print('PASS Rina priority follows the fielded native lead and only unambiguous saved lineups')
 
 
 def smoke_role_targets(endpoint, pieces):
@@ -162,6 +219,7 @@ def smoke_contested_shortlist(endpoint, pieces):
 
 def smoke(source):
     smoke_subscription_plans()
+    smoke_rina_priority()
     with TemporaryDirectory() as tmp:
         root = Path(tmp)/'1'
         game_data_fixture.install(root)          # the names the plan shows are the game's own data
@@ -208,6 +266,19 @@ def smoke(source):
             fixed_ice = dict(preferred, request=dict(target, slotAllowedMainStats={'5':['ICE_DMG']}))
             choice = select_candidate(candidate_pool(endpoint, fixed_ice, available+[pen5], set()), fixed_ice, set())
             assert choice['ids'][4] == borrowed[4]['id']
+            # Puffer can only complete the PEN pair if slots 4 and 6 both give up their preferred main.
+            puffer4 = dict(pieces[3], id='puffer4', setName='河豚电音', mainStat={'type':'ATK_PERCENT', 'value':30})
+            puffer5 = dict(pen5, id='puffer5', setName='河豚电音')
+            four6 = dict(pieces[5], id='four6', mainStat={'type':'ENERGY_REGEN', 'value':60})
+            competing = pieces[:4] + borrowed[4:] + [puffer4, puffer5, four6]
+            jazz = dict(four='谶羽之誓', two='摇摆爵士')
+            enabled = dict(request=target, rinaPenPriority=True, teamSlotMains={'4':'hp_', '6':'atk_'},
+                           discSetPlans=[dict(four='谶羽之誓', twos=['摇摆爵士','河豚电音'])])
+            choice = select_candidate(candidate_pool(endpoint, enabled, competing, set()), enabled, set())
+            assert choice['ids'][3:] == ['puffer4', 'puffer5', 'four6']
+            ranked = dict(enabled, discSetPlans=[jazz, dict(four='谶羽之誓', two='河豚电音')])
+            choice = select_candidate(candidate_pool(endpoint, ranked, competing, set()), ranked, set())
+            assert choice['ids'][4:] == [d['id'] for d in borrowed[4:]] and choice['matchedSlotMains'] == 2
             other = dict(pieces[2],id='cd',subStats=[dict(type='CRIT_DMG',value=4.8)])
             weak = dict(target, baseCritRate=0.00001)
             result = loopback_json(endpoint,'/api/optimize',dict(weak,discs=pieces+[other]))

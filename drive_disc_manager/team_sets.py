@@ -4,6 +4,12 @@ from itertools import permutations
 from .guide_sets import UNKNOWN
 from .store import equipment_key, equipment_keys
 from .subscriptions import effective
+from .native_team import profile_agent
+from .team_core import canonical_agent
+
+
+RINA_SLOT_MAINS = {'5': 'pen_'}
+_PUFFER = 'PufferElectro'
 
 
 def plan_twos(plan):
@@ -187,91 +193,147 @@ def inherits_set_plan(profile):
             and not any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets')))
 
 
-def primary_set_plan(item, fields, overrides, names):
+def rina_pen_active(profile, profiles):
+    """Active members retain their native slots when the group's allocation order changes."""
+    team = profile.get('nativeTeamId')
+    return bool(team and profile.get('nativeSlot') == 0 and any(
+        member.get('nativeTeamId') == team and member.get('simultaneous') == profile.get('simultaneous')
+        and canonical_agent(profile_agent(member)) == '丽娜' for member in profiles))
+
+
+def _rina_plans(plans, names, reverse):
+    """Promote Puffer alongside the primary two-piece choices for this four-piece set."""
+    four = equipment_key(plans[0]['four'], names, reverse)
+    if four == _PUFFER:
+        return plans
+    result = []
+    for index, row in enumerate(plans):
+        if equipment_key(row['four'], names, reverse) != four:
+            result.append(row)
+            continue
+        twos = plan_twos(row)
+        others = [two for two in twos if equipment_key(two, names, reverse) != _PUFFER]
+        has_puffer = len(others) < len(twos)
+        if index == 0 and not has_puffer:
+            result.append(_plan(row['four'], [*twos, _PUFFER], reserve=row.get('reserve', False)))
+        elif index and has_puffer:
+            if others:
+                result.append(_plan(row['four'], others, reserve=row.get('reserve', False)))
+        else:
+            result.append(row)
+    return result
+
+
+def _plain_pair(request):
+    return (request.get('setPattern') in (None, '', '4+2') and not request.get('required2Sets')
+            and request.get('required4Set') and request.get('required2Set'))
+
+
+def primary_set_plan(item, fields, overrides, names, *, rina=False):
     """Return the displayed primary set plan and its source."""
+    def displayed(plan, source):
+        if rina and plan:
+            plan = _rina_plans([plan], names, equipment_keys(names))[0]
+        return plan, source
+
     if item.get('discSetPlans'):
-        return recommended_plan(item, fields, overrides, names), 'lineup'
+        return displayed(recommended_plan(item, fields, overrides, names), 'lineup')
     request = item.get('request') or {}
     reverse = equipment_keys(names)
     four, two = (equipment_key(request[key], names, reverse) if request.get(key) else ''
                  for key in ('required4Set', 'required2Set'))
     if four or two:
-        return dict(four=four, two=two, reserve=True), 'target'
+        plan = dict(four=four, two=two, reserve=True)
+        return displayed(plan, 'target') if _plain_pair(request) and four != two else (plan, 'target')
     if inherits_set_plan(item):
         plan = recommended_plan(item, fields, overrides, names)
         if plan:
-            return plan, 'subscription'
+            return displayed(plan, 'subscription')
     return None, ''
 
 
-def _reachable(roster, candidates, linked):
+def _reachable_leads(roster, candidates, linked):
     if len(roster) != 3 or len(candidates) != 3:
-        return False
-    for first, second, third in permutations(roster):
-        if first not in candidates[0]:
-            continue
-        if linked:
-            if (second, third) in zip(candidates[1], candidates[2]):
-                return True
-        elif second in candidates[1] and third in candidates[2]:
-            return True
-    return False
+        return set()
+    return {first for first, second, third in permutations(roster) if first in candidates[0]
+            and ((second, third) in zip(candidates[1], candidates[2]) if linked else
+                 second in candidates[1] and third in candidates[2])}
 
 
-def _saved_members(profiles):
+def _saved_members(profiles, rina):
     seen = set()
     for profile in profiles:
-        yield profile
+        yield profile, rina and rina_pen_active(profile, profiles)
         team = profile.get('nativeTeamId')
         for lineup, variant in (profile.get('nativeVariants') or {}).items():
             # Each active member carries the same saved actual lineups for this team.
-            identity = team, lineup
+            identity = profile.get('simultaneous'), team, lineup
             if identity not in seen:
                 seen.add(identity)
-                if not _reachable(variant['roster'], profile.get('nativeCandidates', ()),
-                                  profile.get('nativeLinkedSlots')):
+                leads = _reachable_leads(variant['roster'], profile.get('nativeCandidates', ()),
+                                         profile.get('nativeLinkedSlots'))
+                if not leads:
                     continue
-                for member in variant['members'].values():
-                    yield dict(member, nativeTeamId=team)
+                use_pen = (rina and team and len(leads) == 1
+                           and any(canonical_agent(name) == '丽娜' for name in variant['roster']))
+                for name, member in variant['members'].items():
+                    yield dict(member, nativeTeamId=team), use_pen and name in leads
 
 
-def team_plan_inputs(profiles, reserve_profiles, catalog, fields, overrides, names, wiki):
+def team_plan_inputs(profiles, reserve_profiles, catalog, fields, overrides, names, wiki, *, rina=False):
     """Resolve active allocation profiles and stock needs across saved actual lineups."""
     from .roster import agent_id
 
     if not profiles and not reserve_profiles:
-        return profiles, {}
+        return profiles, {}, {}
     actors = _catalog_actors(catalog, wiki)
     defaults = {}
+    reverse = equipment_keys(names)
 
     def actor_for(profile):
         return (actors.get(agent_id(profile['request'].get('characterName', '')))
                 or actors.get(agent_id(profile.get('agentKey', ''))))
 
-    def plans_for(profile, actor):
-        if not actor or not inherits_set_plan(profile):
-            return profile.get('discSetPlans') or ()
+    def plans_for(profile, actor, use_pen):
+        plans = profile.get('discSetPlans') or ()
+        if plans:
+            return _rina_plans(plans, names, reverse) if use_pen else plans
+        if not inherits_set_plan(profile):
+            if use_pen and _plain_pair(profile['request']):
+                primary, _ = primary_set_plan(profile, fields, overrides, names, rina=True)
+                if len(plan_twos(primary)) > 1:
+                    return [primary]
+            return ()
+        if not actor:
+            return ()
         key = actor['key']
         if key not in defaults:
             plan = recommended_plan(actor, fields, overrides, names)
             defaults[key] = [plan] if plan else ()
-        return defaults[key]
+        plans = defaults[key]
+        return _rina_plans(plans, names, reverse) if plans and use_pen else plans
 
     active = []
     for profile in profiles:
-        if inherits_set_plan(profile) and (plans := plans_for(profile, actor_for(profile))):
+        use_pen = rina and rina_pen_active(profile, profiles)
+        if use_pen:
+            request = profile['request']
+            allowed = request.get('slotAllowedMainStats') or {}
+            if allowed.get('5') and 'PEN_RATIO' not in allowed['5']:
+                request = dict(request, slotAllowedMainStats={**allowed, '5': ['PEN_RATIO', *allowed['5']]})
+            profile = dict(profile, request=request, rinaPenPriority=True)
+        if (use_pen or inherits_set_plan(profile)) and (plans := plans_for(profile, actor_for(profile), use_pen)):
             profile = dict(profile, discSetPlans=plans)
         active.append(profile)
 
-    reverse = equipment_keys(names)
-    targets = {}
-    for profile in _saved_members(active if reserve_profiles is None else reserve_profiles):
+    targets, pen_targets = {}, {}
+    for profile, use_pen in _saved_members(profiles if reserve_profiles is None else reserve_profiles, rina):
         if not profile.get('enabled', True) and not profile.get('needsTarget'):
             continue
         actor = actor_for(profile)
         if not actor:
             continue
-        plans = plans_for(profile, actor)
+        plans = plans_for(profile, actor, use_pen)
         if plans:
             suits = _reserve_suits(plans, names, reverse)
         else:
@@ -284,7 +346,9 @@ def team_plan_inputs(profiles, reserve_profiles, catalog, fields, overrides, nam
             if len(suits) != 2:
                 continue
         targets.setdefault(actor['key'], set()).update(suits)
-    return active, targets
+        if use_pen:
+            pen_targets.setdefault(actor['key'], set()).update(suits)
+    return active, targets, pen_targets
 
 
 def optimizer_requests(profile):
@@ -301,6 +365,6 @@ def optimizer_requests(profile):
     for index, plan in enumerate(plans):
         four = names.get(plan['four'], plan['four'])
         for two in plan_twos(plan) or ('',):
-            yield index, int(index != 0), dict(request, setPattern='4+2', required4Set=four,
+            yield index, index, dict(request, setPattern='4+2', required4Set=four,
                                                required2Set=names.get(two, two),
                                                required2Sets=[], required2SetPriorities={})

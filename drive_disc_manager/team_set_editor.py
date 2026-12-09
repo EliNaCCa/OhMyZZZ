@@ -66,12 +66,6 @@ def _with_twos(plan, twos):
     return result
 
 
-def _merge_plans(plan, other):
-    merged = _with_twos(plan, [*plan_twos(plan), *plan_twos(other)])
-    merged['reserve'] = bool(plan.get('reserve', False) or other.get('reserve', False))
-    return merged
-
-
 class SuitChoiceEditor(QDialog):
     """A compact suit grid; the two-piece variant accepts several alternatives."""
 
@@ -153,8 +147,7 @@ class SuitPlanChoiceEditor(QDialog):
         self.setWindowTitle(title)
         self.resize(700, 560)
         box = QVBoxLayout(self)
-        note = BodyLabel('直接勾选完整的 4+2 组合。同一四件套的多个两件套会在保存时归为一组；'
-                         '订阅的四件套与两件套推荐在这里组成可选项，不代表订阅为这些组合逐一排名。')
+        note = BodyLabel('新增组合各占一行。要让多个两件套同优先级，请在同一行的两件套选择器里多选。')
         note.setWordWrap(True)
         box.addWidget(note)
         self.search = QLineEdit()
@@ -379,6 +372,13 @@ class TeamSetEditor(QWidget):
         self.engine_button.setAccessibleName('账号代理人音擎偏好')
         self.engine_button.clicked.connect(self.choose_engines)
         box.addWidget(self.engine_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.copy_plan = QComboBox()
+        self.copy_plan.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.copy_plan.setMinimumContentsLength(12)
+        self.copy_plan.setAccessibleName('复制已有驱动盘配装')
+        self.copy_plan.setToolTip('选取同一代理人的已保存方案，复制到当前编辑草稿')
+        self.copy_plan.activated.connect(self.copy_disc_setup)
+        box.addWidget(self.copy_plan)
         content = QWidget()
         self.rows_layout = QVBoxLayout(content)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
@@ -430,7 +430,7 @@ class TeamSetEditor(QWidget):
         self.alternatives.clear()
 
     def present(self, item, fields, overrides, names, *, wiki=None, inventory=None, roster=(),
-                engine_preferences=None):
+                engine_preferences=None, disc_sources=()):
         from .optimizer import STATS
         from .stat_reading import MAIN_STAT_NAMES
         from .subscriptions import SLOT_MAIN
@@ -448,6 +448,11 @@ class TeamSetEditor(QWidget):
             engine_item, wiki=wiki, inventory=inventory, roster=roster)
         self.show_engines()
         self.heading.setText(item['name'] + ' · 套装、主属性与音擎')
+        self.disc_sources = tuple(disc_sources)
+        self.copy_plan.clear()
+        self.copy_plan.addItem('复制已有驱动盘配装…')
+        self.copy_plan.addItems([label for label, _ in self.disc_sources])
+        self.copy_plan.setVisible(bool(self.disc_sources))
         request = item.get('request') or {}
         allowed = request.get('slotAllowedMainStats') or {}
         preferences = item.get('teamSlotMains', {})
@@ -464,19 +469,7 @@ class TeamSetEditor(QWidget):
             combo.setAccessibleDescription(restriction)
             combo.setCurrentIndex(combo.findData(preferences.get(slot, '')))
         plans = item.get('discSetPlans') or []
-        grouped = []
-        positions = {}
-        for plan in plans:
-            four_key = plan.get('four', '')
-            if four_key in positions:
-                index = positions[four_key]
-                grouped[index] = _merge_plans(grouped[index], plan)
-            else:
-                positions[four_key] = len(grouped)
-                grouped.append(_with_twos(plan, plan_twos(plan)))
         primary, plan_source = primary_set_plan(item, fields, overrides, names)
-        if plan_source == 'lineup' and grouped:
-            primary = _with_twos(primary or grouped[0], plan_twos(grouped[0]))
         if plan_source == 'subscription':
             self.heading.setText(self.heading.text() + ' · 订阅推荐')
         self.primary = TeamSetRow(self, primary or {}, primary=True)
@@ -484,7 +477,7 @@ class TeamSetEditor(QWidget):
         self.primary.title.setText('主方案')
         self.rows_layout.addWidget(self.primary)
         if plan_source == 'lineup':
-            for plan in grouped[1:]:
+            for plan in plans[1:]:
                 self.add_alternative(plan)
         self.renumber()
 
@@ -514,31 +507,34 @@ class TeamSetEditor(QWidget):
         if not dialog.exec():
             return
         selected = dialog.values()
-        groups = {}
-        for four, two in selected:
-            groups.setdefault(four, [])
-            if two not in groups[four]:
-                groups[four].append(two)
-        primary_four = self.primary.four if self.primary is not None else None
-        order = list(groups)
-        if primary_four in groups:
-            order.remove(primary_four)
-            order.insert(0, primary_four)
-        saved = {}
-        for row in rows:
-            plan = row.value()
-            saved[row.four] = _merge_plans(saved[row.four], plan) if row.four in saved else plan
-        inherited = self.inherited_plan
+        selected_pairs = set(selected)
+        plans = []
+        for plan in current:
+            four = plan['four']
+            twos = [two for two in plan_twos(plan) if (four, two) in selected_pairs]
+            if twos:
+                plans.append(_with_twos(plan, twos))
+                selected_pairs.difference_update((four, two) for two in twos)
+        plans.extend(dict(four=four, two=two, reserve=False)
+                     for four, two in selected if (four, two) in selected_pairs)
+        self.load_plan_rows(plans)
+
+    def copy_disc_setup(self, index):
+        if index <= 0:
+            return
+        _, source = self.disc_sources[index - 1]
+        self.copy_plan.setCurrentIndex(0)
+        self.load_plan_rows(source.get('discSetPlans') or [self.inherited_plan or {}])
+        for slot, combo in self.slot_mains.items():
+            combo.setCurrentIndex(combo.findData(source.get('teamSlotMains', {}).get(slot, '')))
+
+    def load_plan_rows(self, plans):
         self.clear()
-        self.inherited_plan = inherited
-        for index, four in enumerate(order):
-            plan = _with_twos(dict(saved.get(four, {}), four=four), groups[four])
-            if index == 0:
-                self.primary = TeamSetRow(self, plan, primary=True)
-                self.primary.title.setText('主方案')
-                self.rows_layout.addWidget(self.primary)
-            else:
-                self.add_alternative(plan)
+        self.primary = TeamSetRow(self, plans[0], primary=True)
+        self.primary.title.setText('主方案')
+        self.rows_layout.addWidget(self.primary)
+        for plan in plans[1:]:
+            self.add_alternative(plan)
         self.renumber()
 
     def add_alternative(self, plan=None):
