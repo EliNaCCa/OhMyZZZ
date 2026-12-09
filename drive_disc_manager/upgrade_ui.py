@@ -241,6 +241,15 @@ class UpgradeUI:
             if warehouse_header(self.ocr, shot) == ('驱动仓库', self.total):
                 return read_selected(self.scanner, self.total, self.guard)
             words = tokens(self.ocr, shot)
+            returned = one(words, {'材料返还'})
+            confirm = one(words, {'确认'}) if returned else None
+            if (returned and confirm and 800 <= returned[0] <= 1120 and 360 <= returned[1] <= 490
+                    and 800 <= confirm[0] <= 1120 and 680 <= confirm[1] <= 780):
+                if 'refund' not in left:
+                    left.add('refund')
+                    self.click(confirm)
+                sleep(.25)
+                continue
             if any('升级成功' in t or '强化成功' in t for t, _, _ in words):
                 if 'success' not in left:
                     left.add('success')
