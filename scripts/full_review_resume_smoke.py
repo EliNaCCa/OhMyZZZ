@@ -114,6 +114,7 @@ def smoke(home, tmp):
         saved = read(root/'inventory.json')['discs']
         assert [d['id'] for d in saved] == [f'zzz_disc_{p}' for p in range(1, total+1)]
         assert [fingerprint(d) for d in saved] == [fingerprint(d) for d in wh.discs]
+        assert [d['observedGrade'] for d in saved] == [d['rarity'] for d in wh.discs]
         assert [(d['lockState'], d['observedValues']) for d in saved] == [(d['lockState'], d['observedValues'])
                                                                           for d in wh.discs]
         order = read(root/'acquisition-scan.json')

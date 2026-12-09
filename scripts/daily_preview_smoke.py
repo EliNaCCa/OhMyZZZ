@@ -124,8 +124,8 @@ def ui_smoke(home, combined):
         os_utils.set_work_dir(str(tmp))
         root = tmp/'accounts'/'1'
         game_data_fixture.install(root)
-        save(root/'config.json', dict(defaults(), inventorySource='cn_export', auto_sync=False,
-                                      includeOwned=False, profiles=[], reserve=0))
+        cfg = dict(defaults(), inventorySource='cn_export', auto_sync=False, includeOwned=False, profiles=[], reserve=0)
+        save(root/'config.json', cfg)
         canonical = inventory(combined['discs'][:6])
         canonical.update(verifiedLogin=dict(account='1', login='week', started=1.0),
                          exportFile=str(root/'week.json'), exportWrittenNs=1, exportStamp=[1, 2, 3, 4])
@@ -148,6 +148,20 @@ def ui_smoke(home, combined):
             status = ManagerApp.manage_inventory(manager)
         assert not status.startswith('FAIL'), status
         assert '已读最近 3 张盘 · 增量 OCR 待网络校准 1 张' in status
+        # A second day on the same weekly export should count as a successful OCR run even with automation on.
+        from drive_disc_manager.incremental_marks import FILE as CHECKPOINT
+        save(root/'config.json', dict(cfg, applyMarkers=True, autoUpgrade=True))
+        save(root/CHECKPOINT, dict(version=1, account='1', file=canonical['exportFile'], facts={'1': {}}, finished=2))
+        with (patch('drive_disc_manager.reader_region.align_source'),
+              patch('drive_disc_manager.cn_reader.current_status', return_value=(None, '等待本周登录库存')),
+              patch('drive_disc_manager.recent_discs.daily_read', return_value=3) as daily_read,
+              patch('drive_disc_manager.cn_export.refresh', side_effect=ValueError('需走库存核对'))):
+            assert ManagerApp.manage_inventory(manager) == status
+            daily_read.assert_called_once()
+            with patch('drive_disc_manager.upgrade.pending_trial', return_value={'uid': '1'}):
+                assert ManagerApp.manage_inventory(manager) == 'FAIL 需走库存核对'
+            (root/CHECKPOINT).unlink()
+            assert ManagerApp.manage_inventory(manager) == 'FAIL 需走库存核对'
         daily_report = read(root/'cn-preview.json')
         assert daily_report['dailyOcrCount'] == 1 and len(daily_report['discs']) == 7
         widget = ManagerInterface(ctx)

@@ -47,6 +47,12 @@ def continued(root, baseline, exported):
     return facts
 
 
+def already_processed(root, baseline, exported):
+    return (baseline.get('version') == 1 and baseline.get('account') == root.name and bool(baseline.get('facts'))
+            and baseline.get('file') == exported.get('exportFile')
+            and exported['exportWrittenNs'] <= baseline['finished'])
+
+
 def check_file(exported):
     from .cn_export import same_export
     path = Path(exported['exportFile'])
@@ -199,7 +205,7 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
     if any(e.get('state') in ('pending', 'released') for e in read(app.root/'markers.json', {}).values()):
         return None
     check_file(exported)
-    if not first_pass and exported['exportWrittenNs'] <= baseline['finished']:
+    if already_processed(app.root, baseline, exported):
         raise InventoryUnavailable('国服仓库导出还没有更新')
     cfg, rules, _warnings = pinned
     dictionary = read(wiki, {})

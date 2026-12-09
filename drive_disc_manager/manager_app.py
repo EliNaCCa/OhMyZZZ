@@ -122,7 +122,13 @@ class ManagerApp(ZApplication):
                             reason = '等待本轮登录库存超时'
                     weekly = bool(due and candidate and not reason and candidate.is_file()
                                   and this_week and not already_counted)
-                    if not weekly and not (cfg['applyMarkers'] or cfg['autoUpgrade']):
+                    ocr_only = not (cfg['applyMarkers'] or cfg['autoUpgrade'])
+                    if not weekly and not ocr_only and saved_login:
+                        from .incremental_marks import FILE as CHECKPOINT, already_processed
+                        from .upgrade import pending_trial
+                        baseline = read(self.root/CHECKPOINT, {})
+                        ocr_only = already_processed(self.root, baseline, inventory) and not pending_trial(self.root)
+                    if not weekly and ocr_only:
                         count, report = daily_read_preview(self, pinned)
                         status = (reason or '等待本周登录库存，请先打开读取器再登录') if due else '日常增量读取'
                         pending = f" · 增量 OCR 待网络校准 {report['dailyOcrCount']} 张" if report and report.get('dailyOcrCount') else ''

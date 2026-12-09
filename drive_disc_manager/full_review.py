@@ -20,6 +20,7 @@ from time import time
 
 from .disc_order import finish_scan
 from .recent_discs import ResumeMismatch, read_front_row
+from .stat_reading import checked_values
 from .store import digest, import_inventory, read, save
 from .warehouse import enter_warehouse
 from .warehouse_seats import COLUMNS, SCREEN
@@ -34,6 +35,9 @@ def review_export(readings, total):
     for place, reading in enumerate(readings, 1):
         disc = {key: value for key, value in reading.items() if key != 'fingerprint'}
         disc.update(id=f'zzz_disc_{place}', lock=disc['lockState'] == 'locked', trash=disc['markState'] == 'marked')
+        # read_selected only supplies measured values after observing the level cap and grade.
+        if checked_values(reading, 1):
+            disc['observedGrade'] = reading['rarity']
         discs.append(disc)
     return dict(format='ZOD', dbVersion=2, version=1, source='Zenless Optimizer', discs=discs, wengines=[],
                 characters=[], audit=dict(game_total=total, exported=len(discs), delta=len(discs)-total))
