@@ -144,6 +144,7 @@ class UpgradeUI:
         self.controller = scanner.ctx.controller
         self.expected_set = None
         self.title = None
+        self.target_levels = None
 
     def frame(self):
         self.guard()
@@ -207,21 +208,17 @@ class UpgradeUI:
                 return None
             return buttons[0]
         self.click(self.wait(empty_stage, '没读清本次选择的镀剂'))
-        self.fit_single_material(before['level'], target)
+        self.target_levels = before['level'], target
 
-    def fit_single_material(self, current, target):
-        shot = self.frame()
+    def fit_single_material(self, shot, pair, target):
         line = materials(tokens(self.ocr, shot))
         available = [item for item in line or () if item[1]]
         if len(available) != 1 or not available[0][0]:
-            return
-        pair, _ = stage_reading(self.ocr, shot)
-        if pair is None or pair[0] != current or pair[1] == target:
-            return
-        self.check_piece(shot)
+            return pair
+        current = pair[0]
         count, held, x, y = available[0]
         if pair[1] < target and count < held:
-            return  # Stage Add did not exhaust this material; the normal preview guard still applies.
+            return pair
         while pair[1] > target and count > 1:
             # The minus icon is above the selected material's count, on its upper-right corner.
             cx, cy = x + 44, y - 108
@@ -240,6 +237,7 @@ class UpgradeUI:
             self.check_piece(shot)
         if pair[1] != target:
             raise MaterialStepUnavailable(f'现有镀剂无法恰好强化到 +{target}')
+        return pair
 
     def preview(self):
         end = monotonic() + 6
@@ -248,6 +246,8 @@ class UpgradeUI:
             pair, _ = stage_reading(self.ocr, shot)
             if pair and pair[0] != pair[1]:
                 self.check_piece(shot)
+                if self.target_levels and pair[0] == self.target_levels[0] and pair != self.target_levels:
+                    return self.fit_single_material(shot, pair, self.target_levels[1])
                 return pair
             sleep(.2)
         raise ValueError('没读清升级前后的等级')
