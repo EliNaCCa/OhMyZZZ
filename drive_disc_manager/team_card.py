@@ -455,7 +455,7 @@ class TeamCard(ActionCard):
             if index < len(equipment) and equip is not None:
                 label, tip = equipment[index]
                 summary = TransparentPushButton('', self)
-                summary.setFixedHeight(34)
+                summary.setFixedHeight(44)
                 summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                 summary.setToolTip(tip)
                 summary.setAccessibleName(f'{members[0][0]}的主选套装 · {label or "待选"}')
@@ -471,7 +471,7 @@ class TeamCard(ActionCard):
         if self.badge.status:
             description += ' · ' + self.badge.accessibleDescription()
         self.setAccessibleDescription(description)
-        self.setFixedHeight(178)
+        self.setFixedHeight(188)
 
     def accepts(self, source_slot, source_index, target_slot, target_index):
         """Whether the member at `source_index` of `source_slot` can go to `target_index` of `target_slot`."""
