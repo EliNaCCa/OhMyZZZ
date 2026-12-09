@@ -1678,7 +1678,7 @@ class ManagerInterface(BaseInterface):
                                      wiki=wiki, inventory=inventory, roster=cached_roster(self.root),
                                      engine_preferences=agent_engine_preferences(token[2], profile),
                                      disc_sources=disc_sources)
-        self.team_library.open_equipment(self.team_set_panel, self.team_row)
+        self.team_library.open_equipment(self.team_set_panel)
 
     def save_team_sets(self):
         from .team_sets import validate_set_plans

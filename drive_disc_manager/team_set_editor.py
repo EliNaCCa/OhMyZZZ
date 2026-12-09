@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
 from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, StrongBodyLabel
 
 from .store import equipment_key, equipment_keys
-from .suit_effects import plan_tooltip, selected_effects, suit_icon, suit_tooltip
+from .suit_effects import catalog_names, plan_tooltip, selected_effects, suit_icon, suit_tooltip
 from .team_sets import plan_twos
 
 
@@ -161,27 +161,52 @@ class SuitPlanChoiceEditor(QDialog):
         self.pairs = []
         selected_pairs = {(plan.get('four'), two) for plan in selected for two in plan_twos(plan)}
         recommended_pairs = {(plan.get('four'), two) for plan in recommended for two in plan_twos(plan)}
-        for plan in [*selected, *recommended]:
-            four = plan.get('four', '')
-            for two in plan_twos(plan):
-                pair = four, two
-                if not all(pair) or pair[0] == pair[1] or pair in self.pairs:
-                    continue
-                self.pairs.append(pair)
-                label = f'{names.get(four, four)}\n＋ {names.get(two, two)}'
-                if pair in recommended_pairs:
-                    label += '\n订阅套装推荐'
-                item = QListWidgetItem(_plan_icon(four, two), label)
-                item.setData(Qt.ItemDataRole.UserRole, len(self.pairs) - 1)
-                item.setToolTip(plan_tooltip(four, two, names))
-                item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
-                item.setCheckState(Qt.CheckState.Checked if pair in selected_pairs else Qt.CheckState.Unchecked)
-                self.plans.addItem(item)
+        ordered_pairs = dict.fromkeys((plan['four'], two) for plan in [*selected, *recommended]
+                                      for two in plan_twos(plan) if plan['four'] and two and plan['four'] != two)
+        keys = sorted(names, key=names.get)
+        ordered_pairs.update(dict.fromkeys((four, two) for four in keys for two in keys if four != two))
+        self.selected_pairs = selected_pairs
+        self.recommended_pairs = recommended_pairs
+        self.pairs = tuple(ordered_pairs)
+        self.names = names
+        self.four_filter = QComboBox()
+        self.four_filter.setAccessibleName('筛选四件套')
+        for key in dict.fromkeys(four for four, _ in self.pairs):
+            self.four_filter.addItem(names.get(key, key), key)
+        box.insertWidget(2, self.four_filter)
+        self.four_filter.currentIndexChanged.connect(self.load_pairs)
+        self.plans.itemChanged.connect(self.remember_pair)
+        self.load_pairs()
         self.search.textChanged.connect(self.filter)
         actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         actions.accepted.connect(self.accept)
         actions.rejected.connect(self.reject)
         box.addWidget(actions)
+
+    def load_pairs(self):
+        self.plans.clear()
+        selected_four = self.four_filter.currentData()
+        for index, pair in enumerate(self.pairs):
+            four, two = pair
+            if four != selected_four:
+                continue
+            label = f'{self.names.get(four, four)}\n＋ {self.names.get(two, two)}'
+            if pair in self.recommended_pairs:
+                label += '\n订阅套装推荐'
+            item = QListWidgetItem(_plan_icon(four, two), label)
+            item.setData(Qt.ItemDataRole.UserRole, index)
+            item.setToolTip(plan_tooltip(four, two, self.names))
+            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+            item.setCheckState(Qt.CheckState.Checked if pair in self.selected_pairs else Qt.CheckState.Unchecked)
+            self.plans.addItem(item)
+        self.filter(self.search.text())
+
+    def remember_pair(self, item):
+        pair = self.pairs[item.data(Qt.ItemDataRole.UserRole)]
+        if item.checkState() == Qt.CheckState.Checked:
+            self.selected_pairs.add(pair)
+        else:
+            self.selected_pairs.discard(pair)
 
     def filter(self, query):
         terms = query.casefold().split()
@@ -191,9 +216,7 @@ class SuitPlanChoiceEditor(QDialog):
             item.setHidden(not all(term in text for term in terms))
 
     def values(self):
-        return [self.pairs[self.plans.item(index).data(Qt.ItemDataRole.UserRole)]
-                for index in range(self.plans.count())
-                if self.plans.item(index).checkState() == Qt.CheckState.Checked]
+        return [pair for pair in self.pairs if pair in self.selected_pairs]
 
     def accept(self):
         if not self.values():
@@ -439,7 +462,7 @@ class TeamSetEditor(QWidget):
 
         self.clear()
         self.inherit = False
-        self.names = dict(names)
+        self.names = catalog_names() | names
         four, two = recommended_suits(item, fields, overrides, names)
         self.recommended = {'four': set(four), 'two': set(two)}
         self.plan_recommendations = recommended_plans(item, fields, overrides, names)

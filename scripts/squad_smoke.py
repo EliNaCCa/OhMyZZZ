@@ -225,6 +225,7 @@ def smoke(host, temp):
     summary.click()
     assert widget.team_set_edit[0][2]['profiles'][widget.team_set_edit[1]]['name'] == lead_name
     assert widget.team_library.equipment_panel is widget.team_set_panel
+    assert board.box.indexOf(board.scroll) < board.box.indexOf(widget.team_set_panel)
     from drive_disc_manager.team_set_editor import WEngineChoiceEditor
 
     def select_test_engine(dialog):
@@ -245,12 +246,26 @@ def smoke(host, temp):
     widget.open_team_sets(team_names().index(lead_name))
     assert setup.values()['discSetPlans'] == lineup_plans
     from drive_disc_manager.team_set_editor import SuitPlanChoiceEditor
+    from drive_disc_manager.team_set_editor import SuitChoiceEditor
+    picker = SuitChoiceEditor(setup, '四件套', setup.names, (), ())
+    picker.search.setText('月光骑士')
+    assert [picker.sets.item(i).text() for i in range(picker.sets.count())
+            if not picker.sets.item(i).isHidden()] == ['月光骑士颂']
+    bulk = SuitPlanChoiceEditor(setup, '完整 4+2', setup.names, (), lineup_plans)
+    bulk.four_filter.setCurrentIndex(bulk.four_filter.findData('MoonlightLullaby'))
+    pair = ('MoonlightLullaby', 'PufferElectro')
+    option = next(bulk.plans.item(i) for i in range(bulk.plans.count())
+                  if bulk.pairs[bulk.plans.item(i).data(Qt.ItemDataRole.UserRole)] == pair)
+    option.setCheckState(Qt.CheckState.Checked)
+    bulk.four_filter.setCurrentIndex(bulk.four_filter.findData('SwingJazz'))
+    assert pair in bulk.values() and ('SwingJazz', 'WoodpeckerElectro') in bulk.values()
     pairs = [('SwingJazz', two) for two in ('WoodpeckerElectro', 'PufferElectro', 'PolarMetal', 'FreedomBlues', 'ChaosJazz')]
     with patch.object(SuitPlanChoiceEditor, 'exec', return_value=1), patch.object(SuitPlanChoiceEditor, 'values', return_value=pairs):
         setup.choose_plans()
     assert setup.values()['discSetPlans'] == [*lineup_plans, dict(four='SwingJazz', two='ChaosJazz', reserve=False)]
     setup.canceled.emit()
     widget.open_team_sets(0)
+    assert board.box.indexOf(board.scroll) < board.box.indexOf(widget.team_set_panel)
     source_index = setup.copy_plan.findText(lead_name)
     assert source_index > 0
     setup.copy_plan.activated.emit(source_index)

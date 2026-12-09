@@ -27,6 +27,11 @@ def source():
     return _data()['source']
 
 
+def catalog_names():
+    """Official names available offline, including suits absent from the scanner dictionary."""
+    return {key: entry['name'] for key, entry in _data()['suits'].items()}
+
+
 def effect(key, kind):
     """One suit's official `two` or `four` effect, or '' when it is not catalogued."""
     if not key:

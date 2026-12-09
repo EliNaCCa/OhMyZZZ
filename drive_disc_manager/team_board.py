@@ -1,6 +1,7 @@
 """The native team board: team cards in two columns and a member chooser beside the card being edited."""
+from pathlib import Path
 from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QGridLayout, QHBoxLayout, QSizePolicy,
                                QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, CheckBox, FluentIcon, PrimaryPushButton, ScrollArea, SearchLineEdit,
@@ -11,17 +12,9 @@ from .team_card import PORTRAIT_RADIUS, SLOT_ACTIONS, SLOT_LIMIT, NewTeamCard, T
 # Below this board width the cards stack in one column.
 CARD_WIDTH = 300
 
-# Official agent professions; empty string is the unfiltered tab.
-PROFESSION_TABS = (
-    ('', '全部职业', FluentIcon.APPLICATION),
-    ('强攻', '强攻', FluentIcon.ASTERISK),
-    ('击破', '击破', FluentIcon.CUT),
-    ('异常', '异常', FluentIcon.LEAF),
-    ('支援', '支援', FluentIcon.HEART),
-    ('防护', '防护', FluentIcon.FINGERPRINT),
-    ('命破', '命破', FluentIcon.ZOOM),
-    ('锋御', '锋御', FluentIcon.FLAG),
-)
+# HoYoWiki 代理人图鉴 uses these original specialty icons.
+PROFESSION_ICON_DIR = Path(__file__).with_name('assets') / 'profession_icons'
+PROFESSION_TABS = ('', '强攻', '击破', '异常', '支援', '防护', '命破', '锋御')
 
 
 def transparent(scroll, content, name):
@@ -164,7 +157,9 @@ class TeamPicker(SimpleCardWidget):
         self.profession_group = QButtonGroup(self.profession_row)
         self.profession_group.setExclusive(True)
         self.profession_buttons = {}
-        for profession, label, icon in PROFESSION_TABS:
+        for profession in PROFESSION_TABS:
+            label = profession or '全部职业'
+            icon = QIcon(str(PROFESSION_ICON_DIR / f'{profession}.png')) if profession else FluentIcon.APPLICATION
             button = TransparentToggleToolButton(icon, self.profession_row)
             button.setProperty('profession', profession)
             button.setFixedSize(28, 28)
@@ -377,11 +372,11 @@ class TeamBoard(QWidget):
         self.box.addWidget(self.picker, 1)
         self.equipment_panel = None
 
-    def open_equipment(self, panel, row):
+    def open_equipment(self, panel):
         self.close_picker()
         self.close_equipment()
         self.equipment_panel = panel
-        self.box.insertWidget(1 if row % self.fitting_columns() == 0 else 0, panel, 1)
+        self.box.addWidget(panel, 1)
         panel.show()
         self.arrange()
 
