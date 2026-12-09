@@ -7,6 +7,10 @@ from .disc_probe import read_selected
 from .warehouse import warehouse_header
 
 
+class MaterialStepUnavailable(ValueError):
+    """The available material cannot reach the next tier exactly."""
+
+
 def tokens(ocr, frame):
     return [(normalize('NFKC', ''.join(text.split())), box.center.x, box.center.y)
             for text, boxes in (ocr.run_ocr(frame) or {}).items() for box in boxes if box.confidence >= .88]
@@ -203,6 +207,39 @@ class UpgradeUI:
                 return None
             return buttons[0]
         self.click(self.wait(empty_stage, '没读清本次选择的镀剂'))
+        self.fit_single_material(before['level'], target)
+
+    def fit_single_material(self, current, target):
+        shot = self.frame()
+        line = materials(tokens(self.ocr, shot))
+        available = [item for item in line or () if item[1]]
+        if len(available) != 1 or not available[0][0]:
+            return
+        pair, _ = stage_reading(self.ocr, shot)
+        if pair is None or pair[0] != current or pair[1] == target:
+            return
+        self.check_piece(shot)
+        count, held, x, y = available[0]
+        if pair[1] < target and count < held:
+            return  # Stage Add did not exhaust this material; the normal preview guard still applies.
+        while pair[1] > target and count > 1:
+            # The minus icon is above the selected material's count, on its upper-right corner.
+            cx, cy = x + 44, y - 108
+            red = shot[cy-4:cy+5, cx-14:cx+15].astype('int16')
+            if ((red[:, :, 0] > red[:, :, 1] + 70) & (red[:, :, 0] > 140)).sum() < 20:
+                raise ValueError('没认出已选镀剂的减少按钮')
+            self.click((cx, cy))
+            count -= 1
+            shot = self.frame()
+            line = materials(tokens(self.ocr, shot))
+            if not line or [item[:2] for item in line if item[1]] != [(count, held)]:
+                raise ValueError('减少镀剂后未能核对数量')
+            pair, _ = stage_reading(self.ocr, shot)
+            if pair is None or pair[0] != current:
+                raise ValueError('减少镀剂后未能核对等级')
+            self.check_piece(shot)
+        if pair[1] != target:
+            raise MaterialStepUnavailable(f'现有镀剂无法恰好强化到 +{target}')
 
     def preview(self):
         end = monotonic() + 6

@@ -364,7 +364,7 @@ def read_at_position(scanner, total, guard, position):
 def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None, network_plan=None):
     from .potential import benchmarks
     from .store import snapshot_path
-    from .upgrade_ui import UpgradeUI
+    from .upgrade_ui import MaterialStepUnavailable, UpgradeUI
 
     if report.get('networkPreview') or report.get('issues') or digest(snapshot) != report['inventory']:
         raise ValueError('试强化需要本次游戏库存')
@@ -395,6 +395,7 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         excluded = {e['fp'] for e in batch['entries']}
     touched = Counter()
     notes = []
+    deferred = set()
     continuing = None
     run_started_ns = time_ns()
     reverse = equipment_keys(names)
@@ -412,7 +413,7 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         counts = Counter(r['fp'] for r in rows.values())
         candidates = []
         for ident, row in rows.items():
-            if row['fp'] in excluded or counts[row['fp']] != 1 or not eligible(row):
+            if ident in deferred or row['fp'] in excluded or counts[row['fp']] != 1 or not eligible(row):
                 continue
             if owned_stock:
                 if peers is not None:
@@ -452,7 +453,15 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         ident = picked['id']
         view = dict(snapshot, discs=list(discs.values()))
         ui = UpgradeUI(scanner, guard, len(discs), names)
-        execute(app.root, ui, picked, before, view, cfg, names, batch_id, run_started_ns=run_started_ns)
+        try:
+            execute(app.root, ui, picked, before, view, cfg, names, batch_id, run_started_ns=run_started_ns)
+        except MaterialStepUnavailable:
+            after_preview = ui.read_after()
+            if fingerprint(after_preview) != picked['fp'] or not bag_disc(after_preview) or after_preview['lockState'] != before['lockState']:
+                raise ValueError('退出镀剂预览后盘面已变化')
+            deferred.add(ident)
+            continuing = None
+            continue
         receipt = read(app.root/RECEIPT)
         if cfg['applyMarkers'] and receipt.get('outgrown'):
             mark_outgrown(app, scanner, dict(report, discs=list(rows.values())), rows[ident], receipt, guard, batch_id)
@@ -468,9 +477,11 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         touched[ident] += 1
         continuing = ident if receipt.get('nextUpgrade') else None
         notes.append(receipt['note'])
-    if len(notes) > 1:
-        return f'已试强化 {len(touched)} 张盘，共 {len(notes)} 档 · ' + notes[-1]
-    return notes[0] if notes else '没有适合试强化的盘'
+    result = (f'已试强化 {len(touched)} 张盘，共 {len(notes)} 档 · ' + notes[-1] if len(notes) > 1
+              else notes[0] if notes else '没有适合试强化的盘')
+    if deferred:
+        result += f' · {len(deferred)} 张盘的现有镀剂无法恰好到下一档，暂缓强化'
+    return result
 
 
 def mark_outgrown(app, scanner, report, row, receipt, guard, batch_id):
