@@ -1,14 +1,27 @@
 """The native team board: team cards in two columns and a member chooser beside the card being edited."""
 from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QAbstractButton, QApplication, QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import (BodyLabel, CheckBox, LineEdit, PrimaryPushButton, PushButton, ScrollArea,
-                            SearchLineEdit, SimpleCardWidget, StrongBodyLabel, themeColor)
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QGridLayout, QHBoxLayout, QSizePolicy,
+                               QVBoxLayout, QWidget)
+from qfluentwidgets import (BodyLabel, CheckBox, FluentIcon, LineEdit, PrimaryPushButton, PushButton, ScrollArea,
+                            SearchLineEdit, SimpleCardWidget, StrongBodyLabel, TransparentToggleToolButton, themeColor)
 
 from .team_card import PORTRAIT_RADIUS, SLOT_ACTIONS, SLOT_LIMIT, NewTeamCard, TeamCard, draw_face, text_color
 
 # Below this board width the cards stack in one column.
 CARD_WIDTH = 300
+
+# Official agent professions; empty string is the unfiltered tab.
+PROFESSION_TABS = (
+    ('', '全部职业', FluentIcon.APPLICATION),
+    ('强攻', '强攻', FluentIcon.ASTERISK),
+    ('击破', '击破', FluentIcon.CUT),
+    ('异常', '异常', FluentIcon.LEAF),
+    ('支援', '支援', FluentIcon.HEART),
+    ('防护', '防护', FluentIcon.FINGERPRINT),
+    ('命破', '命破', FluentIcon.ZOOM),
+    ('锋御', '锋御', FluentIcon.FLAG),
+)
 
 
 def transparent(scroll, content, name):
@@ -116,12 +129,16 @@ class OptionTile(QWidget):
 class TeamPicker(SimpleCardWidget):
     """Choose up to SLOT_LIMIT candidates in click order; the first candidate is fielded."""
 
-    def __init__(self, apply, cancel, parent=None):
+    def __init__(self, change, cancel, parent=None):
         super().__init__(parent)
+        self.change = change
         self.cancel = cancel
         self.allow_text = False
         self.owned = frozenset()
         self.fielded = frozenset()
+        self.professions = {}
+        self.profession = ''
+        self.legacy_overflow = False
         self.names = []
         self.checked = []
         self.tiles = {}
@@ -141,6 +158,28 @@ class TeamPicker(SimpleCardWidget):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         box.addWidget(self.search)
+        self.profession_row = QWidget()
+        self.profession_row.setAccessibleName('职业筛选')
+        professions = QHBoxLayout(self.profession_row)
+        professions.setContentsMargins(0, 0, 0, 0)
+        professions.setSpacing(2)
+        self.profession_group = QButtonGroup(self.profession_row)
+        self.profession_group.setExclusive(True)
+        self.profession_buttons = {}
+        for profession, label, icon in PROFESSION_TABS:
+            button = TransparentToggleToolButton(icon, self.profession_row)
+            button.setProperty('profession', profession)
+            button.setFixedSize(28, 28)
+            button.setToolTip(label)
+            button.setAccessibleName(f'职业筛选 · {label}')
+            button.setAccessibleDescription('单选职业筛选，与搜索、已有和已上场筛选同时生效')
+            self.profession_group.addButton(button)
+            self.profession_buttons[profession] = button
+            professions.addWidget(button)
+        self.profession_buttons[''].setChecked(True)
+        self.profession_group.buttonClicked.connect(self.select_profession)
+        professions.addStretch(1)
+        box.addWidget(self.profession_row)
         filters = QHBoxLayout()
         filters.setContentsMargins(0, 0, 0, 0)
         filters.setSpacing(8)
@@ -189,12 +228,10 @@ class TeamPicker(SimpleCardWidget):
         self.status.setWordWrap(True)
         box.addWidget(self.status)
         bar = QHBoxLayout()
-        self.apply_button = PrimaryPushButton('应用')
-        self.apply_button.clicked.connect(apply)
-        self.cancel_button = PushButton('取消')
-        self.cancel_button.clicked.connect(cancel)
-        bar.addWidget(self.apply_button)
-        bar.addWidget(self.cancel_button)
+        self.done_button = PrimaryPushButton('完成')
+        self.done_button.setToolTip('关闭选择面板')
+        self.done_button.clicked.connect(cancel)
+        bar.addWidget(self.done_button)
         bar.addStretch(1)
         box.addLayout(bar)
 
@@ -202,11 +239,16 @@ class TeamPicker(SimpleCardWidget):
     def active(self):
         return self.checked[0] if self.checked else ''
 
-    def load(self, heading, options, selected, active, allow_text, owned, fielded):
+    def load(self, heading, options, selected, active, allow_text, owned, fielded, professions=None):
         self.heading.setText(heading)
         self.allow_text = allow_text
         self.owned = owned
         self.fielded = fielded
+        self.professions = dict(professions or {})
+        self.profession = ''
+        with QSignalBlocker(self.profession_group):
+            self.profession_buttons[''].setChecked(True)
+        self.profession_row.setVisible(not allow_text and bool(self.professions))
         self.owned_only.setVisible(not allow_text)
         self.fielded_only.setVisible(not allow_text)
         self.hint.setText(f'点头像选择最多 {SLOT_LIMIT} 位候选，按选择顺序排列，第一位出场。' +
@@ -216,6 +258,7 @@ class TeamPicker(SimpleCardWidget):
             if name:
                 images.setdefault(name, image)
         self.checked = [name for name in dict.fromkeys([active, *selected]) if name]
+        self.legacy_overflow = len(self.checked) > SLOT_LIMIT
         for name in self.checked:
             images.setdefault(name, None)
         self.names = list(images)
@@ -243,6 +286,14 @@ class TeamPicker(SimpleCardWidget):
         tile = self.tiles.get(self.active)
         return tile.portrait if tile else self.search
 
+    def select_profession(self, button):
+        self.profession = button.property('profession')
+        self.reflow()
+
+    def set_fielded(self, names):
+        self.fielded = frozenset(names)
+        self.reflow()
+
     def filter(self, text):
         terms = text.casefold().split()
         gap = 6
@@ -257,6 +308,7 @@ class TeamPicker(SimpleCardWidget):
             self.flow.removeWidget(tile)
             visible = ((not owned_only or name in self.owned) and
                        (not fielded_only or name in self.fielded) and
+                       (not self.profession or self.professions.get(name) == self.profession) and
                        all(term in name.casefold() for term in terms))
             tile.setVisible(visible)
             if visible:
@@ -283,10 +335,16 @@ class TeamPicker(SimpleCardWidget):
         else:
             self.checked.append(name)
         self.refresh()
+        self.notify_change()
+
+    def notify_change(self):
+        if len(self.checked) <= SLOT_LIMIT or self.legacy_overflow:
+            self.change()
 
     def clear_candidates(self):
         self.checked.clear()
         self.refresh()
+        self.notify_change()
 
     def add_entry(self):
         name = self.entry.text().strip()
@@ -302,9 +360,6 @@ class TeamPicker(SimpleCardWidget):
         if name in self.checked:
             self.scroll.ensureWidgetVisible(self.tiles[name])
 
-    def valid(self):
-        return len(self.checked) <= SLOT_LIMIT and bool(self.checked or self.allow_text)
-
     def refresh(self, note=''):
         for name, tile in self.tiles.items():
             tile.set_state(name in self.checked, name == self.active)
@@ -318,7 +373,6 @@ class TeamPicker(SimpleCardWidget):
         else:
             status = f'点头像选定出场成员 · {count}'
         self.status.setText('　'.join(filter(None, (note, status))))
-        self.apply_button.setEnabled(self.valid())
         self.clear_button.setEnabled(bool(self.checked))
 
     def result(self):
@@ -339,10 +393,10 @@ class TeamBoard(QWidget):
     select(row) runs when a card is clicked, choose(row, slot) when one of its tiles is (slot 3 is the bangboo),
     create(slot) for a position in the new-team card. The board never selects on its own."""
 
-    def __init__(self, select, choose, create, parent=None, *, move, link):
+    def __init__(self, select, choose, create, parent=None, *, move, link, rename=None):
         super().__init__(parent)
         self.on_select, self.on_choose, self.on_create = select, choose, create
-        self.on_move, self.on_link = move, link
+        self.on_move, self.on_link, self.on_rename = move, link, rename
         self.cards = []
         self.new_card = None
         self.selected = -1
@@ -361,7 +415,7 @@ class TeamBoard(QWidget):
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         transparent(self.scroll, self.content, 'teamBoardCards')
         self.box.addWidget(self.scroll, 1)
-        self.picker = TeamPicker(self.apply, self.close_picker)
+        self.picker = TeamPicker(self.picker_changed, self.close_picker)
         self.picker.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.picker.hide()
         self.box.addWidget(self.picker, 1)
@@ -377,16 +431,38 @@ class TeamBoard(QWidget):
                 self.grid.removeWidget(widget)
                 widget.hide()
                 widget.deleteLater()
-        self.cards = [TeamCard(card, lambda row=row: self.on_select(row),
-                               lambda slot, row=row: self.on_choose(row, slot), self.content,
-                               move=lambda *cells, row=row: self.on_move(row, *cells),
-                               link=lambda row=row: self.on_link(row))
-                      for row, card in enumerate(cards)]
+        self.cards = [self.make_card(row, card) for row, card in enumerate(cards)]
         self.new_card = NewTeamCard(self.on_create, self.content) if show_new else None
         self.arrange()
         self.select_row(selected)
         if refocus and refocus[0] < len(self.cards):
             self.cards[refocus[0]].slots[refocus[1]].setFocus()
+
+    def make_card(self, row, card):
+        rename = None if self.on_rename is None else lambda: self.on_rename(row)
+        return TeamCard(card, lambda: self.on_select(row),
+                        lambda slot: self.on_choose(row, slot), self.content,
+                        move=lambda *cells: self.on_move(row, *cells),
+                        link=lambda: self.on_link(row), rename=rename)
+
+    def update_card(self, row, card):
+        """Replace one card without closing or moving the picker; picker focus and scroll stay untouched."""
+        if not 0 <= row < len(self.cards):
+            raise IndexError(row)
+        focus = QApplication.focusWidget()
+        focused_slot = next((slot for slot, tile in enumerate(self.cards[row].slots) if tile is focus), None)
+        old = self.cards[row]
+        self.grid.removeWidget(old)
+        old.hide()
+        old.deleteLater()
+        new = self.make_card(row, card)
+        self.cards[row] = new
+        self.grid.addWidget(new, row // self.columns, row % self.columns)
+        new.set_selected(row == self.selected)
+        if self.editing is not None and self.editing[0] == row:
+            new.set_editing(self.editing[1])
+        if focused_slot is not None:
+            new.slots[focused_slot].setFocus()
 
     def select_row(self, row):
         self.selected = row if 0 <= row < len(self.cards) else -1
@@ -394,11 +470,12 @@ class TeamBoard(QWidget):
             card.set_selected(index == self.selected)
         self.reveal()
 
-    def open_picker(self, row, slot, options, selected, active, accept, *, allow_text=False, owned=(), fielded=()):
+    def open_picker(self, row, slot, options, selected, active, accept, *, allow_text=False, owned=(), fielded=(),
+                    professions=None):
         """Choose members for `slot` of card `row` from `options` ((name, image) pairs), starting from the
-        `selected` candidates and the `active` one. Apply calls accept(active, selected) — selected has active
-        first — and closes the chooser when it returns true. Without `allow_text` an active member is required;
-        with it a name can be typed in and the active one left blank."""
+        `selected` candidates and the `active` one. Every applicable change calls accept(active, selected) —
+        selected has active first — without closing the chooser. `professions` maps display names to official
+        Chinese professions; with `allow_text` a name can be typed in and profession filtering is hidden."""
         if not 0 <= row < len(self.cards):
             raise IndexError(row)
         if self.editing and self.editing[0] < len(self.cards):
@@ -411,7 +488,7 @@ class TeamBoard(QWidget):
         self.box.insertWidget(1 if column == 0 else 0, self.picker, 1)
         title = self.cards[row].title.text()
         self.picker.load(f"{SLOT_ACTIONS[slot]}{' · ' + title if title else ''}", options, selected, active,
-                         allow_text, owned, fielded)
+                         allow_text, owned, fielded, professions)
         self.picker.show()
         self.arrange()
         self.reveal()
@@ -432,12 +509,11 @@ class TeamBoard(QWidget):
                 self.cards[row].slots[slot].setFocus()
         self.arrange()
 
-    def apply(self):
-        if self.editing is None or not self.picker.valid():
+    def picker_changed(self):
+        if self.editing is None:
             return
         active, selected = self.picker.result()
-        if self.accept(active, selected):
-            self.close_picker()
+        self.accept(active, selected)
 
     def picker_column(self):
         """0 or 1 for the side the chooser is on, None when it is closed."""

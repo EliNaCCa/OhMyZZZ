@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentToggleToolButton, isDarkTheme, themeColor
+from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentToggleToolButton, TransparentToolButton, isDarkTheme, themeColor
 
 # A slot shows its active member and at most three more candidates; older saves may hold more.
 SLOT_LIMIT = 4
@@ -377,7 +377,7 @@ class TeamCard(ActionCard):
     move(source_slot, source_index, target_slot, target_index); agents and the bangboo never swap.
     With `link`, the heading shows the slot 2/3 link toggle and link() runs when it is clicked."""
 
-    def __init__(self, card, select, choose, parent=None, *, move=None, link=None):
+    def __init__(self, card, select, choose, parent=None, *, move=None, link=None, rename=None):
         super().__init__(select, parent)
         self.selected = False
         self.editing = None
@@ -397,6 +397,14 @@ class TeamCard(ActionCard):
         self.title.setMinimumWidth(0)
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         heading.addWidget(self.title, 1)
+        if rename is not None:
+            self.rename_button = TransparentToolButton(FluentIcon.EDIT, self)
+            self.rename_button.setFixedSize(24, 24)
+            self.rename_button.setIconSize(QSize(14, 14))
+            self.rename_button.setToolTip('更改队名')
+            self.rename_button.setAccessibleName('更改队名')
+            self.rename_button.clicked.connect(lambda _checked=False: rename())
+            heading.addWidget(self.rename_button)
         linked = bool(card.get('linked'))
         self.link_button = TransparentToggleToolButton(FluentIcon.SYNC, self)
         self.link_button.setFixedSize(24, 24)

@@ -94,6 +94,7 @@ def smoke(host, temp):
     assert widget.team_library.new_card is None
     picker = widget.team_library.picker
     picker.tiles['未拥有'].portrait.click()
+    assert widget.team_library.cards[-1].slots[1].text() == '未拥有' and picker.isVisible()
     picker.owned_only.setChecked(True)
     assert picker.tiles['队友甲'].isVisible() and not picker.tiles['未拥有'].isVisible()
     assert '未拥有' in picker.result()[1]
@@ -101,6 +102,14 @@ def smoke(host, temp):
     assert picker.empty.isVisible()
     picker.owned_only.setChecked(False)
     assert picker.tiles['未拥有'].isVisible() and not picker.empty.isVisible()
+    picker.search.clear()
+    picker.profession_buttons['击破'].click()
+    assert picker.tiles['安比'].isVisible() and not picker.tiles['妮可'].isVisible(), (
+        picker.profession, picker.professions.get('安比'), picker.professions.get('妮可'))
+    picker.search.setText('妮可')
+    assert picker.empty.isVisible()
+    picker.profession_buttons[''].click()
+    assert picker.tiles['妮可'].isVisible()
     picker.search.clear()
     for width in (1140, 820, 1140):
         widget.resize(width, 786)
@@ -116,6 +125,9 @@ def smoke(host, temp):
     assert widget.team_library.editing == (len(widget.team_members), 3) and picker.allow_text
     assert not picker.owned_only.isVisible()
     assert not picker.fielded_only.isVisible()
+    assert not picker.profession_row.isVisible()
+    picker.tiles['鲨牙布'].portrait.click()
+    assert widget.team_library.cards[-1].slots[3].text() == '鲨牙布' and picker.isVisible()
     assert widget.team_draft_bar.isVisible() and widget.team_library.isVisible()
     widget.team_draft_cancel.click()
     assert not widget.team_draft_bar.isVisible() and widget.team_library.isVisible()
@@ -123,7 +135,7 @@ def smoke(host, temp):
     board = widget.team_library
     board.cards[1].slots[0].click()
     assert board.picker_column() == 0 and board.cards[1].editing == 0
-    board.picker.cancel_button.click()
+    board.picker.done_button.click()
     widget.team_draft_cancel.click()
     widget.team_library.new_card.slots[0].click()
     row = len(widget.team_members)
@@ -136,7 +148,7 @@ def smoke(host, temp):
     assert {name for name, tile in picker.tiles.items() if tile.isVisible()} == {'配装角色', '队友甲', '队友乙'}
     picker.fielded_only.setChecked(False)
     picker.owned_only.setChecked(False)
-    picker.cancel_button.click()
+    picker.done_button.click()
 
     def pick(row, slot, active, candidates):
         board = widget.team_library
@@ -155,8 +167,8 @@ def smoke(host, temp):
                 else:
                     picker.tiles[name].portrait.click()
         assert set(picker.result()[1]) == set(candidates)
-        assert picker.valid()
-        picker.apply_button.click()
+        assert picker.isVisible()
+        picker.done_button.click()
         assert board.editing is None and not picker.isVisible()
         card = board.cards[row]
         index = [name for name, _ in card.slots[slot].members].index(active)
@@ -261,7 +273,7 @@ def smoke(host, temp):
     assert [i for i in range(widget.teams.rowCount()) if not widget.teams.isRowHidden(i)] == [2, 3, 4]
     before = config(account)
     widget.team_library.cards[2].slots[0].click()
-    widget.team_library.picker.cancel_button.click()
+    widget.team_library.picker.done_button.click()
     widget.team_draft_cancel.click()
     assert config(account) == before
     pick(2, 0, '队友甲', ['队友甲', '配装角色', '队友乙'])
@@ -282,6 +294,13 @@ def smoke(host, temp):
     assert board.cards[2].link_button.isChecked()
     assert [slot.text() for slot in board.cards[2].slots[:3]] == ['未拥有', '队友乙', '队友甲']
     assert all(p['nativeLinkedSlots'] for p in config(account)['profiles'] if p.get('nativeTeamId') == pruned[0]['nativeTeamId'])
+    board.cards[2].rename_button.click()
+    assert widget.team_draft_name.selectedText() == board.cards[2].title.text()
+    widget.team_draft_name.setText('新队名')
+    widget.team_draft_save.click()
+    assert board.cards[2].title.text() == '新队名'
+    assert all(p['simultaneous'] == '日常一队' for p in config(account)['profiles']
+               if p.get('nativeTeamId') == pruned[0]['nativeTeamId'])
 
     second_account = account.parent/'2'
     save(second_account/'config.json', dict(config(second_account), profiles=[team]))

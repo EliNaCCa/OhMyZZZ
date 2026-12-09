@@ -229,7 +229,8 @@ class ManagerInterface(BaseInterface):
                                       lambda row, slot: self.invoke(lambda: self.swap_card_slot(row, slot)),
                                       lambda slot: self.invoke(lambda: self.new_native_team(slot)),
                                       move=lambda row, *cells: self.invoke(lambda: self.move_card_candidate(row, *cells)),
-                                      link=lambda row: self.invoke(lambda: self.toggle_card_link(row)))
+                                      link=lambda row: self.invoke(lambda: self.toggle_card_link(row)),
+                                      rename=lambda row: self.invoke(lambda: self.rename_card_team(row)))
         box.addWidget(self.team_library, 1)
         self.team_members = []
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
@@ -1010,7 +1011,7 @@ class ManagerInterface(BaseInterface):
         self.render_team_cards(library_index)
         self.select_library_team(library_index, index)
 
-    def render_team_cards(self, selected):
+    def render_team_cards(self, selected, *, keep_picker=False):
         from . import game_data
         from .native_team import profile_agent, team_slots
         from .roster import agent_id
@@ -1035,6 +1036,15 @@ class ManagerInterface(BaseInterface):
                         status_tip='\n'.join(tip))
             return view
 
+        if self.team_draft is not None:
+            draft = self.team_draft
+            values = draft['values']
+            view = card(self.team_draft_name.text().strip() or values['name'],
+                        [member['agent'] for member in values['members']], values['candidates'],
+                        values['bangboo'], values['bangbooCandidates'], values.get('linked', False))
+            if keep_picker:
+                self.team_library.update_card(draft['row'], view)
+                return
         cards = []
         profiles = self.cfg['profiles']
         for members in self.team_members:
@@ -1046,11 +1056,6 @@ class ManagerInterface(BaseInterface):
                               lead.get('bangboo', ''), lead.get('nativeBangbooCandidates', ()),
                               lead.get('nativeLinkedSlots', False)))
         if self.team_draft is not None:
-            draft = self.team_draft
-            values = draft['values']
-            view = card(self.team_draft_name.text().strip() or values['name'],
-                        [member['agent'] for member in values['members']], values['candidates'],
-                        values['bangboo'], values['bangbooCandidates'], values.get('linked', False))
             selected = draft['row']
             if selected == len(cards):
                 cards.append(view)
@@ -1362,15 +1367,24 @@ class ManagerInterface(BaseInterface):
 
         values = draft['values']
         fielded = {member['agent'] for member in values['members'] if member['agent']}
+        professions = {}
         if slot < 3:
             active = values['members'][slot]['agent']
             selected = values['candidates'][slot]
             names = dict.fromkeys([active, *selected, *(draft['canonical'](name) for name in draft['choices'])])
             options = [(name, portrait(name)) for name in names if name]
+            from .mys_roster import cached_roster
+            from .team_core import agent_traits, canonical_agent
+
+            traits = agent_traits(cached_roster(self.root))
+            professions = {name: traits.get(canonical_agent(name) or name, {}).get('profession')
+                           for name, _ in options}
         else:
             active = values['bangboo']
             selected = values['bangbooCandidates']
-            names = dict.fromkeys([active, *selected, *(p.get('bangboo', '') for p in self.cfg['profiles'])])
+            catalog = read(Path(__file__).with_name('assets') / 'bangboos.json')['names']
+            saved = (p.get('bangboo', '') for p in self.cfg['profiles'])
+            names = dict.fromkeys([active, *selected, *saved, *catalog])
             options = [(name, None) for name in names if name]
 
         def apply(name, candidates):
@@ -1381,11 +1395,14 @@ class ManagerInterface(BaseInterface):
             else:
                 values['bangboo'] = name
                 values['bangbooCandidates'] = candidates
-            self.render_team_cards(row)
+            self.render_team_cards(row, keep_picker=True)
+            if slot < 3:
+                self.team_library.picker.set_fielded({member['agent'] for member in values['members'] if member['agent']})
             return True
 
         self.team_library.open_picker(row, slot, options, selected, active, apply,
-                                      allow_text=slot == 3, owned=draft['owned'], fielded=fielded)
+                                      allow_text=slot == 3, owned=draft['owned'], fielded=fielded,
+                                      professions=professions)
 
     def card_draft(self, row):
         if self.equip_busy:
@@ -1395,6 +1412,11 @@ class ManagerInterface(BaseInterface):
             self.edit_card_team(row)
         draft = self.team_draft
         return draft if draft is not None and draft['row'] == row else None
+
+    def rename_card_team(self, row):
+        if self.card_draft(row):
+            self.team_draft_name.setFocus()
+            self.team_draft_name.selectAll()
 
     def toggle_card_link(self, row):
         draft = self.card_draft(row)
