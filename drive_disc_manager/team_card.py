@@ -383,7 +383,7 @@ class TeamCard(ActionCard):
             self.caption = f'{count} {name}' if count else '选套装'
             self.setIcon(QIcon(str(image)) if image else (FluentIcon.ALBUM if count else FluentIcon.ADD))
             self.setIconSize(QSize(17, 17))
-            self.setFixedHeight(24)
+            self.setFixedHeight(19)
             self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
         def resizeEvent(self, event):
@@ -456,16 +456,15 @@ class TeamCard(ActionCard):
             column.addWidget(tile)
             if index < len(equipment) and equip is not None:
                 icons, tip = equipment[index]
-                summary = QHBoxLayout()
-                summary.setSpacing(2)
-                summary.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+                summary = QVBoxLayout()
+                summary.setSpacing(0)
                 for count, name, image in icons or [(None, '待选', None)]:
                     button = self.SuitButton(count, name, image, self)
                     button.setToolTip(tip)
                     label = f'{count}件 {name}' if count else name
                     button.setAccessibleName(f'{members[0][0]}的主选套装 · {label}')
                     button.clicked.connect(lambda _checked=False, slot=index: equip(slot))
-                    summary.addWidget(button, 1)
+                    summary.addWidget(button)
                 column.addLayout(summary)
             row.addLayout(column, 1)
             self.slots.append(tile)
@@ -476,7 +475,7 @@ class TeamCard(ActionCard):
         if self.badge.status:
             description += ' · ' + self.badge.accessibleDescription()
         self.setAccessibleDescription(description)
-        self.setFixedHeight(166)
+        self.setFixedHeight(180)
 
     def accepts(self, source_slot, source_index, target_slot, target_index):
         """Whether the member at `source_index` of `source_slot` can go to `target_index` of `target_slot`."""
