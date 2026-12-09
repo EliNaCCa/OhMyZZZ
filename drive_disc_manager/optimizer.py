@@ -323,13 +323,14 @@ def candidate_priority(row):
 
 
 def _main_searches(profile, discs):
-    """Keep the original target and search each feasible subset of up to three preferences."""
+    """Search feasible preferred mains and their combinations, retaining the open fallback."""
     preferences = {int(slot): STATS[key][0] for slot, key in profile.get('teamSlotMains', {}).items()}
     filters = [{}]
     matched_ids, pen_ids = set(), set()
     preferred = {slot: {kind} for slot, kind in preferences.items()}
     if profile.get('rinaPenPriority'):
-        preferred.setdefault(5, set()).add('PEN_RATIO')
+        from .team_sets import RINA_SLOT_MAINS
+        preferred.setdefault(5, set()).add(STATS[RINA_SLOT_MAINS['5']][0])
     if preferred:
         allowed = profile['request'].get('slotAllowedMainStats') or {}
         available = {slot: set() for slot in preferred}

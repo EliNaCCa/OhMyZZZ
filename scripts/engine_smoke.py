@@ -132,6 +132,8 @@ def smoke_rina_priority():
     inherited = dict(lead, discSetPlans=[])
     assert inputs([rina, inherited])[0][1]['discSetPlans'] == [pair[0]]
     assert not inputs([rina, inherited], rules={})[0][1]['discSetPlans']
+    three_pairs = dict(inherited, request=dict(characterName='Ellen', setPattern='2+2+2'))
+    assert not inputs([rina, three_pairs])[0][1]['discSetPlans']
     illegal = dict(lead, discSetPlans=[dict(four='河豚电音', two='SwingJazz')])
     assert inputs([rina, illegal])[0][1]['discSetPlans'] == illegal['discSetPlans']
 

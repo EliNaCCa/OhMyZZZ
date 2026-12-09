@@ -245,7 +245,7 @@ def primary_set_plan(item, fields, overrides, names, *, rina=False):
     if four or two:
         plan = dict(four=four, two=two, reserve=True)
         return displayed(plan, 'target') if _plain_pair(request) and four != two else (plan, 'target')
-    if inherits_set_plan(item):
+    if inherits_set_plan(item) and (not rina or request.get('setPattern') in (None, '', '4+2')):
         plan = recommended_plan(item, fields, overrides, names)
         if plan:
             return displayed(plan, 'subscription')
@@ -303,6 +303,8 @@ def team_plan_inputs(profiles, reserve_profiles, catalog, fields, overrides, nam
                 primary, _ = primary_set_plan(profile, fields, overrides, names, rina=True)
                 if len(plan_twos(primary)) > 1:
                     return [primary]
+            return ()
+        if use_pen and profile['request'].get('setPattern') not in (None, '', '4+2'):
             return ()
         if not actor:
             return ()
