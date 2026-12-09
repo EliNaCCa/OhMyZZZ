@@ -1,8 +1,8 @@
 """Team cards on the native team board: three agents as portrait tiles."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentPushButton, TransparentToggleToolButton, TransparentToolButton, isDarkTheme, themeColor
+from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentToggleToolButton, TransparentToolButton, isDarkTheme, themeColor
 
 # A slot shows its active member and at most three more candidates; older saves may hold more.
 SLOT_LIMIT = 4
@@ -377,19 +377,41 @@ class TeamCard(ActionCard):
     With `link`, the heading shows the slot 2/3 link toggle and link() runs when it is clicked.
     With `delete`, the heading shows a delete button that runs delete() when clicked."""
 
-    class SuitButton(TransparentPushButton):
+    class SuitButton(QToolButton):
         def __init__(self, count, name, image, parent):
             super().__init__(parent)
-            self.caption = f'{count} {name}' if count else '选套装'
-            self.setIcon(QIcon(str(image)) if image else (FluentIcon.ALBUM if count else FluentIcon.ADD))
-            self.setIconSize(QSize(17, 17))
-            self.setFixedHeight(19)
+            self.count = count
+            self.setText(name if count else '选套装')
+            fallback = FluentIcon.ALBUM if count else FluentIcon.ADD
+            self.setIcon(QIcon(str(image)) if image else fallback.icon())
+            self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            self.setIconSize(QSize(24, 24))
+            self.setFixedHeight(52)
             self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            self.setAutoRaise(True)
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        def resizeEvent(self, event):
-            super().resizeEvent(event)
-            self.setText(self.fontMetrics().elidedText(self.caption, Qt.TextElideMode.ElideRight,
-                                                       max(0, self.width() - 30)))
+        def paintEvent(self, _event):
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if self.underMouse() or self.isDown() or self.hasFocus():
+                painter.setPen(QPen(themeColor()) if self.hasFocus() else Qt.PenStyle.NoPen)
+                painter.setBrush(text_color(20 if self.isDown() else 10))
+                painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), PORTRAIT_RADIUS, PORTRAIT_RADIUS)
+            self.icon().paint(painter, (QRectF(self.width() / 2 - 12, 1, 24, 24)).toRect())
+            painter.setPen(text_color())
+            flags = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWrapAnywhere
+            painter.drawText(QRectF(1, 26, self.width() - 2, self.height() - 26), int(flags), self.text())
+            if self.count is not None:
+                badge = QRectF(self.width() / 2 + 5, 1, 12, 12)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor('#30343b'))
+                painter.drawRoundedRect(badge, 4, 4)
+                font = painter.font()
+                font.setPixelSize(9)
+                painter.setFont(font)
+                painter.setPen(QColor('white'))
+                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(self.count))
 
     def __init__(self, card, select, choose, parent=None, *, move=None, link=None, rename=None, delete=None, equip=None):
         super().__init__(select, parent)
@@ -456,15 +478,15 @@ class TeamCard(ActionCard):
             column.addWidget(tile)
             if index < len(equipment) and equip is not None:
                 icons, tip = equipment[index]
-                summary = QVBoxLayout()
-                summary.setSpacing(0)
+                summary = QHBoxLayout()
+                summary.setSpacing(2)
                 for count, name, image in icons or [(None, '待选', None)]:
                     button = self.SuitButton(count, name, image, self)
                     button.setToolTip(tip)
                     label = f'{count}件 {name}' if count else name
                     button.setAccessibleName(f'{members[0][0]}的主选套装 · {label}')
                     button.clicked.connect(lambda _checked=False, slot=index: equip(slot))
-                    summary.addWidget(button)
+                    summary.addWidget(button, 1)
                 column.addLayout(summary)
             row.addLayout(column, 1)
             self.slots.append(tile)
@@ -475,7 +497,7 @@ class TeamCard(ActionCard):
         if self.badge.status:
             description += ' · ' + self.badge.accessibleDescription()
         self.setAccessibleDescription(description)
-        self.setFixedHeight(180)
+        self.setFixedHeight(194)
 
     def accepts(self, source_slot, source_index, target_slot, target_index):
         """Whether the member at `source_index` of `source_slot` can go to `target_index` of `target_slot`."""

@@ -236,7 +236,8 @@ def smoke(host, temp):
     summaries = [button for button in board.cards[row].findChildren(QAbstractButton)
                  if button.accessibleName().startswith('配装角色的主选套装')]
     from drive_disc_manager.suit_effects import suit_icon
-    assert [button.caption.split()[0] for button in summaries] == ['4', '2']
+    assert [button.count for button in summaries] == [4, 2]
+    assert all(button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon for button in summaries)
     assert all(not button.icon().pixmap(17, 17).isNull() for button in summaries)
     assert all(suit_icon(key) for key in ('SwingJazz', 'WoodpeckerElectro'))
     summary = summaries[0]
