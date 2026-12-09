@@ -69,7 +69,7 @@ def _with_twos(plan, twos):
 class SuitChoiceEditor(QDialog):
     """A compact suit grid; the two-piece variant accepts several alternatives."""
 
-    def __init__(self, parent, title, names, recommended, selected, *, multi=False, excluded=()):
+    def __init__(self, parent, title, names, recommended, selected, *, multi=False, excluded=(), replacing=()):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(620, 540)
@@ -77,6 +77,8 @@ class SuitChoiceEditor(QDialog):
         box = QVBoxLayout(self)
         text = ('可为同一四件套勾选多个两件套，每个选项都会成为备选组合。' if multi
                 else '勾选一个套装。')
+        if replacing:
+            text += '选中本行已有的两件套后，会将它改为四件套，并从两件套备选中移除。'
         note = BodyLabel(text + '已选套装与订阅推荐排在前面，悬停可查看官方两件套和四件套效果。')
         note.setWordWrap(True)
         box.addWidget(note)
@@ -90,11 +92,13 @@ class SuitChoiceEditor(QDialog):
         box.addWidget(self.sets)
         selected = set(selected)
         recommended = set(recommended)
+        replacing = set(replacing)
         keys = (set(names) | recommended | selected) - set(excluded)
         for key in sorted(keys, key=lambda key: (key not in selected, key not in recommended,
                                                 names.get(key, key), key)):
             label = names.get(key, key)
-            item = QListWidgetItem(_suit_icon(key), label + ('\n订阅推荐' if key in recommended else ''))
+            badge = '\n当前两件套' if key in replacing else '\n订阅推荐' if key in recommended else ''
+            item = QListWidgetItem(_suit_icon(key), label + badge)
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setToolTip(suit_tooltip(key, label))
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -319,7 +323,7 @@ class TeamSetRow(QWidget):
         four = names.get(self.four, self.four) if self.four else '沿用原配置 / 请选择'
         two_names = [names.get(two, two) for two in self.twos]
         two = two_names[0] if len(two_names) == 1 else (f'{two_names[0]} 等 {len(two_names)} 套' if two_names
-                                                        else '沿用原配置 / 请选择')
+                                                        else '请选择' if self.four else '沿用原配置 / 请选择')
         self.four_button.setText('四件套 · ' + four)
         self.two_button.setText('两件套 · ' + two)
         self.four_button.setIcon(_suit_icon(self.four))
@@ -345,7 +349,7 @@ class TeamSetRow(QWidget):
         title = ('主方案' if self.primary else self.title.text()) + (' · 四件套' if kind == 'four' else ' · 两件套（可多选）')
         if kind == 'four':
             dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended['four'],
-                                      [self.four] if self.four else [], excluded=self.twos)
+                                      [self.four] if self.four else [], replacing=self.twos)
         else:
             dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended['two'], self.twos,
                                       multi=True, excluded=[self.four] if self.four else ())
@@ -353,6 +357,8 @@ class TeamSetRow(QWidget):
             return
         if kind == 'four':
             self.four = dialog.values()[0]
+            if self.four in self.twos:
+                self.twos.remove(self.four)
         else:
             self.twos = dialog.values()
         self.show_plan()

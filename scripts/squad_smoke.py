@@ -247,10 +247,24 @@ def smoke(host, temp):
     assert setup.values()['discSetPlans'] == lineup_plans
     from drive_disc_manager.team_set_editor import SuitPlanChoiceEditor
     from drive_disc_manager.team_set_editor import SuitChoiceEditor
-    picker = SuitChoiceEditor(setup, '四件套', setup.names, (), ())
-    picker.search.setText('月光骑士')
-    assert [picker.sets.item(i).text() for i in range(picker.sets.count())
-            if not picker.sets.item(i).isHidden()] == ['月光骑士颂']
+
+    def promote_moonlight(picker):
+        picker.search.setText('月光骑士')
+        visible = [picker.sets.item(i) for i in range(picker.sets.count())
+                   if not picker.sets.item(i).isHidden()]
+        assert [item.text() for item in visible] == ['月光骑士颂\n当前两件套']
+        visible[0].setCheckState(Qt.CheckState.Checked)
+        return 1
+
+    starting_plan = dict(four='SwingJazz', twos=['MoonlightLullaby', 'PufferElectro'], reserve=True)
+    setup.load_plan_rows([starting_plan])
+    with patch.object(SuitChoiceEditor, 'exec', promote_moonlight):
+        setup.primary.four_button.click()
+        assert setup.primary.value() == dict(four='MoonlightLullaby', two='PufferElectro', reserve=True)
+        setup.load_plan_rows([dict(four='SwingJazz', two='MoonlightLullaby', reserve=True)])
+        setup.primary.four_button.click()
+        assert setup.primary.twos == [] and setup.primary.two_button.text() == '两件套 · 请选择'
+    setup.load_plan_rows(lineup_plans)
     bulk = SuitPlanChoiceEditor(setup, '完整 4+2', setup.names, (), lineup_plans)
     bulk.four_filter.setCurrentIndex(bulk.four_filter.findData('MoonlightLullaby'))
     pair = ('MoonlightLullaby', 'PufferElectro')
