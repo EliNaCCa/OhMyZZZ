@@ -1,4 +1,4 @@
-"""Per-team drive-disc choices, shared by settings, allocation and stock rules."""
+"""Per-team equipment choices, shared by settings, allocation and stock rules."""
 from .guide_sets import UNKNOWN
 from .store import equipment_key, equipment_keys
 from .subscriptions import effective
@@ -18,6 +18,11 @@ def validate_set_plans(profile):
         if pair[0] == pair[1] or pair in pairs:
             raise ValueError('四件套和两件套须不同，套装组合也不能重复')
         pairs.add(pair)
+    engines = profile.get('teamWEngines', [])
+    if (not isinstance(engines, list)
+            or any(not isinstance(value, str) or not value.strip() for value in engines)
+            or len(set(engines)) != len(engines)):
+        raise ValueError('可用音擎应为不重复的名称列表')
 
 
 def reserve_suits(profile, names):
@@ -39,6 +44,33 @@ def recommended_suits(item, fields, overrides, names):
                               for suit in effective(fields.get(field), overrides.get(field)) or ()
                               if suit != UNKNOWN)
     return four, two
+
+
+def recommended_plans(item, fields, overrides, names):
+    """Legal 4+2 pairs formed from each build's effective set recommendations.
+
+    The source ranks four- and two-piece sets independently. These rows offer
+    direct pair selection without claiming that the source published a ranking
+    of every pair.
+    """
+    reverse = equipment_keys(names)
+    plans = []
+    seen = set()
+    for actor in item.get('builds', ()):
+        choices = {}
+        for group in ('sets4', 'sets2'):
+            field = f'build/{actor}/{group}'
+            choices[group] = list(dict.fromkeys(
+                key for value in effective(fields.get(field), overrides.get(field)) or ()
+                if value != UNKNOWN and (key := equipment_key(value, names, reverse))))
+        for four in choices['sets4']:
+            for two in choices['sets2']:
+                pair = four, two
+                if four == two or pair in seen:
+                    continue
+                seen.add(pair)
+                plans.append(dict(four=four, two=two))
+    return plans
 
 
 def recommended_plan(item, fields, overrides, names):

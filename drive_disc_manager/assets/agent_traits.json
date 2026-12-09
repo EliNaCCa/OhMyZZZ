@@ -1,0 +1,929 @@
+{
+ "updated": "2026-12-09",
+ "sources": {
+  "abilities": "HoYoWiki zh-cn (wiki.hoyolab.com)",
+  "traits": "米游社绳网情报站 (baike.mihoyo.com/zzz/wiki)",
+  "names": "OneDragon AgentEnum"
+ },
+ "variants": {
+  "凛刃": "物理",
+  "烈霜": "冰",
+  "玄墨": "以太"
+ },
+ "agents": {
+  "11号": {
+   "names": [
+    "11号",
+    "「11号」",
+    "Soldier 11",
+    "soldier_11"
+   ],
+   "element": "火",
+   "profession": "强攻",
+   "faction": "奥波勒斯小队",
+   "parry": true,
+   "ability": "额外能力：燎原",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "丽娜": {
+   "names": [
+    "丽娜",
+    "亚历山德丽娜·莎芭丝缇安",
+    "Alexandrina Sebastiane",
+    "rina"
+   ],
+   "element": "电",
+   "profession": "支援",
+   "faction": "维多利亚家政",
+   "parry": false,
+   "ability": "额外能力：完美舞会",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "仪玄": {
+   "names": [
+    "仪玄",
+    "Yixuan",
+    "yixuan"
+   ],
+   "element": "以太",
+   "profession": "命破",
+   "faction": "云岿山",
+   "variant": "玄墨",
+   "parry": true,
+   "ability": "额外能力：玄墨暗涌",
+   "condition": "队伍中存在[击破]角色或[支援]角色或[防护]角色时触发"
+  },
+  "伊德海莉": {
+   "names": [
+    "伊德海莉",
+    "伊德海莉·墨菲",
+    "Yidhari",
+    "yidhari"
+   ],
+   "element": "冰",
+   "profession": "命破",
+   "faction": "怪啖屋",
+   "parry": true,
+   "ability": "额外能力：完形叙事",
+   "condition": "队伍中存在[击破]角色或[支援]角色时触发"
+  },
+  "伊芙琳": {
+   "names": [
+    "伊芙琳",
+    "伊芙琳·舒瓦利耶",
+    "Evelyn Chevalier",
+    "evelyn_chevalier"
+   ],
+   "element": "火",
+   "profession": "强攻",
+   "faction": "天琴座",
+   "parry": true,
+   "ability": "额外能力：潜袭支点",
+   "condition": "队伍中存在[击破]角色或[支援]角色时触发"
+  },
+  "休琪": {
+   "names": [
+    "休琪",
+    "休琪·赫蒙德"
+   ],
+   "element": "冰",
+   "profession": "命破",
+   "faction": "丽都时报",
+   "preview": true
+  },
+  "佩洛伊斯": {
+   "names": [
+    "佩洛伊斯",
+    "Pyrois",
+    "pyrois_wise"
+   ],
+   "element": "以太",
+   "profession": "强攻",
+   "faction": "法厄同",
+   "parry": true,
+   "ability": "额外能力：辉煌军势",
+   "condition": "队伍中存在[击破]或[支援]角色时触发"
+  },
+  "克拉蕾": {
+   "names": [
+    "克拉蕾",
+    "克拉蕾·弗林特",
+    "Claret Flint",
+    "claret"
+   ],
+   "element": "电",
+   "profession": "锋御",
+   "faction": "弗林特工坊",
+   "parry": true,
+   "ability": "额外能力：血裔传承",
+   "condition": "队伍中存在[击破]角色、其他[锋御]或与自身属性相同的角色时触发"
+  },
+  "凯撒": {
+   "names": [
+    "凯撒",
+    "凯撒·金",
+    "Caesar King",
+    "caesar_king"
+   ],
+   "element": "物理",
+   "profession": "防护",
+   "faction": "卡吕冬之子",
+   "parry": true,
+   "ability": "额外能力：战意激昂",
+   "condition": "队伍中存在其他可发动[招架支援]的角色或与自身阵营相同的角色时触发"
+  },
+  "千夏": {
+   "names": [
+    "千夏",
+    "Sunna",
+    "sunna"
+   ],
+   "element": "物理",
+   "profession": "支援",
+   "faction": "妄想天使",
+   "parry": true,
+   "ability": "额外能力：白日梦对位法",
+   "condition": "队伍中存在[强攻]或与自身阵营相同的角色时触发"
+  },
+  "南宫羽": {
+   "names": [
+    "南宫羽",
+    "Nangong Yu",
+    "nangongyu"
+   ],
+   "element": "以太",
+   "profession": "击破",
+   "faction": "妄想天使",
+   "parry": true,
+   "ability": "额外能力：天使队长",
+   "condition": "队伍中存在[异常]角色或与自身阵营相同的角色时触发"
+  },
+  "卡芙卡": {
+   "names": [
+    "卡芙卡",
+    "kafka"
+   ],
+   "element": "电",
+   "profession": "异常",
+   "faction": "未明界域"
+  },
+  "卢西娅": {
+   "names": [
+    "卢西娅",
+    "卢西娅·艾洛温",
+    "Lucia",
+    "lucia"
+   ],
+   "element": "以太",
+   "profession": "支援",
+   "faction": "怪啖屋",
+   "parry": true,
+   "ability": "额外能力：长夜诗篇",
+   "condition": "队伍中存在[命破]角色或[击破]角色时触发"
+  },
+  "可琳": {
+   "names": [
+    "可琳",
+    "可琳·威克斯",
+    "Corin Wickes",
+    "corin"
+   ],
+   "element": "物理",
+   "profession": "强攻",
+   "faction": "维多利亚家政",
+   "parry": true,
+   "ability": "额外能力：扫除帮手",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "叶瞬光": {
+   "names": [
+    "叶瞬光",
+    "Ye Shunguang",
+    "yeshunguang"
+   ],
+   "element": "物理",
+   "profession": "强攻",
+   "faction": "云岿山",
+   "variant": "凛刃",
+   "parry": true,
+   "ability": "额外能力：溯影惊鸿",
+   "condition": "队伍中存在[支援]或[防护]角色时触发"
+  },
+  "塞西莉亚": {
+   "names": [
+    "塞西莉亚",
+    "塞西莉亚·罗蕾"
+   ],
+   "element": "风",
+   "profession": "支援",
+   "faction": "妄想天使",
+   "preview": true
+  },
+  "奥菲丝": {
+   "names": [
+    "奥菲丝",
+    "奥菲丝·马格努森&「鬼火」",
+    "奥菲丝&「鬼火」",
+    "奥菲丝·马格努森 & 「鬼火」",
+    "Orphie Magnusson & \"Magus\"",
+    "orphie"
+   ],
+   "element": "火",
+   "profession": "强攻",
+   "faction": "奥波勒斯小队",
+   "parry": true,
+   "ability": "额外能力：熔炉所铸",
+   "condition": "队伍中存在[击破]角色或[支援]角色时触发"
+  },
+  "妮可": {
+   "names": [
+    "妮可",
+    "妮可·德玛拉",
+    "Nicole Demara",
+    "nicole"
+   ],
+   "element": "以太",
+   "profession": "支援",
+   "faction": "狡兔屋",
+   "parry": true,
+   "ability": "额外能力：狡兔三窟",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "安东": {
+   "names": [
+    "安东",
+    "安东·伊万诺夫",
+    "Anton Ivanov",
+    "anton"
+   ],
+   "element": "电",
+   "profession": "强攻",
+   "faction": "白祇重工",
+   "parry": true,
+   "ability": "额外能力：通力合作",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "安比": {
+   "names": [
+    "安比",
+    "安比·德玛拉",
+    "Anby Demara",
+    "anby"
+   ],
+   "element": "电",
+   "profession": "击破",
+   "faction": "狡兔屋",
+   "parry": true,
+   "ability": "额外能力：并联电路",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "希希芙": {
+   "names": [
+    "希希芙",
+    "Cissia",
+    "cissia"
+   ],
+   "element": "电",
+   "profession": "强攻",
+   "faction": "都市秩序部",
+   "parry": true,
+   "ability": "额外能力：毒素发酵",
+   "condition": "队伍中存在[击破]或与自身属性相同的角色时触发"
+  },
+  "希格莉德": {
+   "names": [
+    "希格莉德",
+    "希格莉德·德拉叙尔",
+    "Sigrid de L'Azur",
+    "sigrid"
+   ],
+   "element": "冰",
+   "profession": "强攻",
+   "faction": "空域巡戍局",
+   "parry": true,
+   "ability": "额外能力：天际联军",
+   "condition": "队伍中存在[支援]或[击破]角色时触发"
+  },
+  "席德": {
+   "names": [
+    "席德",
+    "「席德」",
+    "Seed",
+    "seed"
+   ],
+   "element": "电",
+   "profession": "强攻",
+   "faction": "奥波勒斯小队",
+   "parry": true,
+   "ability": "额外能力：奇兵轰临",
+   "condition": "队伍中存在其他[强攻]角色时触发"
+  },
+  "悠真": {
+   "names": [
+    "悠真",
+    "浅羽 悠真",
+    "Asaba Harumasa",
+    "asaba_harumasa"
+   ],
+   "element": "电",
+   "profession": "强攻",
+   "faction": "H.S.O.S.6",
+   "parry": true,
+   "ability": "额外能力：超频",
+   "condition": "队伍中存在[击破]角色或[异常]角色时触发"
+  },
+  "扳机": {
+   "names": [
+    "扳机",
+    "「扳机」",
+    "Trigger",
+    "trigger"
+   ],
+   "element": "电",
+   "profession": "击破",
+   "faction": "奥波勒斯小队",
+   "parry": true,
+   "ability": "额外能力：灵目银灯",
+   "condition": "队伍中存在[强攻]角色或与自身属性相同的角色时触发"
+  },
+  "挽昼": {
+   "names": [
+    "挽昼",
+    "艾尔妲·挽昼",
+    "Sunbringer",
+    "sunbringer"
+   ],
+   "element": "燎源",
+   "profession": "锋御",
+   "faction": "罗斯凯利法",
+   "parry": true,
+   "ability": "额外能力：领袖之证",
+   "condition": "队伍中存在[击破]角色、[防护]角色或其他[锋御]角色时触发"
+  },
+  "星辉比利": {
+   "names": [
+    "星辉比利",
+    "星徽·比利·奇德",
+    "星徽·比利",
+    "Starlight - Billy",
+    "starlight_billy_kid"
+   ],
+   "element": "物理",
+   "profession": "命破",
+   "faction": "狡兔屋",
+   "parry": true,
+   "ability": "额外能力：炽热星辉",
+   "condition": "队伍中存在[击破]或[防护]或[支援]角色时触发"
+  },
+  "普罗米娅": {
+   "names": [
+    "普罗米娅",
+    "Promeia",
+    "promeia"
+   ],
+   "element": "冰",
+   "profession": "异常",
+   "faction": "坎卜斯黑枝",
+   "parry": true,
+   "ability": "额外能力：饮冰",
+   "condition": "队伍中存在其他[异常]角色或[支援]角色时触发"
+  },
+  "本": {
+   "names": [
+    "本",
+    "本·比格",
+    "Ben Bigger",
+    "ben"
+   ],
+   "element": "火",
+   "profession": "防护",
+   "faction": "白祇重工",
+   "parry": true,
+   "ability": "额外能力：协议合同",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "朱鸢": {
+   "names": [
+    "朱鸢",
+    "Zhu Yuan",
+    "zhu_yuan"
+   ],
+   "element": "以太",
+   "profession": "强攻",
+   "faction": "刑侦特勤组",
+   "parry": false,
+   "ability": "额外能力：武装协同",
+   "condition": "队伍中存在[支援]角色或与自身阵营相同的角色时触发"
+  },
+  "柏妮思": {
+   "names": [
+    "柏妮思",
+    "柏妮思·怀特",
+    "Burnice White",
+    "burnice_white"
+   ],
+   "element": "火",
+   "profession": "异常",
+   "faction": "卡吕冬之子",
+   "parry": true,
+   "ability": "额外能力：星火燎原",
+   "condition": "队伍中存在其他[异常]角色或与自身阵营相同的角色时触发"
+  },
+  "柳": {
+   "names": [
+    "柳",
+    "月城 柳",
+    "Tsukishiro Yanagi",
+    "yanagi"
+   ],
+   "element": "电",
+   "profession": "异常",
+   "faction": "H.S.O.S.6",
+   "parry": true,
+   "ability": "额外能力：月相",
+   "condition": "队伍中存在其他[异常]角色或与自身属性相同的角色时触发"
+  },
+  "格莉丝": {
+   "names": [
+    "格莉丝",
+    "格莉丝·霍华德",
+    "Grace Howard",
+    "grace"
+   ],
+   "element": "电",
+   "profession": "异常",
+   "faction": "白祇重工",
+   "parry": false,
+   "ability": "额外能力：技术支持班组",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "橘福福": {
+   "names": [
+    "橘福福",
+    "Ju Fufu",
+    "ju_fufu"
+   ],
+   "element": "火",
+   "profession": "击破",
+   "faction": "云岿山",
+   "parry": true,
+   "ability": "额外能力：八面威风",
+   "condition": "队伍中存在[强攻]或[命破]角色时触发"
+  },
+  "比利": {
+   "names": [
+    "比利",
+    "比利·奇德",
+    "Billy Kid",
+    "billy"
+   ],
+   "element": "物理",
+   "profession": "强攻",
+   "faction": "狡兔屋",
+   "parry": false,
+   "ability": "额外能力：骑士战队",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "波可娜": {
+   "names": [
+    "波可娜",
+    "波可娜·费雷尼",
+    "Pulchra Fellini",
+    "pulchra"
+   ],
+   "element": "物理",
+   "profession": "击破",
+   "faction": "卡吕冬之子",
+   "parry": false,
+   "ability": "额外能力：业务搭档",
+   "condition": "队伍中存在[强攻]角色或与自身阵营相同的角色时触发"
+  },
+  "洛克茜": {
+   "names": [
+    "洛克茜",
+    "洛克茜·伊芙莉塔·普莱斯",
+    "Roxy Ifrita Pryce",
+    "roxy"
+   ],
+   "element": "风",
+   "profession": "击破",
+   "faction": "弗林特工坊",
+   "parry": true,
+   "ability": "额外能力：辉金心脏",
+   "condition": "队伍中存在[强攻]角色或[命破]角色或[锋御]角色时触发"
+  },
+  "派派": {
+   "names": [
+    "派派",
+    "派派·韦尔",
+    "Piper Wheel",
+    "piper"
+   ],
+   "element": "物理",
+   "profession": "异常",
+   "faction": "卡吕冬之子",
+   "parry": true,
+   "ability": "额外能力：同步疾驰",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "浮波柚叶": {
+   "names": [
+    "浮波柚叶",
+    "浮波 柚叶",
+    "柚叶",
+    "Ukinami Yuzuha",
+    "yuzuha"
+   ],
+   "element": "物理",
+   "profession": "支援",
+   "faction": "怪啖屋",
+   "parry": true,
+   "ability": "额外能力：人多乐趣大",
+   "condition": "队伍中存在[异常]角色或与自身阵营相同的角色时触发"
+  },
+  "潘引壶": {
+   "names": [
+    "潘引壶",
+    "Pan Yinhu",
+    "panyinhu"
+   ],
+   "element": "物理",
+   "profession": "防护",
+   "faction": "云岿山",
+   "parry": true,
+   "ability": "额外能力：食铁纳金",
+   "condition": "队伍中存在[命破]角色或与自身阵营相同的角色时触发"
+  },
+  "照": {
+   "names": [
+    "照",
+    "Zhao",
+    "zhao"
+   ],
+   "element": "冰",
+   "profession": "防护",
+   "faction": "坎卜斯黑枝",
+   "parry": true,
+   "ability": "额外能力：凝聚力",
+   "condition": "队伍中存在[强攻]或[异常]或[支援]角色时触发"
+  },
+  "爱丽丝": {
+   "names": [
+    "爱丽丝",
+    "爱丽丝·泰姆菲尔德",
+    "Alice Thymefield",
+    "alice"
+   ],
+   "element": "物理",
+   "profession": "异常",
+   "faction": "怪啖屋",
+   "parry": true,
+   "ability": "额外能力：寻奇猎幽",
+   "condition": "队伍中存在另一名[异常]或[支援]角色时触发"
+  },
+  "爱芮": {
+   "names": [
+    "爱芮",
+    "Aria",
+    "aria"
+   ],
+   "element": "以太",
+   "profession": "异常",
+   "faction": "妄想天使",
+   "parry": true,
+   "ability": "额外能力：合作舞台",
+   "condition": "队伍中存在[击破]、[支援]或与自身阵营相同的角色时触发"
+  },
+  "猫又": {
+   "names": [
+    "猫又",
+    "猫宫 又奈",
+    "Nekomiya Mana",
+    "nekomata"
+   ],
+   "element": "物理",
+   "profession": "强攻",
+   "faction": "狡兔屋",
+   "parry": true,
+   "ability": "额外能力：猫步秀",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "珂蕾妲": {
+   "names": [
+    "珂蕾妲",
+    "珂蕾妲·贝洛伯格",
+    "Koleda Belobog",
+    "koleda"
+   ],
+   "element": "火",
+   "profession": "击破",
+   "faction": "白祇重工",
+   "parry": true,
+   "ability": "额外能力：白祇管理学",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "琉音": {
+   "names": [
+    "琉音",
+    "Dialyn",
+    "dialyn"
+   ],
+   "element": "物理",
+   "profession": "击破",
+   "faction": "坎卜斯黑枝",
+   "parry": true,
+   "ability": "额外能力：场外连线",
+   "condition": "队伍中存在[强攻]角色或[命破]角色时触发"
+  },
+  "真斗": {
+   "names": [
+    "真斗",
+    "狛野 真斗",
+    "狛野真斗",
+    "Komano Manato",
+    "manato"
+   ],
+   "element": "火",
+   "profession": "命破",
+   "faction": "怪啖屋",
+   "parry": true,
+   "ability": "额外能力：复燃之心",
+   "condition": "队伍中存在[支援]或[击破]角色时触发"
+  },
+  "知更鸟": {
+   "names": [
+    "知更鸟",
+    "Robin",
+    "robin"
+   ],
+   "element": "以太",
+   "profession": "防护",
+   "faction": "未明界域",
+   "parry": true,
+   "ability": "额外能力：重音共振",
+   "condition": "队伍中存在[锋御]或[击破]角色时触发"
+  },
+  "简": {
+   "names": [
+    "简",
+    "简·杜",
+    "Jane Doe",
+    "jane_doe"
+   ],
+   "element": "物理",
+   "profession": "异常",
+   "faction": "刑侦特勤组",
+   "parry": true,
+   "ability": "额外能力：痛点",
+   "condition": "队伍中存在其他[异常]角色或与自身阵营相同的角色时触发"
+  },
+  "维琳娜": {
+   "names": [
+    "维琳娜",
+    "维琳娜·艾嘉德",
+    "Velina Airgid",
+    "velina"
+   ],
+   "element": "风",
+   "profession": "异常",
+   "faction": "外务筹策局",
+   "parry": true,
+   "ability": "额外能力：茶会礼仪",
+   "condition": "队伍中存在其他[异常]角色或与自身属性相同的角色时触发"
+  },
+  "耀嘉音": {
+   "names": [
+    "耀嘉音",
+    "Astra Yao",
+    "astra_yao"
+   ],
+   "element": "以太",
+   "profession": "支援",
+   "faction": "天琴座",
+   "parry": false,
+   "ability": "额外能力：《月华乱舞》",
+   "condition": "队伍中存在[强攻]或[异常]角色时触发"
+  },
+  "般岳": {
+   "names": [
+    "般岳",
+    "Banyue",
+    "banyue"
+   ],
+   "element": "火",
+   "profession": "命破",
+   "faction": "坎卜斯黑枝",
+   "parry": true,
+   "ability": "额外能力：绝巅",
+   "condition": "队伍中存在[支援]或[击破]角色时触发"
+  },
+  "艾莲": {
+   "names": [
+    "艾莲",
+    "艾莲·乔",
+    "Ellen Joe",
+    "ellen"
+   ],
+   "element": "冰",
+   "profession": "强攻",
+   "faction": "维多利亚家政",
+   "parry": true,
+   "ability": "额外能力：风暴潮",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "苍角": {
+   "names": [
+    "苍角",
+    "Soukaku",
+    "soukaku"
+   ],
+   "element": "冰",
+   "profession": "支援",
+   "faction": "H.S.O.S.6",
+   "parry": true,
+   "ability": "额外能力：团膳套餐",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "莱卡恩": {
+   "names": [
+    "莱卡恩",
+    "冯·莱卡恩",
+    "Von Lycaon",
+    "lycaon"
+   ],
+   "element": "冰",
+   "profession": "击破",
+   "faction": "维多利亚家政",
+   "parry": true,
+   "ability": "额外能力：优雅猎群",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "莱特": {
+   "names": [
+    "莱特",
+    "Lighter",
+    "lighter"
+   ],
+   "element": "火",
+   "profession": "击破",
+   "faction": "卡吕冬之子",
+   "parry": true,
+   "ability": "额外能力：斗志昂扬",
+   "condition": "队伍中存在[强攻]角色或与自身阵营相同的角色时触发"
+  },
+  "菲欧妮": {
+   "names": [
+    "菲欧妮",
+    "菲欧妮·蕾法爱菈",
+    "Phoenix Reffaella",
+    "phoenix"
+   ],
+   "element": "火",
+   "profession": "异常",
+   "faction": "坎卜斯黑枝",
+   "parry": true,
+   "ability": "额外能力：黑枝王牌",
+   "condition": "队伍中存在其他[异常]角色或同阵营角色时触发"
+  },
+  "蕾米埃尔": {
+   "names": [
+    "蕾米埃尔",
+    "蕾米埃尔·丹",
+    "Remielle Dan",
+    "remielle"
+   ],
+   "element": "流明",
+   "profession": "异常",
+   "faction": "达识结社",
+   "parry": true,
+   "ability": "额外能力：芳菲之邀",
+   "condition": "队伍中存在其他[异常]角色或同阵营角色时触发"
+  },
+  "薇薇安": {
+   "names": [
+    "薇薇安",
+    "薇薇安·班希",
+    "Vivian Banshee",
+    "vivian"
+   ],
+   "element": "以太",
+   "profession": "异常",
+   "faction": "反舌鸟",
+   "parry": true,
+   "ability": "额外能力：预言之泪",
+   "condition": "队伍中存在其他[异常]角色或与自身属性相同的角色时触发"
+  },
+  "诺姆": {
+   "names": [
+    "诺姆",
+    "诺姆·霍洛维尔",
+    "Norma Hollowell",
+    "norma"
+   ],
+   "element": "火",
+   "profession": "击破",
+   "faction": "外务筹策局",
+   "parry": true,
+   "ability": "额外能力：集群优势",
+   "condition": "队伍中存在[强攻]、[命破]角色或与自身阵营相同的角色时触发"
+  },
+  "赛斯": {
+   "names": [
+    "赛斯",
+    "赛斯·洛威尔",
+    "Seth Lowell",
+    "seth_lowell"
+   ],
+   "element": "电",
+   "profession": "防护",
+   "faction": "刑侦特勤组",
+   "parry": true,
+   "ability": "额外能力：意气风发",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "赛维里安": {
+   "names": [
+    "赛维里安",
+    "赛维里安·洛威尔",
+    "Severian Lowell",
+    "severian"
+   ],
+   "element": "风",
+   "profession": "强攻",
+   "faction": "都市秩序部",
+   "parry": true,
+   "ability": "额外能力：最优编配",
+   "condition": "队伍中存在[支援]、[击破]或与自身阵营相同的角色时触发"
+  },
+  "雅": {
+   "names": [
+    "雅",
+    "星见 雅",
+    "Hoshimi Miyabi",
+    "hoshimi_miyabi"
+   ],
+   "element": "冰",
+   "profession": "异常",
+   "faction": "H.S.O.S.6",
+   "variant": "烈霜",
+   "parry": true,
+   "ability": "额外能力：同沐霜雪",
+   "condition": "队伍中存在[支援]角色或与自身阵营相同的角色时触发"
+  },
+  "雨果": {
+   "names": [
+    "雨果",
+    "雨果·维拉德",
+    "Hugo Vlad",
+    "hugo_vlad"
+   ],
+   "element": "冰",
+   "profession": "强攻",
+   "faction": "反舌鸟",
+   "parry": true,
+   "ability": "额外能力：终焉序曲",
+   "condition": "队伍中存在其他[击破]角色或与自身属性相同的角色时触发"
+  },
+  "零号安比": {
+   "names": [
+    "零号安比",
+    "零号·安比",
+    "Soldier 0 - Anby",
+    "soldier_0_anby"
+   ],
+   "element": "电",
+   "profession": "强攻",
+   "faction": "防卫军·白银小队",
+   "parry": true,
+   "ability": "额外能力：电极化",
+   "condition": "队伍中存在[击破]或[支援]角色时触发"
+  },
+  "露西": {
+   "names": [
+    "露西",
+    "露西亚娜·德·蒙特夫",
+    "Luciana de Montefio",
+    "lucy"
+   ],
+   "element": "火",
+   "profession": "支援",
+   "faction": "卡吕冬之子",
+   "parry": true,
+   "ability": "额外能力：击「球」准备！",
+   "condition": "队伍中存在与自身属性或阵营相同的角色时触发"
+  },
+  "青衣": {
+   "names": [
+    "青衣",
+    "Qingyi",
+    "qingyi"
+   ],
+   "element": "电",
+   "profession": "击破",
+   "faction": "刑侦特勤组",
+   "parry": true,
+   "ability": "额外能力：阳关三叠",
+   "condition": "队伍中存在[强攻]角色或与自身阵营相同的角色时触发"
+  }
+ }
+}

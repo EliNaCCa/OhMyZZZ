@@ -26,6 +26,9 @@ def smoke(host, temp):
     actors = [('Lead','配装角色'), ('Support','队友甲'), ('Stun','队友乙'), ('Other','未拥有')]
     save(temp/'plugin_data/wiki_data/zzz_translation.json', dict(character={
         str(i):dict(code=code,EN=code,CHS=name) for i,(code,name) in enumerate(actors)}))
+    wiki_file = temp/'plugin_data/wiki_data/zzz_translation.json'
+    from drive_disc_manager.store import read
+    save(wiki_file, dict(read(wiki_file, {}), weapon={'1': dict(code='TestEngine', CHS='测试音擎')}))
     team = dict(name='常态队', agentKey='Lead', request=dict(characterName='配装角色', roleSystem='ATTACK'),
                 discSetPlans=[dict(four='SwingJazz', two='', reserve=True)])
     save(account/'config.json', dict(config(account), profiles=[team]))
@@ -84,20 +87,47 @@ def smoke(host, temp):
     assert '队友乙 2影' in widget.team_score.text()
 
     assert '关卡分队' not in widget.navigation.pages
-    widget.new_team_button.click()
-    native = widget.native_team_editor
-    assert widget.team_workspace.currentWidget() is widget.team_editor_scroll
-    assert widget.team_library.isVisible() and native.isVisible()
-    widget.native_team_editor.canceled.emit()
-    assert not native.isVisible() and widget.team_library.isVisible()
+    widget.resize(1140, 786)
+    app.processEvents()
+    widget.team_library.new_card.clicked.emit()
+    assert widget.team_draft_bar.isVisible() and widget.team_library.isVisible()
+    widget.team_draft_cancel.click()
+    assert not widget.team_draft_bar.isVisible() and widget.team_library.isVisible()
     assert config(account)['profiles'] == [original_again, other]
-    widget.new_team_button.click()
-    native.preset.setCurrentIndex(1)
-    assert [actor.currentText() for actor in native.actors] == ['配装角色', '队友甲', '队友乙']
-    native.group.setText('日常一队')
-    native.bangboo.setText('巴特勒')
-    native.set_bangboo_candidates(['巴特勒', '艾米莉安'])
-    native.findChild(PrimaryPushButton).click()
+    board = widget.team_library
+    board.cards[1].slots[0].click()
+    assert board.picker_column() == 0 and board.cards[1].editing == 0
+    board.picker.cancel_button.click()
+    widget.team_draft_cancel.click()
+    widget.team_library.new_card.clicked.emit()
+    row = len(widget.team_members)
+    widget.team_draft_preset.setCurrentIndex(1)
+    widget.team_draft_name.setText('日常一队')
+    widget.team_draft_group.setText('日常一队')
+
+    def pick(row, slot, active, candidates):
+        board = widget.team_library
+        board.cards[row].slots[slot].click()
+        assert board.editing == (row, slot)
+        assert board.picker_column() == 1 - row % 2
+        picker = board.picker
+        if slot == 3:
+            for name in [*candidates, active]:
+                if name not in picker.tiles:
+                    picker.entry.setText(name)
+                    picker.add_button.click()
+        picker.tiles[active].portrait.click()
+        for name, tile in picker.tiles.items():
+            tile.check.setChecked(name in candidates)
+        assert picker.valid()
+        picker.apply_button.click()
+        assert board.editing is None and not picker.isVisible()
+
+    pick(row, 3, '巴特勒', ['巴特勒', '艾米莉安'])
+    pick(row, 1, '队友甲', ['队友甲', '队友乙', '未拥有', '新队友'])
+    assert len(widget.team_draft['values']['candidates'][1]) == 4
+    pick(row, 1, '队友甲', ['队友甲'])
+    widget.team_draft_save.click()
     created_cfg = config(account)
     imported = created_cfg['profiles'][:2]
     assert imported == [original_again, other]
@@ -113,13 +143,13 @@ def smoke(host, temp):
             assert profile['needsTarget'] and not profile['enabled']
     lead_name = native_lead['name']
     stun_name = next(p['name'] for p in created if p['request']['characterName'] == '队友乙')
-    widget.teams.selectRow(created_cfg['profiles'].index(native_lead))
+    widget.select_library_team(row)
     widget.edit_team_button.click()
-    native.actors[0].setText('队友乙')
-    native.actors[1].setText('配装角色')
-    native.actors[2].setText('新队友')
-    native.bangboo.setText('艾米莉安')
-    native.findChild(PrimaryPushButton).click()
+    pick(row, 0, '队友乙', ['配装角色', '队友乙'])
+    pick(row, 1, '配装角色', ['队友甲', '配装角色'])
+    pick(row, 2, '新队友', ['队友乙', '新队友'])
+    pick(row, 3, '艾米莉安', ['巴特勒', '艾米莉安'])
+    widget.team_draft_save.click()
     edited_cfg = config(account)
     assert edited_cfg['profiles'][:2] == imported
     edited = [p for p in edited_cfg['profiles'] if p.get('simultaneous') == '日常一队']
@@ -135,69 +165,68 @@ def smoke(host, temp):
     def team_names():
         return [p['name'] for p in config(account)['profiles']]
 
-    def switch(slot, name):
-        listed = native.candidates[slot]
-        listed.itemDoubleClicked.emit(listed.findItems(name, Qt.MatchFlag.MatchExactly)[0])
-
     def lead_plans():
         return next(p for p in config(account)['profiles'] if p['name'] == lead_name)['discSetPlans']
 
-    assert all(p['nativeCandidates'] == [['配装角色', '队友乙'], ['队友甲', '配装角色'], ['队友乙', '新队友']] for p in edited)
+    expected_candidates = [{'配装角色', '队友乙'}, {'队友甲', '配装角色'}, {'队友乙', '新队友'}]
+    assert all([set(slot) for slot in p['nativeCandidates']] == expected_candidates for p in edited)
     lineup_plans = [dict(four='SwingJazz', two='WoodpeckerElectro', reserve=False)]
     widget.teams.selectRow(team_names().index(lead_name))
     widget.team_equipment_button.click()
     assert widget.team_views.currentWidget() is widget.team_set_editor
-    with patch.object(widget.team_set_editor, 'values', return_value=dict(discSetPlans=lineup_plans)):
+    from drive_disc_manager.team_set_editor import WEngineChoiceEditor
+
+    def select_test_engine(dialog):
+        item = next(dialog.engines.item(i) for i in range(dialog.engines.count())
+                    if dialog.engines.item(i).data(Qt.ItemDataRole.UserRole) == 'TestEngine')
+        item.setCheckState(Qt.CheckState.Checked)
+        return 1
+
+    with patch.object(WEngineChoiceEditor, 'exec', select_test_engine):
+        widget.team_set_editor.engine_button.click()
+    with patch.object(widget.team_set_editor.primary, 'value', return_value=lineup_plans[0]):
         widget.team_set_editor.saved.emit()
     assert lead_plans() == lineup_plans
     widget.teams.selectRow(team_names().index(lead_name))
     widget.edit_team_button.click()
-    assert [actor.currentText() for actor in native.actors] == ['队友乙', '配装角色', '新队友']
-    assert '当前阵容' in native.lineup_status.text()
     for slot, name in enumerate(['配装角色', '队友甲', '队友乙']):
-        switch(slot, name)
-    assert '换回保存过的阵容' in native.lineup_status.text()
-    assert native.ranks_edit[2].value() == 2
-    native.findChild(PrimaryPushButton).click()
+        pick(row, slot, name, edited[0]['nativeCandidates'][slot])
+    widget.team_draft_save.click()
     back = [p for p in config(account)['profiles'] if p.get('simultaneous') == '日常一队']
     assert sorted(p['request']['characterName'] for p in back) == ['配装角色', '队友乙', '队友甲']
     assert lead_plans() == native_lead['discSetPlans']
     returned = next(p for p in back if p['request']['characterName'] == '队友甲')
     assert returned['request'] == {'characterName': '队友甲'} and returned['needsTarget']
-    assert all(p['nativeCandidates'] == edited[0]['nativeCandidates'] and len(p['nativeVariants']) == 1 for p in back)
+    assert all([set(slot) for slot in p['nativeCandidates']] == expected_candidates and len(p['nativeVariants']) == 1 for p in back)
     widget.teams.selectRow(team_names().index(lead_name))
     widget.edit_team_button.click()
     for slot, name in enumerate(['队友乙', '配装角色', '新队友']):
-        switch(slot, name)
-    native.findChild(PrimaryPushButton).click()
+        pick(row, slot, name, edited[0]['nativeCandidates'][slot])
+    widget.team_draft_save.click()
     assert lead_plans() == lineup_plans
+    assert next(p for p in config(account)['profiles'] if p['name'] == lead_name)['teamWEngines'] == ['TestEngine']
     assert next(p for p in config(account)['profiles'] if p['request']['characterName'] == '新队友')['name'] == '日常一队 · 新队友'
     widget.teams.selectRow(team_names().index(lead_name))
     widget.edit_team_button.click()
-    native.set_candidates(2, ['新队友'])
-    native.findChild(PrimaryPushButton).click()
+    pick(row, 2, '新队友', ['新队友'])
+    widget.team_draft_save.click()
     pruned = [p for p in config(account)['profiles'] if p.get('simultaneous') == '日常一队']
     assert all(p['nativeCandidates'][2] == ['新队友'] and 'nativeVariants' not in p for p in pruned)
     assert len({p['nativeTeamId'] for p in pruned}) == 1
     assert all(set(p['nativeBangbooCandidates']) == {'巴特勒', '艾米莉安'} for p in pruned)
     assert [len(members) for members in widget.team_members] == [1, 1, 3]
-    widget.team_library.setCurrentRow(0)
+    widget.select_library_team(0)
     assert [i for i in range(widget.teams.rowCount()) if not widget.teams.isRowHidden(i)] == [0]
-    widget.team_library.setCurrentRow(2)
+    widget.select_library_team(2)
     assert [i for i in range(widget.teams.rowCount()) if not widget.teams.isRowHidden(i)] == [2, 3, 4]
-    def card():
-        return widget.team_library.itemWidget(widget.team_library.item(2))
-
     before = config(account)
-    with patch.object(QInputDialog, 'getItem', return_value=('', False)):
-        card().slots[0].click()
+    widget.team_library.cards[2].slots[0].click()
+    widget.team_library.picker.cancel_button.click()
+    widget.team_draft_cancel.click()
     assert config(account) == before
-    with patch.object(QInputDialog, 'getItem', return_value=('队友甲', True)):
-        card().slots[0].click()
-    assert card().slots[0].text() == '队友甲'
-    with patch.object(QInputDialog, 'getItem', return_value=('巴特勒', True)):
-        card().slots[3].click()
-    assert card().slots[3].text() == '巴特勒'
+    pick(2, 0, '队友甲', ['队友甲', '配装角色', '队友乙'])
+    pick(2, 3, '巴特勒', ['巴特勒', '艾米莉安'])
+    widget.team_draft_save.click()
     saved_team = [p for p in config(account)['profiles'] if p.get('nativeTeamId') == pruned[0]['nativeTeamId']]
     assert len(saved_team) == 3 and all(p['bangboo'] == '巴特勒' for p in saved_team)
     assert '队友甲' in saved_team[0]['nativeCandidates'][0]

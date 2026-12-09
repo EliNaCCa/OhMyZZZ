@@ -5,7 +5,7 @@ from threading import Thread
 from PySide6.QtCore import Signal, Qt, QSignalBlocker, QTimer
 from one_dragon_qt.widgets.base_interface import BaseInterface
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QWidget,
-    QTableWidgetItem,QFileDialog,QInputDialog,QMessageBox,QAbstractItemView,QStackedWidget,QListWidget)
+    QTableWidgetItem,QFileDialog,QInputDialog,QMessageBox,QAbstractItemView,QStackedWidget)
 from .store import account_folder, read,save,config,import_inventory,digest,equipment_names,equipment_keys,snapshot_path,preview_path
 from .store import is_pinned, known_agents, toggle_pin
 from .service import daily_preview_inventory, preview
@@ -181,23 +181,22 @@ class ManagerInterface(BaseInterface):
         self.team_set_editor = TeamSetEditor(); self.team_views.addWidget(self.team_set_editor)
         self.team_set_editor.saved.connect(lambda: self.invoke(self.save_team_sets))
         self.team_set_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
-        from .native_team import NativeTeamEditor
-        self.native_team_editor = NativeTeamEditor()
-        self.native_team_editor.saved.connect(lambda: self.invoke(self.save_native_team))
-        self.native_team_editor.canceled.connect(self.close_native_team_editor)
+        from .team_board import TeamBoard
+        self.team_draft = None
+        self.team_row = -1
         self.team_actions = QWidget(); box.addWidget(self.team_actions)
         engine_bar = QHBoxLayout(self.team_actions); engine_bar.setContentsMargins(0, 0, 0, 0)
         self.new_team_button = self.button(engine_bar,'新建配队',self.new_native_team)
         self.edit_team_button = self.button(engine_bar,'编辑整队',self.edit_native_team)
         self.team_equipment_button = self.button(engine_bar,'成员配装',self.edit_team_sets)
-        self.team_equipment_button.setToolTip('所选代理人在当前三人阵容里的套装与主属性偏好；换了阵容会分别保存')
+        self.team_equipment_button.setToolTip('所选代理人在当前阵容里的套装、主属性和音擎偏好')
         self.button(engine_bar,'导入旧方案',self.import_profile)
         self.profile_menu = DropDownPushButton('管理方案'); engine_bar.addWidget(self.profile_menu)
         menu = RoundMenu(parent=self.profile_menu); self.profile_menu.setMenu(menu)
         self.menu_action(menu,'复制为另一配队',lambda:self.name_profile(True))
         self.menu_action(menu,'重命名',lambda:self.name_profile(False))
         self.menu_action(menu,'队伍成员',self.edit_squad)
-        self.menu_action(menu,'套装方案',self.edit_team_sets)
+        self.menu_action(menu,'成员配装',self.edit_team_sets)
         self.refresh_target_button = self.menu_action(menu,'同步角色目标',self.refresh_profile)
         self.menu_action(menu,'分组与优先级',self.edit_allocation)
         self.window_action = self.menu_action(menu,'输出窗口',self.edit_windows)
@@ -215,21 +214,27 @@ class ManagerInterface(BaseInterface):
         self.read_mys_button = self.button(showcase_bar, '读取米游社养成', self.read_mys_roster)
         self.showcase_status = BodyLabel(); self.showcase_status.setWordWrap(True)
         showcase_bar.addWidget(self.showcase_status, 1)
-        self.team_library = QListWidget()
-        self.team_library.setMinimumWidth(430)
-        self.team_library.setSpacing(4)
-        self.team_library.setAccessibleName('配队库')
-        library_bar = QHBoxLayout(); box.addLayout(library_bar)
-        library_column = QVBoxLayout(); library_bar.addLayout(library_column)
-        library_column.addWidget(StrongBodyLabel('配队库'))
-        library_column.addWidget(self.team_library)
-        library_column.addStretch()
-        self.team_library.currentRowChanged.connect(self.select_library_team)
+        self.team_draft_bar = QWidget(); box.addWidget(self.team_draft_bar)
+        draft_bar = QHBoxLayout(self.team_draft_bar); draft_bar.setContentsMargins(0, 0, 0, 0)
+        self.team_draft_name = LineEdit(); self.team_draft_name.setPlaceholderText('队伍名称')
+        draft_bar.addWidget(self.team_draft_name, 1)
+        self.team_draft_group = LineEdit(); self.team_draft_group.setPlaceholderText('同时出场组')
+        self.team_draft_group.setToolTip('同组的队伍同时出场，不能共用代理人、邦布和装备')
+        draft_bar.addWidget(self.team_draft_group, 1)
+        self.team_draft_preset = ComboBox(); draft_bar.addWidget(self.team_draft_preset)
+        self.team_draft_preset.currentIndexChanged.connect(self.fill_team_preset)
+        self.team_draft_cancel = self.button(draft_bar, '取消', self.cancel_team_draft)
+        self.team_draft_save = self.button(draft_bar, '保存队伍', self.save_native_team, primary=True)
+        self.team_draft_bar.hide()
+        self.team_library = TeamBoard(self.select_library_team,
+                                      lambda row, slot: self.invoke(lambda: self.swap_card_slot(row, slot)),
+                                      lambda: self.invoke(self.new_native_team))
+        box.addWidget(self.team_library, 1)
         self.team_members = []
         self.teams = self.grid(['方案','同时出场组','实战暴击率','输出差距','选择原因'])
-        self.team_workspace = QStackedWidget(); library_bar.addWidget(self.team_workspace, 1)
-        details = QWidget(); self.team_workspace.addWidget(details)
-        detail_box = QVBoxLayout(details); detail_box.setContentsMargins(0, 0, 0, 0)
+        self.teams.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.team_details = QWidget(); box.addWidget(self.team_details)
+        detail_box = QVBoxLayout(self.team_details); detail_box.setContentsMargins(0, 0, 0, 0)
         detail_box.addWidget(self.teams)
         self.team_score = BodyLabel(); self.team_score.setWordWrap(True); detail_box.addWidget(self.team_score)
         self.build_tabs = DetailPages(); detail_box.addWidget(self.build_tabs)
@@ -241,12 +246,6 @@ class ManagerInterface(BaseInterface):
         panel_box.addWidget(self.panel_stats); self.build_tabs.addTab(panel,'面板对比')
         self.score_detail = PlainTextEdit(); self.score_detail.setReadOnly(True); self.build_tabs.addTab(self.score_detail, '计算详情')
         self.equip_status = BodyLabel(); self.equip_status.setWordWrap(True); detail_box.addWidget(self.equip_status)
-        detail_box.addStretch(1)
-        self.team_editor_scroll = ScrollArea()
-        self.team_editor_scroll.setWidgetResizable(True)
-        self.team_editor_scroll.setFrameShape(ScrollArea.Shape.NoFrame)
-        self.team_editor_scroll.setWidget(self.native_team_editor)
-        self.team_workspace.addWidget(self.team_editor_scroll)
         self.teams.itemSelectionChanged.connect(self.show_build)
         scroll = ScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(ScrollArea.Shape.NoFrame)
         page = QWidget(); scroll.setWidget(page); box = QVBoxLayout(page); tabs.addTab(scroll,'运行设置')
@@ -744,7 +743,7 @@ class ManagerInterface(BaseInterface):
 
     def reload(self):
         self.team_views.setCurrentIndex(0)
-        self.close_native_team_editor()
+        self.close_team_draft()
         self.read_agents_button.setEnabled(self.root not in self.showcase_jobs)
         self.read_mys_button.setEnabled(self.root not in self.mys_roster_jobs)
         if self.editor_account is not None:
@@ -1000,38 +999,70 @@ class ManagerInterface(BaseInterface):
             if encounter:
                 terms = [title+encounter[key] for key, title in (('weak', '弱点 · '), ('resist', '抗性 · '), ('buffRole', '环境增益 · ')) if encounter.get(key)]
                 self.teams.item(i,0).setToolTip('\n'.join([profile['name'], *terms]))
-        from .native_team import team_library, profile_agent, team_slots
-        from .team_card import TeamCard
-        from . import game_data
+        from .native_team import team_library
         from .roster import agent_id
         self.team_members = team_library(profiles, agent_id)
         if selected is None and 0 <= self.teams.currentRow() < len(profiles):
             selected = profiles[self.teams.currentRow()]['name']
         index = next((i for i, p in enumerate(profiles) if p['name'] == selected), 0)
         library_index = next((i for i, members in enumerate(self.team_members) if index in members), -1)
-        portraits = {agent_id(name): avatar['circle'] for avatar in game_data.avatars().values()
-                     for name in (avatar['name'], avatar['en'])}
-        with QSignalBlocker(self.team_library):
-            self.team_library.clear()
-            for row, members in enumerate(self.team_members):
-                lineup, _ = team_slots([profiles[i] for i in members], agent_id)
-                lead = lineup[0]
-                title = lead.get('nativeTeamName') or (lead.get('simultaneous') if len(members) == 3 else lead['name'])
-                agents = [profile_agent(p) for p in lineup]
-                images = [game_data.portrait(portraits.get(agent_id(name), '')) for name in agents]
-                card = TeamCard(title, agents, images, lead.get('bangboo', ''),
-                                lambda row=row: self.team_library.setCurrentRow(row),
-                                lambda slot, row=row: self.invoke(lambda: self.swap_card_slot(row, slot)))
-                self.team_library.addItem('')
-                item = self.team_library.item(row)
-                item.setData(Qt.ItemDataRole.AccessibleTextRole, ' · '.join([title, *agents]))
-                item.setSizeHint(card.sizeHint())
-                self.team_library.setItemWidget(item, card)
-            self.team_library.setCurrentRow(library_index)
-        self.team_library.setEnabled(bool(profiles))
+        self.render_team_cards(library_index)
         self.select_library_team(library_index, index)
 
+    def render_team_cards(self, selected):
+        from . import game_data
+        from .native_team import profile_agent, team_slots
+        from .roster import agent_id
+        from .mys_roster import cached_roster
+        from .team_core import agent_traits, lineup_options, lineup_status
+
+        portrait = self.team_portraits()
+        traits = agent_traits(cached_roster(self.root))
+
+        def card(title, agents, candidates, bangboo, bangboos):
+            slots = [[(name, portrait(name)) for name in dict.fromkeys([active, *choices]) if name]
+                     for active, choices in zip(agents, candidates)]
+            slots.extend([] for _ in range(3 - len(slots)))
+            slots.append([(name, None) for name in dict.fromkeys([bangboo, *bangboos]) if name])
+            current = ['unknown'] * 3
+            statuses = current.copy()
+            if len(agents) == 3 and all(agents) and len(set(agents)) == 3:
+                current = [entry['state'] for entry in lineup_status(agents, traits)['agents']]
+                alternatives = lineup_options([[name for name, _ in slot[:4]] for slot in slots[:3]], agents, traits)
+                for i, state in enumerate(current):
+                    known = {option['agents'][i]['state'] for option in alternatives} - {'unknown'}
+                    statuses[i] = 'mixed' if len(known) > 1 else state
+            return dict(title=title, slots=slots, statuses=statuses, current_statuses=current,
+                        bangboo_active=bool(bangboo))
+
+        cards = []
+        profiles = self.cfg['profiles']
+        for members in self.team_members:
+            lineup, candidates = team_slots([profiles[i] for i in members], lambda name: game_data.agent_name_of(agent_id(name)) or name)
+            lead = lineup[0]
+            title = lead.get('nativeTeamName') or (lead.get('simultaneous') if len(members) == 3 else lead['name'])
+            cards.append(card(title, [game_data.agent_name_of(agent_id(profile_agent(p))) or profile_agent(p)
+                                      for p in lineup], candidates,
+                              lead.get('bangboo', ''), lead.get('nativeBangbooCandidates', ())))
+        if self.team_draft is not None:
+            draft = self.team_draft
+            values = draft['values']
+            view = card(self.team_draft_name.text().strip() or values['name'],
+                        [member['agent'] for member in values['members']], values['candidates'],
+                        values['bangboo'], values['bangbooCandidates'])
+            selected = draft['row']
+            if selected == len(cards):
+                cards.append(view)
+            else:
+                cards[selected] = view
+        self.team_library.populate(cards, selected)
+
     def select_library_team(self, library_index, selected=None):
+        if self.team_draft is not None and library_index != self.team_draft['row']:
+            self.team_library.select_row(self.team_draft['row'])
+            return
+        self.team_row = library_index
+        self.team_library.select_row(library_index)
         members = self.team_members[library_index] if 0 <= library_index < len(self.team_members) else []
         with QSignalBlocker(self.teams):
             for i in range(self.teams.rowCount()):
@@ -1041,9 +1072,6 @@ class ManagerInterface(BaseInterface):
         self.teams.resizeColumnsToContents()
         self.teams.setFixedHeight(self.teams.horizontalHeader().height() +
                                   self.teams.verticalHeader().defaultSectionSize() * max(1, len(members)) + 4)
-        self.team_library.setFixedHeight(230 if self.team_members else 90)
-        for i in range(self.team_library.count()):
-            self.team_library.itemWidget(self.team_library.item(i)).set_selected(i == library_index)
         self.show_build()
 
     def show_build(self):
@@ -1051,8 +1079,8 @@ class ManagerInterface(BaseInterface):
         profiles = self.cfg['profiles']
         selected = profiles[index] if 0 <= index < len(profiles) else {}
         self.profile_menu.setEnabled(bool(selected) and not self.equip_busy)
-        library_index = self.team_library.currentRow()
-        whole_team = 0 <= library_index < len(self.team_members) and len(self.team_members[library_index]) == 3
+        library_index = self.team_row
+        whole_team = 0 <= library_index < len(self.team_members)
         self.edit_team_button.setEnabled(whole_team and not self.equip_busy)
         self.team_equipment_button.setEnabled(bool(selected) and not self.equip_busy)
         self.window_action.setEnabled(bool(selected) and not selected.get('needsTarget'))
@@ -1186,7 +1214,32 @@ class ManagerInterface(BaseInterface):
         self.team_score.setText('　·　'.join(filter(None, (party, gain_text, binding_note))))
         self.team_score.setVisible(bool(self.team_score.text()))
 
+    @staticmethod
+    def team_portraits():
+        from . import game_data
+        from .roster import agent_id
+        from one_dragon.utils.os_utils import get_work_dir
+        from zzz_od.game_data.agent import AgentEnum
+
+        portraits = {agent_id(name): avatar['circle'] for avatar in game_data.avatars().values()
+                     for name in (avatar['name'], avatar['en'])}
+        host_agents = {agent_id(name): entry.value.template_id_list for entry in AgentEnum
+                       for name in (entry.value.agent_name, entry.value.agent_id)}
+        template_root = Path(get_work_dir()) / 'assets' / 'template' / 'predefined_team'
+
+        def portrait(name):
+            key = agent_id(name)
+            circle = portraits.get(key)
+            path = game_data.portrait(circle) if circle else None
+            if path:
+                return path
+            return next((path for template in host_agents.get(key, ())
+                         if (path := template_root / f'avatar_{template}' / 'raw.png').is_file()), None)
+
+        return portrait
+
     def native_team_context(self, profiles):
+        from . import game_data
         from .challenge import account_pool, agent_labels
         from .roster import agent_id
         wiki = read(wiki_path(), {})
@@ -1202,6 +1255,7 @@ class ManagerInterface(BaseInterface):
                  if type(row.get('mindscape')) is int and 0 <= row['mindscape'] <= 6}
         parties = read(self.root/'challenge-preferences.json', {}).get('parties', [])
         choices = [*pool, *aliases.values(), *(a['label'] for a in self.agents),
+                   *(avatar['name'] for avatar in game_data.avatars().values()),
                    *((p.get('request') or {}).get('characterName', '') for p in profiles)]
         for party in parties:
             if isinstance(party, (list, tuple)):
@@ -1217,44 +1271,18 @@ class ManagerInterface(BaseInterface):
         while suggestion in groups:
             suggestion = f'我的配队 {serial}'
             serial += 1
-        self.native_team_edit = token, [], canonical
-        self.native_team_editor.present(token[2]['profiles'], [], choices, parties, [suggestion, *groups],
-                                        canonical=canonical, ranks=ranks)
-        self.open_native_team_editor()
+        values = dict(name=suggestion, simultaneous=suggestion,
+                      members=[dict(agent='', mindscape=0) for _ in range(3)], candidates=[[], [], []],
+                      bangboo='', bangbooCandidates=[])
+        self.open_team_draft(len(self.team_members), token, [], canonical, ranks, choices, values, parties)
 
     def edit_native_team(self):
-        from .native_team import native_team_indices
-        token = self.edit_token()
-        profiles = token[2]['profiles']
-        canonical, ranks, choices, parties, groups = self.native_team_context(profiles)
-        indices = native_team_indices(profiles, self.teams.currentRow(), canonical)
-        self.native_team_edit = token, indices, canonical
-        self.native_team_editor.present(profiles, indices, choices, parties, groups,
-                                        canonical=canonical, ranks=ranks)
-        self.open_native_team_editor()
+        self.edit_card_team(self.team_row)
 
-    def open_native_team_editor(self):
-        self.team_library.setEnabled(False)
-        self.team_actions.setEnabled(False)
-        self.team_sources.setEnabled(False)
-        self.team_workspace.setCurrentWidget(self.team_editor_scroll)
-        self.team_editor_scroll.verticalScrollBar().setValue(0)
-        self.native_team_editor.team_name.setFocus()
-
-    def close_native_team_editor(self):
-        self.team_workspace.setCurrentIndex(0)
-        self.team_library.setEnabled(bool(self.team_members))
-        self.team_actions.setEnabled(True)
-        self.team_sources.setEnabled(True)
-
-    def save_native_team(self):
-        token, indices, canonical = self.native_team_edit
-        self.save_team_values(token, indices, canonical, self.native_team_editor.values())
-
-    def swap_card_slot(self, row, slot):
+    def edit_card_team(self, row):
         from .native_team import profile_agent, team_slots
 
-        if self.equip_busy:
+        if not 0 <= row < len(self.team_members):
             return
         token = self.edit_token()
         indices = self.team_members[row]
@@ -1262,30 +1290,103 @@ class ManagerInterface(BaseInterface):
         canonical, ranks, choices, _, _ = self.native_team_context(profiles)
         lineup, candidates = team_slots([profiles[i] for i in indices], canonical)
         lead = lineup[0]
+        group = lead.get('simultaneous') or lead['name']
         members = []
         for profile in lineup:
             name = canonical(profile_agent(profile))
             members.append(dict(agent=name, mindscape=profile.get('mindscape', ranks.get(name, 0))))
-        bangboo = lead.get('bangboo', '')
-        bangboos = lead.get('nativeBangbooCandidates', [])
+            ranks[name] = members[-1]['mindscape']
+        members.extend(dict(agent='', mindscape=0) for _ in range(3 - len(members)))
+        candidates.extend([] for _ in range(3 - len(candidates)))
+        values = dict(name=lead.get('nativeTeamName') or group, simultaneous=group,
+                      members=members, candidates=candidates, bangboo=lead.get('bangboo', ''),
+                      bangbooCandidates=lead.get('nativeBangbooCandidates', []))
+        self.open_team_draft(row, token, indices, canonical, ranks, choices, values, ())
+
+    def open_team_draft(self, row, token, indices, canonical, ranks, choices, values, parties):
+        if self.team_draft is not None or self.equip_busy:
+            return
+        self.team_draft = dict(row=row, token=token, indices=indices, canonical=canonical, ranks=ranks,
+                               choices=choices, values=values)
+        self.team_draft_name.setText(values['name'])
+        self.team_draft_group.setText(values['simultaneous'])
+        with QSignalBlocker(self.team_draft_preset):
+            self.team_draft_preset.clear()
+            self.team_draft_preset.addItem('从常用队伍填入')
+            for party in parties:
+                if isinstance(party, (tuple, list)) and len(party) == 3 and all(isinstance(name, str) for name in party):
+                    self.team_draft_preset.addItem(' / '.join(party), userData=party)
+        self.team_draft_preset.setVisible(self.team_draft_preset.count() > 1)
+        self.team_draft_bar.show()
+        self.team_details.hide()
+        self.team_actions.hide()
+        self.team_sources.hide()
+        self.render_team_cards(row)
+
+    def fill_team_preset(self, index):
+        if index <= 0 or self.team_draft is None:
+            return
+        draft = self.team_draft
+        values = draft['values']
+        for slot, name in enumerate(self.team_draft_preset.itemData(index)):
+            name = draft['canonical'](name)
+            values['members'][slot] = dict(agent=name, mindscape=draft['ranks'].get(name, 0))
+            values['candidates'][slot] = [name]
+        self.render_team_cards(draft['row'])
+
+    def close_team_draft(self):
+        self.team_draft = None
+        self.team_library.close_picker()
+        self.team_draft_bar.hide()
+        self.team_details.show()
+        self.team_actions.show()
+        self.team_sources.show()
+
+    def cancel_team_draft(self):
+        self.close_team_draft()
+        self.render_team_cards(self.team_row)
+
+    def save_native_team(self):
+        draft = self.team_draft
+        values = dict(draft['values'], name=self.team_draft_name.text(),
+                      simultaneous=self.team_draft_group.text())
+        self.save_team_values(draft['token'], draft['indices'], draft['canonical'], values)
+
+    def swap_card_slot(self, row, slot):
+        if self.equip_busy:
+            return
+        if self.team_draft is None:
+            self.select_library_team(row)
+            self.edit_card_team(row)
+        draft = self.team_draft
+        if draft is None or row != draft['row']:
+            return
+        portrait = self.team_portraits() if slot < 3 else None
+
+        values = draft['values']
         if slot < 3:
-            active = members[slot]['agent']
-            occupied = {member['agent'] for i, member in enumerate(members) if i != slot}
-            options = list(dict.fromkeys([active, *candidates[slot], *(canonical(name) for name in choices)]))
-            options = [name for name in options if name and name not in occupied]
-            choice, ok = QInputDialog.getItem(self, '更换代理人', f'位置 {slot + 1}', options, 0, False)
-            if not ok or choice == active:
-                return
-            members[slot] = dict(agent=choice, mindscape=ranks.get(choice, 0))
+            active = values['members'][slot]['agent']
+            selected = values['candidates'][slot]
+            names = dict.fromkeys([active, *selected, *(draft['canonical'](name) for name in draft['choices'])])
+            options = [(name, portrait(name)) for name in names if name]
         else:
-            options = list(dict.fromkeys([bangboo, *bangboos, '']))
-            choice, ok = QInputDialog.getItem(self, '更换邦布', '选择候选或输入邦布名称', options, 0, True)
-            if not ok or choice.strip() == bangboo:
-                return
-            bangboo = choice.strip()
-        values = dict(name=lead.get('nativeTeamName', ''), simultaneous=lead['simultaneous'],
-                      members=members, candidates=candidates, bangboo=bangboo, bangbooCandidates=bangboos)
-        self.save_team_values(token, indices, canonical, values)
+            active = values['bangboo']
+            selected = values['bangbooCandidates']
+            names = dict.fromkeys([active, *selected, *(p.get('bangboo', '') for p in self.cfg['profiles'])])
+            options = [(name, None) for name in names if name]
+
+        def apply(name, candidates):
+            if slot < 3:
+                if name != active:
+                    values['members'][slot] = dict(agent=name, mindscape=draft['ranks'].get(name, 0))
+                values['candidates'][slot] = candidates
+            else:
+                values['bangboo'] = name
+                values['bangbooCandidates'] = candidates
+            self.render_team_cards(row)
+            return True
+
+        self.team_library.open_picker(row, slot, options, selected, active, apply, allow_text=slot == 3)
 
     def save_team_values(self, token, indices, canonical, values):
         from .native_team import apply_native_team
@@ -1297,7 +1398,7 @@ class ManagerInterface(BaseInterface):
         field = token[2].get('fieldProfile', '')
         self.finish_edit(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field))
         self.team_views.setCurrentIndex(0)
-        self.close_native_team_editor()
+        self.close_team_draft()
         self.refresh_teams(selected)
 
     def squad_text(self, profile):
@@ -1342,6 +1443,7 @@ class ManagerInterface(BaseInterface):
             return
         token = self.edit_token()
         profile = token[2]['profiles'][index]
+        from .mys_roster import cached_roster
         from .roster import agent_id, scanner_agent_key
         wiki = read(wiki_path(), {})
         actors = {}
@@ -1357,7 +1459,9 @@ class ManagerInterface(BaseInterface):
         self.team_set_edit = token, index
         from .subscriptions import with_set_rankings
         fields = with_set_rankings(self.rules.get('fields', {}), self.rules.get('sourceCells', {}))
-        self.team_set_editor.present(item, fields, token[2].get('overrides', {}), self.set_names)
+        inventory = read(snapshot_path(self.root, self.cfg), {})
+        self.team_set_editor.present(item, fields, token[2].get('overrides', {}), self.set_names,
+                                     wiki=wiki, inventory=inventory, roster=cached_roster(self.root))
         self.team_views.setCurrentWidget(self.team_set_editor)
 
     def save_team_sets(self):

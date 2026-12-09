@@ -1,6 +1,7 @@
-"""Edit one profile's set plans and preferred main stats for the active party."""
+"""Edit one profile's set plans, preferred main stats and saved W-Engine preferences."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
+                               QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout, QWidget)
 from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, ScrollArea, StrongBodyLabel
 
 from .set_rule_editor import SetRuleEditor
@@ -32,6 +33,108 @@ class SuitChoiceEditor(SetRuleEditor):
             QMessageBox.warning(self, self.windowTitle(), '请勾选一个套装。')
             return
         super().accept()
+
+
+class SuitPlanChoiceEditor(QDialog):
+    """Select complete 4+2 pairs directly, including every current custom pair."""
+
+    def __init__(self, parent, title, names, recommended, selected):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(560, 500)
+        box = QVBoxLayout(self)
+        note = BodyLabel('直接勾选完整的 4+2 组合。订阅的四件套与两件套推荐在这里组成可选项，不代表订阅为这些组合逐一排名。')
+        note.setWordWrap(True)
+        box.addWidget(note)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('搜索套装中文名或订阅名称')
+        self.search.setClearButtonEnabled(True)
+        box.addWidget(self.search)
+        self.plans = QListWidget()
+        box.addWidget(self.plans)
+        self.pairs = []
+        selected_pairs = {(plan.get('four'), plan.get('two')) for plan in selected}
+        recommended_pairs = {(plan.get('four'), plan.get('two')) for plan in recommended}
+        for plan in [*selected, *recommended]:
+            pair = plan.get('four', ''), plan.get('two', '')
+            if not all(pair) or pair[0] == pair[1] or pair in self.pairs:
+                continue
+            self.pairs.append(pair)
+            label = f'{names.get(pair[0], pair[0])} ＋ {names.get(pair[1], pair[1])}'
+            if pair in recommended_pairs:
+                label += '（订阅套装推荐）'
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, len(self.pairs) - 1)
+            item.setToolTip(' + '.join(pair))
+            item.setCheckState(Qt.CheckState.Checked if pair in selected_pairs else Qt.CheckState.Unchecked)
+            self.plans.addItem(item)
+        self.search.textChanged.connect(self.filter)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        actions.accepted.connect(self.accept)
+        actions.rejected.connect(self.reject)
+        box.addWidget(actions)
+
+    def filter(self, query):
+        terms = query.casefold().split()
+        for index in range(self.plans.count()):
+            item = self.plans.item(index)
+            text = (item.text() + ' ' + item.toolTip()).casefold()
+            item.setHidden(not all(term in text for term in terms))
+
+    def values(self):
+        return [self.pairs[self.plans.item(index).data(Qt.ItemDataRole.UserRole)]
+                for index in range(self.plans.count())
+                if self.plans.item(index).checkState() == Qt.CheckState.Checked]
+
+    def accept(self):
+        if not self.values():
+            QMessageBox.warning(self, self.windowTitle(), '请至少勾选一个完整的 4+2 组合。')
+            return
+        super().accept()
+
+
+class WEngineChoiceEditor(QDialog):
+    """Tick the W-Engines available to one member in the active lineup."""
+
+    def __init__(self, parent, title, options, selected):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(520, 540)
+        box = QVBoxLayout(self)
+        note = BodyLabel('「当前使用」和「已拥有」只按库存或角色养成记录标注；没有标记不代表未拥有。'
+                         '这些勾选仅保存当前阵容的音擎偏好，当前计算配装不会据此更换音擎。')
+        note.setWordWrap(True)
+        box.addWidget(note)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('搜索音擎名称或存盘键')
+        self.search.setClearButtonEnabled(True)
+        box.addWidget(self.search)
+        self.engines = QListWidget()
+        self.engines.setAccessibleName(title)
+        box.addWidget(self.engines)
+        for option in options:
+            badges = ('（当前使用）' if option['equipped'] else '') + ('（已拥有）' if option['owned'] else '')
+            item = QListWidgetItem(option['name'] + badges)
+            item.setData(Qt.ItemDataRole.UserRole, option['key'])
+            item.setToolTip(option['key'])
+            item.setCheckState(Qt.CheckState.Checked if option['key'] in selected else Qt.CheckState.Unchecked)
+            self.engines.addItem(item)
+        self.search.textChanged.connect(self.filter)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        actions.accepted.connect(self.accept)
+        actions.rejected.connect(self.reject)
+        box.addWidget(actions)
+
+    def filter(self, query):
+        terms = query.casefold().split()
+        for index in range(self.engines.count()):
+            item = self.engines.item(index)
+            text = (item.text() + ' ' + item.toolTip()).casefold()
+            item.setHidden(not all(term in text for term in terms))
+
+    def values(self):
+        return [self.engines.item(index).data(Qt.ItemDataRole.UserRole) for index in range(self.engines.count())
+                if self.engines.item(index).checkState() == Qt.CheckState.Checked]
 
 
 class TeamSetRow(QWidget):
@@ -108,6 +211,13 @@ class TeamSetEditor(QWidget):
             combo.setAccessibleName(label)
             mains.addRow(label, combo)
             self.slot_mains[slot] = combo
+        engine_note = BodyLabel('音擎偏好按当前三人阵容分别保存，仅作记录。当前优化器不读取这些勾选，计算配装仍沿用配装器目标里的音擎。')
+        engine_note.setWordWrap(True)
+        box.addWidget(engine_note)
+        self.engine_button = PushButton('选择音擎偏好')
+        self.engine_button.setAccessibleName('音擎偏好')
+        self.engine_button.clicked.connect(self.choose_engines)
+        box.addWidget(self.engine_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.scroll = ScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(ScrollArea.Shape.NoFrame)
@@ -116,9 +226,15 @@ class TeamSetEditor(QWidget):
         self.rows_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.scroll.setWidget(content)
         box.addWidget(self.scroll, 1)
+        plan_actions = QHBoxLayout()
+        self.choose_plans_button = PushButton('勾选完整 4+2 组合')
+        self.choose_plans_button.clicked.connect(self.choose_plans)
         self.add_button = PushButton('添加备选组合')
         self.add_button.clicked.connect(lambda: self.add_alternative())
-        box.addWidget(self.add_button, 0, Qt.AlignmentFlag.AlignLeft)
+        plan_actions.addWidget(self.choose_plans_button)
+        plan_actions.addWidget(self.add_button)
+        plan_actions.addStretch(1)
+        box.addLayout(plan_actions)
         actions = QHBoxLayout()
         box.addLayout(actions)
         self.save_button = PrimaryPushButton('保存')
@@ -133,8 +249,12 @@ class TeamSetEditor(QWidget):
         actions.addStretch(1)
         self.names = {}
         self.recommended = {'four': set(), 'two': set()}
+        self.plan_recommendations = []
+        self.engine_options = []
+        self.selected_engines = set()
         self.primary = None
         self.alternatives = []
+        self.inherited_plan = None
         self.inherit = False
 
     def canonical(self, value):
@@ -150,18 +270,23 @@ class TeamSetEditor(QWidget):
         self.primary = None
         self.alternatives.clear()
 
-    def present(self, item, fields, overrides, names):
+    def present(self, item, fields, overrides, names, *, wiki=None, inventory=None, roster=()):
         from .optimizer import STATS
         from .stat_reading import MAIN_STAT_NAMES
         from .subscriptions import SLOT_MAIN
-        from .team_sets import recommended_plan, recommended_suits
+        from .team_sets import recommended_plan, recommended_plans, recommended_suits
+        from .wengines import engine_choices
 
         self.clear()
         self.inherit = False
         self.names = dict(names)
         four, two = recommended_suits(item, fields, overrides, names)
         self.recommended = {'four': set(four), 'two': set(two)}
-        self.heading.setText(item['name'] + ' · 套装与主属性偏好')
+        self.plan_recommendations = recommended_plans(item, fields, overrides, names)
+        self.engine_options, self.selected_engines = engine_choices(
+            item, wiki=wiki, inventory=inventory, roster=roster)
+        self.show_engines()
+        self.heading.setText(item['name'] + ' · 套装、主属性与音擎')
         request = item.get('request') or {}
         allowed = request.get('slotAllowedMainStats') or {}
         preferences = item.get('teamSlotMains', {})
@@ -194,6 +319,50 @@ class TeamSetEditor(QWidget):
         self.rows_layout.addWidget(self.primary)
         for plan in plans[1:]:
             self.add_alternative(plan)
+        self.renumber()
+
+    def show_engines(self):
+        count = len(self.selected_engines)
+        self.engine_button.setText(f'音擎偏好 · 已选 {count} 个' if count else '音擎偏好 · 未勾选')
+        labels = {option['key']: option['name'] for option in self.engine_options}
+        self.engine_button.setToolTip('、'.join(labels.get(key, key) for key in sorted(self.selected_engines))
+                                      or '勾选并保存这位代理人在当前阵容的音擎偏好')
+
+    def choose_engines(self):
+        options = sorted(self.engine_options,
+                         key=lambda option: (option['key'] not in self.selected_engines, not option['owned'],
+                                             option['name'].casefold(), option['key'].casefold()))
+        dialog = WEngineChoiceEditor(self, self.heading.text().split(' · ', 1)[0] + ' · 音擎偏好',
+                                     options, self.selected_engines)
+        if not dialog.exec():
+            return
+        self.selected_engines = set(dialog.values())
+        self.show_engines()
+
+    def choose_plans(self):
+        rows = [row for row in (self.primary, *self.alternatives) if row is not None]
+        current = [row.value() for row in rows]
+        dialog = SuitPlanChoiceEditor(self, self.heading.text().split(' · ', 1)[0] + ' · 完整 4+2 组合',
+                                      self.names, self.plan_recommendations, current)
+        if not dialog.exec():
+            return
+        selected = dialog.values()
+        primary_pair = (self.primary.four, self.primary.two) if self.primary is not None else None
+        if primary_pair in selected:
+            selected.remove(primary_pair)
+            selected.insert(0, primary_pair)
+        saved = {(row.four, row.two): row.value() for row in rows}
+        inherited = self.inherited_plan
+        self.clear()
+        self.inherited_plan = inherited
+        for index, pair in enumerate(selected):
+            plan = saved.get(pair, dict(four=pair[0], two=pair[1], reserve=index == 0))
+            if index == 0:
+                self.primary = TeamSetRow(self, plan, primary=True)
+                self.primary.title.setText('主方案')
+                self.rows_layout.addWidget(self.primary)
+            else:
+                self.add_alternative(plan)
         self.renumber()
 
     def add_alternative(self, plan=None):
@@ -229,10 +398,11 @@ class TeamSetEditor(QWidget):
             self.inherit = False
 
     def values(self):
+        engines = sorted(self.selected_engines)
         if self.inherit:
-            return dict(discSetPlans=[], teamSlotMains={})
+            return dict(discSetPlans=[], teamSlotMains={}, teamWEngines=engines)
         plans = [row.value() for row in (self.primary, *self.alternatives)]
         if plans == [self.inherited_plan]:
             plans = []
         mains = {slot: combo.currentData() for slot, combo in self.slot_mains.items() if combo.currentData()}
-        return dict(discSetPlans=plans, teamSlotMains=mains)
+        return dict(discSetPlans=plans, teamSlotMains=mains, teamWEngines=engines)
