@@ -59,10 +59,11 @@ class Warehouse:
         assert self.selected < len(self.discs)
         return True
 
-    def read(self, _scanner, _total, guard, *, target, confirm, require_controls):
+    def read(self, _scanner, _total, guard, *, target, confirm, require_controls, frame, header, controls):
         from drive_disc_manager.disc_probe import SelectionUnconfirmed
         from drive_disc_manager.store import fingerprint
         assert not confirm and not require_controls
+        assert header(None, frame) == ('驱动仓库', len(self.discs))
         guard()
         if self.missed and self.missed[-1] == (target.x, target.y, self.selected):
             raise SelectionUnconfirmed('selection stayed on the previous card')
@@ -100,8 +101,11 @@ def smoke(home, tmp):
     grid._resolve_grid.return_value = points, ''
     grid.ctx.controller.scroll.side_effect = wh.scroll
     grid.ctx.controller.click.side_effect = wh.click
+    import numpy as np
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    grid._stable_screenshot.return_value = frame
     scanner = Obj(ctx=Obj(ocr=None), drive_disk_scanner=grid, _ensure_screen_areas=lambda: None,
-                  screenshot=lambda: Obj(shape=(1080, 1920, 3)))
+                  screenshot=lambda: frame)
     root = tmp/'accounts'/'1'
     cfg = dict(config(root), inventorySource='cn_export', run_scanner=True, autoFullReview=True)
     save(root/'config.json', cfg)

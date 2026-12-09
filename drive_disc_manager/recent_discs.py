@@ -79,10 +79,25 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
     if not newest_first(scanner, total, guard):
         raise ValueError('这次没能确认哪一端是最新的盘')
 
+    # Only reuse an OCR answer when the entire banner is pixel-identical.
+    header_pixels = header_result = None
+    controls = {}
+    def header(ocr, shot):
+        from numpy import array_equal
+        nonlocal header_pixels, header_result
+        pixels = shot[:200, :1250]
+        if header_pixels is None or not array_equal(pixels, header_pixels):
+            header_result = warehouse_header(ocr, shot)
+            header_pixels = pixels.copy()
+        return header_result
+
+    read_header = warehouse_header if confirm else header
+
     def frame():
         guard()
         shot = scanner.screenshot()
-        if shot is None or shot.shape[:2] != (1080, 1920) or warehouse_header(scanner.ctx.ocr, shot) != ('驱动仓库', total):
+        if (shot is None or shot.shape[:2] != (1080, 1920)
+                or read_header(scanner.ctx.ocr, shot) != ('驱动仓库', total)):
             raise ValueError('仓库画面或盘数已变化')
         return shot
 
@@ -93,7 +108,9 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                 raise ValueError('没能选中当前盘位')
             grid.move(Point(40, 182))
             sleep(.35)
-            grid.settle()
+            settled = grid.settle()
+            if not confirm:
+                options.update(frame=settled, header=header, controls=controls)
             try:
                 return read_selected(scanner, total, guard, target=center, confirm=confirm, **options)
             except SelectionUnconfirmed:

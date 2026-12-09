@@ -62,7 +62,8 @@ class SelectionUnconfirmed(ValueError):
     """The warehouse never showed the target card selected."""
 
 
-def read_selected(scanner, total, guard, *, target=None, require_controls=True, confirm=True):
+def read_selected(scanner, total, guard, *, target=None, require_controls=True, confirm=True,
+                  frame=None, header=None, controls=None):
     """Read the selected disc's panel. confirm=False takes one reading once the selection border is seen at
     target; the caller must already have waited for a stable frame and must check the reading itself."""
     from one_dragon.utils import cv2_utils
@@ -75,11 +76,14 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True, 
     if area is None:
         raise ValueError('仓库扫描器缺少驱动盘属性区域')
     first = None
+    read_header = header if header is not None else warehouse_header
     deadline = time.monotonic() + 6
     while first is None or time.monotonic() < deadline:
         guard()
-        screen = scanner.screenshot()
-        if screen is None or screen.shape[:2] != (1080,1920) or warehouse_header(ctx.ocr, screen) != ('驱动仓库', total):
+        screen = frame if frame is not None else scanner.screenshot()
+        frame = None
+        if (screen is None or screen.shape[:2] != (1080, 1920)
+                or read_header(ctx.ocr, screen) != ('驱动仓库', total)):
             raise ValueError('复读时仓库标题、数量或画面尺寸变化')
         if target is not None:
             from .scan_copies import selected_position
@@ -91,7 +95,7 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True, 
         crop = cv2_utils.crop_image_only(screen, area.rect)
         items = [dict(text=text, confidence=b.confidence, position=(b.x,b.y,b.x+b.w,b.y+b.h))
                  for text, boxes in (ctx.ocr.run_ocr(crop) or {}).items() for b in boxes]
-        reader = MarkReader(parser(scanner), ctx.ocr, screen[985:1070,1050:1920])
+        reader = MarkReader(parser(scanner), ctx.ocr, screen[985:1070,1050:1920], controls=controls)
         disc = reader.parse_ocr_result(items, crop)
         if disc and not disc.get('observedValues'):
             disc = reread(reader, ctx.ocr, crop, disc) or disc
