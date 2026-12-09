@@ -1,6 +1,6 @@
 """Create and edit player-defined parties using the existing per-agent profiles."""
 from copy import deepcopy
-from itertools import permutations
+from itertools import permutations, product
 from uuid import uuid4
 
 from .store import digest
@@ -47,6 +47,68 @@ def team_slots(profiles, canonical):
         if all(names[i] in slot for i, slot in zip(order, candidates)):
             return [profiles[i] for i in order], candidates
     return list(profiles), [list(dict.fromkeys([*slot, name])) for slot, name in zip(candidates, names)]
+
+
+def move_candidates(slots, source, start, target, end, *, linked=False):
+    """Swap two portraits and resolve duplicate starters without modifying the supplied slots.
+
+    Slots 0–2 hold agents. Slot 3, when supplied, holds Bangboo. Empty draft slots have no starter.
+    """
+    moved = [list(slot) for slot in slots]
+    origin, destination = moved[source], moved[target]
+    if destination:
+        origin[start], destination[end] = destination[end], origin[start]
+    else:
+        destination.append(origin.pop(start))
+    if source == target and linked and source in (1, 2):
+        partner = moved[3 - source]
+        if max(start, end) >= len(partner):
+            raise ValueError('请先给二、三号位选相同数量的候选，再拖动配对')
+        partner[start], partner[end] = partner[end], partner[start]
+    if any(len(slot) != len(set(slot)) for slot in moved):
+        raise ValueError('同一位置不能重复放入该代理人')
+
+    agents = moved[:3]
+    starters = [slot[0] for slot in agents if slot]
+    if len(set(starters)) == len(starters) and not (
+            linked and any(left == right for left, right in zip(agents[1], agents[2]))):
+        return moved
+
+    # When dropping onto a bench swaps its occupant into the source's first cell, that is the promotion.
+    promoted = source if start == 0 and end != 0 else target
+    choices = [(0,) if index == promoted or not slot else range(len(slot)) for index, slot in enumerate(agents)]
+    best_score = best = None
+    for picks in product(*choices):
+        lineup = {slot[pick] for slot, pick in zip(agents, picks) if slot}
+        if len(lineup) != len(starters):
+            continue
+        # Prefer a whole linked pair, then disturb the fewest other starters and use the nearest candidates.
+        split_pair = linked and picks[1] != picks[2]
+        score = (split_pair, sum(pick != 0 for pick in picks), sum(picks))
+        if best_score is not None and score >= best_score:
+            continue
+        if linked and len(agents[1]) == len(agents[2]) == 2:
+            # One remaining pair cannot be rearranged if both of its agents are the same.
+            if agents[1][1 - picks[1]] == agents[2][1 - picks[2]]:
+                continue
+        best_score, best = score, picks
+    if best is None:
+        raise ValueError('首发或关联候选重复，无法补位，请先添加候选或调整候选配对')
+    for slot, pick in zip(agents, best):
+        if pick:
+            slot[0], slot[pick] = slot[pick], slot[0]
+
+    if linked:
+        # Preserve the other linked rows. A matching bench row can swap with any other bench row:
+        # names are unique within each slot, so neither row can then contain a duplicate.
+        left, right = agents[1:3]
+        bench = right if len(right) > len(left) or (len(left) == len(right) and promoted != 2) else left
+        conflicts = [i for i in range(1, min(len(left), len(right))) if left[i] == right[i]]
+        while conflicts:
+            i = conflicts.pop()
+            other = conflicts.pop() if conflicts else (2 if i == 1 else i - 1)
+            bench[i], bench[other] = bench[other], bench[i]
+    return moved
 
 
 def _squad_names(profile, canonical):
@@ -122,6 +184,31 @@ def native_team_indices(profiles, index, canonical):
     if len(entry) == 1 and not (team_id and sum(p.get('nativeTeamId') == team_id for p in profiles) == 1):
         raise ValueError('无法从这一组识别所选的三人队伍，请先用「管理方案 → 队伍成员」核对成员')
     return entry
+
+
+def _detach_profile(profile):
+    detached = {field: value for field, value in profile.items() if field not in PARTY_FIELDS}
+    detached.update(simultaneous='', squad=[])
+    return detached
+
+
+def remove_team(profiles, indices):
+    """Delete the selected library entry, keeping adopted profiles as independent presets.
+
+    Return the remaining profiles and the names of profiles actually deleted, in library order.
+    """
+    selected = set(indices)
+    if not selected or any(not 0 <= i < len(profiles) for i in selected):
+        raise ValueError('原配队已变化，请重新选择要删除的配队')
+    remaining, removed = [], []
+    for index, profile in enumerate(profiles):
+        if index not in selected:
+            remaining.append(profile)
+        elif profile.get('nativeTeamId') and not profile.get('nativeCreated'):
+            remaining.append(_detach_profile(profile))
+        else:
+            removed.append(profile['name'])
+    return remaining, removed
 
 
 def _unique_name(names, group, agent):
@@ -302,9 +389,7 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
             updated[index] = None
             removed.append(old['name'])
         else:
-            detached = {field: value for field, value in old.items() if field not in PARTY_FIELDS}
-            detached.update(simultaneous='', squad=[])
-            updated[index] = detached
+            updated[index] = _detach_profile(old)
     updated = [profile for profile in updated if profile is not None]
     updated.extend(remaining[name] for name in member_names if name in remaining)
 

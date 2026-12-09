@@ -25,10 +25,9 @@ def validate_set_plans(profile):
         raise ValueError('可用音擎应为不重复的名称列表')
 
 
-def reserve_suits(profile, names):
-    reverse = equipment_keys(names)
+def _reserve_suits(plans, names, reverse):
     return {equipment_key(plan[key], names, reverse)
-            for index, plan in enumerate(profile.get('discSetPlans', ()))
+            for index, plan in enumerate(plans)
             if index == 0 or plan.get('reserve') for key in ('four', 'two')}
 
 
@@ -102,7 +101,7 @@ def recommended_plan(item, fields, overrides, names):
         selected.discard('')
         ranks = fields.get(field + '/ranks')
         if ranks is None:
-            return [[next(iter(selected))]] if len(selected) == 1 else None
+            return [selected] if selected else ()
         choices = []
         for values in ranks:
             tied = []
@@ -120,7 +119,7 @@ def recommended_plan(item, fields, overrides, names):
             choices = [[next(iter(selected))]]
         return choices
 
-    recommendations = {}
+    winner = None
     for actor in item.get('builds', ()):
         fours = ranked_choices(actor, 'sets4')
         twos = ranked_choices(actor, 'sets2')
@@ -128,21 +127,19 @@ def recommended_plan(item, fields, overrides, names):
             continue
         chosen = None
         for four_group in fours:
-            legal = False
             for two_group in twos:
                 pairs = [(four, two) for four in four_group for two in two_group if four != two]
                 if not pairs:
                     continue
-                legal = True
-                if len(pairs) == 1:
-                    chosen = pairs[0]
+                if len(pairs) > 1 or (winner and winner != pairs[0]):
+                    return None
+                chosen = pairs[0]
                 break
-            if legal:
+            if chosen:
                 break
         if chosen:
-            four, two = chosen
-            recommendations[four, two] = dict(four=four, two=two, reserve=True)
-    return next(iter(recommendations.values())) if len(recommendations) == 1 else None
+            winner = chosen
+    return dict(four=winner[0], two=winner[1], reserve=True) if winner else None
 
 
 def _catalog_actors(catalog, wiki):
@@ -158,40 +155,78 @@ def _catalog_actors(catalog, wiki):
     return actors
 
 
-def with_recommended_plans(profiles, catalog, fields, overrides, names, wiki):
-    """Copy native profiles that need a runtime default; never persist it."""
-    actors = _catalog_actors(catalog, wiki)
-    from .roster import agent_id
-    result = []
+def inherits_set_plan(profile):
+    """A native lineup may inherit a subscription pair when it has no set target."""
+    request = profile.get('request') or {}
+    return (bool(profile.get('nativeCreated') or profile.get('nativeTeamId'))
+            and not profile.get('discSetPlans')
+            and not any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets')))
+
+
+def _saved_members(profiles):
+    seen = set()
     for profile in profiles:
-        request = profile.get('request') or {}
-        explicit_target = any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets'))
-        if not profile.get('nativeCreated') or profile.get('discSetPlans') or explicit_target:
-            result.append(profile)
-            continue
-        item = (actors.get(agent_id(request.get('characterName', '')))
+        yield profile
+        team = profile.get('nativeTeamId')
+        for lineup, variant in (profile.get('nativeVariants') or {}).items():
+            # Each active member carries the same saved actual lineups for this team.
+            identity = team, lineup
+            if identity not in seen:
+                seen.add(identity)
+                for member in variant['members'].values():
+                    yield dict(member, nativeTeamId=team)
+
+
+def team_plan_inputs(profiles, reserve_profiles, catalog, fields, overrides, names, wiki):
+    """Resolve active allocation profiles and stock needs across saved actual lineups."""
+    from .roster import agent_id
+
+    if not profiles and not reserve_profiles:
+        return profiles, {}
+    actors = _catalog_actors(catalog, wiki)
+    defaults = {}
+
+    def actor_for(profile):
+        return (actors.get(agent_id(profile['request'].get('characterName', '')))
                 or actors.get(agent_id(profile.get('agentKey', ''))))
-        if item is None:
-            result.append(profile)
-            continue
-        candidate = dict(profile, builds=item.get('builds', ()), guides=item.get('guides', ()))
-        plan = recommended_plan(candidate, fields, overrides, names)
-        result.append(dict(profile, discSetPlans=[plan]) if plan else profile)
-    return result
 
+    def plans_for(profile, actor):
+        if not actor or not inherits_set_plan(profile):
+            return profile.get('discSetPlans') or ()
+        key = actor['key']
+        if key not in defaults:
+            plan = recommended_plan(actor, fields, overrides, names)
+            defaults[key] = [plan] if plan else ()
+        return defaults[key]
 
-def reserve_targets(profiles, catalog, names, wiki):
-    targets = {}
-    actors = _catalog_actors(catalog, wiki)
-    from .roster import agent_id
+    active = []
     for profile in profiles:
-        if not profile.get('enabled', True) or not profile.get('discSetPlans'):
+        if inherits_set_plan(profile) and (plans := plans_for(profile, actor_for(profile))):
+            profile = dict(profile, discSetPlans=plans)
+        active.append(profile)
+
+    reverse = equipment_keys(names)
+    targets = {}
+    for profile in _saved_members(active if reserve_profiles is None else reserve_profiles):
+        if not profile.get('enabled', True) and not profile.get('needsTarget'):
             continue
-        actor = profile['request'].get('characterName', '')
-        item = actors.get(agent_id(actor)) or actors.get(agent_id(profile.get('agentKey', '')))
-        if item:
-            targets.setdefault(item['key'], set()).update(reserve_suits(profile, names))
-    return targets
+        actor = actor_for(profile)
+        if not actor:
+            continue
+        plans = plans_for(profile, actor)
+        if plans:
+            suits = _reserve_suits(plans, names, reverse)
+        else:
+            # An inherited optimizer target may already specify a complete pair.
+            # Its list of allowed two-piece alternatives is not a dedicated plan.
+            request = profile['request']
+            if request.get('required2Sets') or not (request.get('required4Set') and request.get('required2Set')):
+                continue
+            suits = {equipment_key(request[key], names, reverse) for key in ('required4Set', 'required2Set')}
+            if len(suits) != 2:
+                continue
+        targets.setdefault(actor['key'], set()).update(suits)
+    return active, targets
 
 
 def optimizer_requests(profile):

@@ -8,7 +8,7 @@ from .subscriptions import effective, current_conflicts, matrix_keys, with_set_r
 from .reserve_policy import assess_growth, plan_reserves
 from .roster import compile_roster, explain, parse_main, preview_bindings, roster_catalog, scanner_agent_key
 from .stat_reading import MAIN_STAT_NAMES, checked_values
-from .team_sets import reserve_targets, with_recommended_plans
+from .team_sets import team_plan_inputs
 
 
 def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, matrix, local_matrix):
@@ -98,10 +98,8 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     fields = with_set_rankings(rules.get('fields', {}), rules.get('sourceCells', {}))
     matrix, local_matrix = matrix_keys(fields), matrix_keys(cfg['overrides'])
     catalog = roster_catalog(z, fields, cfg, wiki or {}, known_owned)
-    profiles = with_recommended_plans(cfg['profiles'], catalog, fields, cfg['overrides'], names, wiki or {})
-    reserve_profiles = profiles if reserve_profiles is None else with_recommended_plans(
-        reserve_profiles, catalog, fields, cfg['overrides'], names, wiki or {})
-    targets = reserve_targets(reserve_profiles, catalog, names, wiki or {})
+    profiles, targets = team_plan_inputs(cfg['profiles'], reserve_profiles, catalog, fields,
+                                         cfg['overrides'], names, wiki or {})
     if targets:
         catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
                    else item for item in catalog]

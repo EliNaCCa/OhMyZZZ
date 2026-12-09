@@ -1,4 +1,4 @@
-"""Team cards on the native team board: three agents and a bangboo as portrait tiles."""
+"""Team cards on the native team board: three agents as portrait tiles."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
@@ -11,9 +11,8 @@ PORTRAIT_RADIUS = 6
 # Core passive extra ability of the team's fielded agents.
 STATUS_TEXT = {'active': '当前阵容触发额外能力', 'inactive': '当前阵容未触发额外能力',
                'mixed': '更换候选会影响额外能力', 'unknown': '缺少额外能力规则'}
-SLOT_ACTIONS = ('更换位置 1 的代理人', '更换位置 2 的代理人', '更换位置 3 的代理人', '更换邦布')
+SLOT_ACTIONS = ('更换位置 1 的代理人', '更换位置 2 的代理人', '更换位置 3 的代理人')
 LINK_TEXT = '二、三号位按候选顺序配对，拖动一边时另一边一起换'
-BANGBOO = 3
 
 _pixmaps = {}
 
@@ -137,11 +136,11 @@ class SlotTile(QAbstractButton):
     With a `host` card a portrait can be dragged onto another one of the card."""
     LABEL = 16
 
-    def __init__(self, index, members, parent=None, *, has_active=True, host=None):
+    def __init__(self, index, members, parent=None, *, host=None):
         super().__init__(parent)
         self.index = index
         self.members = list(members)
-        self.has_active = has_active and bool(self.members)
+        self.has_active = bool(self.members)
         self.host = host
         self.editing = False
         self.press = None
@@ -149,10 +148,10 @@ class SlotTile(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumSize(44, 44 + self.LABEL)
+        self.setMinimumSize(44, 90 + self.LABEL)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         names = [name for name, _ in self.members]
-        active = names[0] if self.has_active else ('未选择邦布' if index == BANGBOO else '未选择代理人')
+        active = names[0] if self.has_active else '未选择代理人'
         self.setText(active)
         extra = len(names) - SLOT_LIMIT
         tip = [f'{SLOT_ACTIONS[index]} · {active}']
@@ -171,15 +170,15 @@ class SlotTile(QAbstractButton):
         return max(0, len(self.members) - SLOT_LIMIT)
 
     def sizeHint(self):
-        return QSize(88, 92 + self.LABEL)
+        return QSize(90, 90 + self.LABEL)
 
     def set_editing(self, editing):
         self.editing = editing
         self.update()
 
     def face_rect(self):
-        side = min(self.width(), self.height() - self.LABEL) - 2
-        return QRectF((self.width() - side) / 2, 1, side, side)
+        side = min(self.width(), self.height() - self.LABEL)
+        return QRectF((self.width() - side) / 2, 0, side, side)
 
     def cells(self):
         return face_cells(self.face_rect(), len(self.members[:SLOT_LIMIT]))
@@ -268,7 +267,7 @@ class SlotTile(QAbstractButton):
             painter.setPen(QPen(text_color(90), 1.2, Qt.PenStyle.DashLine))
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), PORTRAIT_RADIUS - 1, PORTRAIT_RADIUS - 1)
             icon = rect.width() * 0.36
-            (FluentIcon.GAME if self.index == BANGBOO else FluentIcon.ADD).render(
+            FluentIcon.ADD.render(
                 painter, QRectF(rect.center().x() - icon / 2, rect.center().y() - icon / 2, icon, icon).toRect())
         if self.overflow():
             badge = f'+{self.overflow()}'
@@ -369,15 +368,16 @@ class ActionCard(CardWidget):
 
 
 class TeamCard(ActionCard):
-    """A team in the library: its name, link toggle and extra-ability face over three agent tiles and a bangboo tile.
+    """A team in the library: its name, link toggle and extra-ability face over three agent tiles.
 
-    `card` holds title, slots ((name, image) lists, active first), and optionally bangboo_active, status,
+    `card` holds title, slots ((name, image) lists, active first), and optionally status,
     current_status, status_tip and linked. select() runs when the card is clicked, choose(slot) when a tile is.
     With `move`, dragging a portrait onto another one of the card (or onto an empty slot) calls
-    move(source_slot, source_index, target_slot, target_index); agents and the bangboo never swap.
-    With `link`, the heading shows the slot 2/3 link toggle and link() runs when it is clicked."""
+    move(source_slot, source_index, target_slot, target_index).
+    With `link`, the heading shows the slot 2/3 link toggle and link() runs when it is clicked.
+    With `delete`, the heading shows a delete button that runs delete() when clicked."""
 
-    def __init__(self, card, select, choose, parent=None, *, move=None, link=None, rename=None):
+    def __init__(self, card, select, choose, parent=None, *, move=None, link=None, rename=None, delete=None):
         super().__init__(select, parent)
         self.selected = False
         self.editing = None
@@ -386,7 +386,7 @@ class TeamCard(ActionCard):
         self.drop_target = None
         self.pointer = None
         box = QVBoxLayout(self)
-        box.setContentsMargins(6, 5, 6, 6)
+        box.setContentsMargins(6, 4, 6, 6)
         box.setSpacing(2)
         heading = QHBoxLayout()
         heading.setSpacing(2)
@@ -419,33 +419,39 @@ class TeamCard(ActionCard):
         heading.addWidget(self.link_button)
         self.badge = StatusBadge(card.get('status', ''), card.get('current_status', ''), card.get('status_tip', ''), self)
         heading.addWidget(self.badge)
+        if delete is not None:
+            self.delete_button = TransparentToolButton(FluentIcon.DELETE, self)
+            self.delete_button.setFixedSize(24, 24)
+            self.delete_button.setIconSize(QSize(14, 14))
+            self.delete_button.setToolTip('删除配队')
+            self.delete_button.setAccessibleName('删除配队')
+            self.delete_button.clicked.connect(lambda _checked=False: delete())
+            heading.addWidget(self.delete_button)
         row = QHBoxLayout()
         row.setSpacing(2)
         box.addLayout(row)
-        slots = [list(members) for members in card.get('slots', ())][:4]
-        slots += [[] for _ in range(4 - len(slots))]
+        slots = [list(members) for members in card.get('slots', ())][:3]
+        slots += [[] for _ in range(3 - len(slots))]
         self.slots = []
         for index, members in enumerate(slots):
-            tile = SlotTile(index, members, self, has_active=index != BANGBOO or card.get('bangboo_active', True),
-                            host=self if move is not None else None)
+            tile = SlotTile(index, members, self, host=self if move is not None else None)
             tile.clicked.connect(lambda _checked=False, slot=index: choose(slot))
-            if index == BANGBOO:
-                row.addSpacing(3)
             row.addWidget(tile, 1)
             self.slots.append(tile)
         self.layer = DragLayer(self)
         names = [tile.text() for tile in self.slots]
         self.setAccessibleName(f'配队 · {title}')
-        description = '、'.join(names[:3]) + ' · 邦布 ' + names[3]
+        description = '、'.join(names)
         if self.badge.status:
             description += ' · ' + self.badge.accessibleDescription()
         self.setAccessibleDescription(description)
+        self.setFixedHeight(142)
 
     def accepts(self, source_slot, source_index, target_slot, target_index):
         """Whether the member at `source_index` of `source_slot` can go to `target_index` of `target_slot`."""
         if not (0 <= source_slot < len(self.slots) and 0 <= target_slot < len(self.slots)):
             return False
-        if (source_slot == BANGBOO) != (target_slot == BANGBOO) or (source_slot, source_index) == (target_slot, target_index):
+        if (source_slot, source_index) == (target_slot, target_index):
             return False
         return 0 <= source_index < len(self.slots[source_slot].members) and \
             0 <= target_index < max(1, len(self.slots[target_slot].members))
@@ -518,13 +524,13 @@ class TeamCard(ActionCard):
 
 
 class NewTeamCard(TeamCard):
-    """An empty formation with four direct entry points."""
+    """An empty formation with three direct entry points."""
 
     def __init__(self, create, parent=None):
         super().__init__({'title': '新建配队'}, lambda: create(0), create, parent)
         self.setAccessibleName('新建配队')
         for slot, tile in enumerate(self.slots):
-            name = f'选择代理人 {slot + 1}' if slot < 3 else '选择邦布'
+            name = f'选择代理人 {slot + 1}'
             tile.setText(name)
             tile.setToolTip(name)
             tile.setAccessibleName(name)

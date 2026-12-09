@@ -60,8 +60,8 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
     from .planner import assess_rules
     from .roster import roster_catalog, compile_roster
     from .store import equipment_names, equipment_keys, equipment_key, fingerprint, is_pinned, pin_keys
-    from .subscriptions import current_conflicts
-    from .team_sets import reserve_targets
+    from .subscriptions import current_conflicts, with_set_rankings
+    from .team_sets import team_plan_inputs
     if record.get('status') != 'verified':
         raise ValueError('需要先读一张盘')
     disc = record['disc']
@@ -103,9 +103,9 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
         if disc['rarity'] == 'S' and len(rolls) == len(values['subs']):
             from .reserve_policy import assess_growth
             assess_growth(row, cfg)
-        fields = rules.get('fields', {})
+        fields = with_set_rankings(rules.get('fields', {}), rules.get('sourceCells', {}))
         catalog = roster_catalog({'discs':[disc]}, fields, cfg, wiki, known_owned)
-        targets = reserve_targets(cfg['profiles'], catalog, names, wiki)
+        _, targets = team_plan_inputs((), cfg['profiles'], catalog, fields, cfg['overrides'], names, wiki)
         if targets:
             catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
                        else item for item in catalog]

@@ -94,7 +94,7 @@ class SuitPlanChoiceEditor(QDialog):
 
 
 class WEngineChoiceEditor(QDialog):
-    """Tick the W-Engines available to one member in the active lineup."""
+    """Tick the account-wide W-Engines preferred for one agent."""
 
     def __init__(self, parent, title, options, selected):
         super().__init__(parent)
@@ -102,7 +102,7 @@ class WEngineChoiceEditor(QDialog):
         self.resize(520, 540)
         box = QVBoxLayout(self)
         note = BodyLabel('「当前使用」和「已拥有」只按库存或角色养成记录标注；没有标记不代表未拥有。'
-                         '这些勾选仅保存当前阵容的音擎偏好，当前计算配装不会据此更换音擎。')
+                         '这些勾选保存这位代理人的账号级音擎偏好，所有阵容共用；当前计算配装不会据此更换音擎。')
         note.setWordWrap(True)
         box.addWidget(note)
         self.search = QLineEdit()
@@ -211,11 +211,11 @@ class TeamSetEditor(QWidget):
             combo.setAccessibleName(label)
             mains.addRow(label, combo)
             self.slot_mains[slot] = combo
-        engine_note = BodyLabel('音擎偏好按当前三人阵容分别保存，仅作记录。当前优化器不读取这些勾选，计算配装仍沿用配装器目标里的音擎。')
+        engine_note = BodyLabel('音擎偏好按账号和代理人保存，所有阵容共用，仅作记录。当前优化器不读取这些勾选，计算配装仍沿用配装器目标里的音擎。')
         engine_note.setWordWrap(True)
         box.addWidget(engine_note)
-        self.engine_button = PushButton('选择音擎偏好')
-        self.engine_button.setAccessibleName('音擎偏好')
+        self.engine_button = PushButton('选择账号音擎偏好')
+        self.engine_button.setAccessibleName('账号代理人音擎偏好')
         self.engine_button.clicked.connect(self.choose_engines)
         box.addWidget(self.engine_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.scroll = ScrollArea()
@@ -270,11 +270,12 @@ class TeamSetEditor(QWidget):
         self.primary = None
         self.alternatives.clear()
 
-    def present(self, item, fields, overrides, names, *, wiki=None, inventory=None, roster=()):
+    def present(self, item, fields, overrides, names, *, wiki=None, inventory=None, roster=(),
+                engine_preferences=None):
         from .optimizer import STATS
         from .stat_reading import MAIN_STAT_NAMES
         from .subscriptions import SLOT_MAIN
-        from .team_sets import recommended_plan, recommended_plans, recommended_suits
+        from .team_sets import inherits_set_plan, recommended_plan, recommended_plans, recommended_suits
         from .wengines import engine_choices
 
         self.clear()
@@ -283,8 +284,9 @@ class TeamSetEditor(QWidget):
         four, two = recommended_suits(item, fields, overrides, names)
         self.recommended = {'four': set(four), 'two': set(two)}
         self.plan_recommendations = recommended_plans(item, fields, overrides, names)
+        engine_item = item if engine_preferences is None else dict(item, teamWEngines=engine_preferences)
         self.engine_options, self.selected_engines = engine_choices(
-            item, wiki=wiki, inventory=inventory, roster=roster)
+            engine_item, wiki=wiki, inventory=inventory, roster=roster)
         self.show_engines()
         self.heading.setText(item['name'] + ' · 套装、主属性与音擎')
         request = item.get('request') or {}
@@ -308,7 +310,7 @@ class TeamSetEditor(QWidget):
         else:
             primary = dict(four=self.canonical(request.get('required4Set')),
                            two=self.canonical(request.get('required2Set')), reserve=True)
-            if item.get('nativeCreated') and not any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets')):
+            if inherits_set_plan(item):
                 recommendation = recommended_plan(item, fields, overrides, names)
                 if recommendation:
                     primary = recommendation
@@ -323,16 +325,16 @@ class TeamSetEditor(QWidget):
 
     def show_engines(self):
         count = len(self.selected_engines)
-        self.engine_button.setText(f'音擎偏好 · 已选 {count} 个' if count else '音擎偏好 · 未勾选')
+        self.engine_button.setText(f'账号音擎偏好 · 已选 {count} 个' if count else '账号音擎偏好 · 未勾选')
         labels = {option['key']: option['name'] for option in self.engine_options}
         self.engine_button.setToolTip('、'.join(labels.get(key, key) for key in sorted(self.selected_engines))
-                                      or '勾选并保存这位代理人在当前阵容的音擎偏好')
+                                      or '勾选并保存这位代理人的账号级音擎偏好，所有阵容共用')
 
     def choose_engines(self):
         options = sorted(self.engine_options,
                          key=lambda option: (option['key'] not in self.selected_engines, not option['owned'],
                                              option['name'].casefold(), option['key'].casefold()))
-        dialog = WEngineChoiceEditor(self, self.heading.text().split(' · ', 1)[0] + ' · 音擎偏好',
+        dialog = WEngineChoiceEditor(self, self.heading.text().split(' · ', 1)[0] + ' · 账号音擎偏好',
                                      options, self.selected_engines)
         if not dialog.exec():
             return
