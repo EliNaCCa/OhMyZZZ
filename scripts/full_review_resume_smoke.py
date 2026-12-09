@@ -268,6 +268,20 @@ def smoke(home, tmp):
         fresh()
         published()
 
+        wh.reads.clear()
+        def expected(index, reading):
+            return reading['fingerprint'] == fingerprint(wh.discs[index])
+        assert scan_conflict(root, scanner, wh.guard, reference=expected) == len(wh.discs)
+        assert wh.reads == list(range(len(wh.discs)))
+        published()
+
+        wh.reads.clear()
+        assert scan_conflict(root, scanner, wh.guard,
+                             reference=lambda i, reading: i != 40 and expected(i, reading)) == len(wh.discs)
+        assert wh.reads[:41] == list(range(41)) and wh.reads[41:68] == [*range(9), *range(18, 36)]
+        assert 40 in wh.reads[68:]
+        published()
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

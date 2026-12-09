@@ -14,6 +14,10 @@ class ResumeMismatch(ValueError):
     """The warehouse no longer shows what a saved whole review read: start over."""
 
 
+class ReferenceMismatch(ValueError):
+    """The ordered network inventory cannot confirm newly read positions."""
+
+
 def leave_disc_detail(scanner, guard):
     from one_dragon.base.geometry.point import Point
     from .upgrade_ui import back_button, tokens
@@ -37,7 +41,7 @@ def leave_disc_detail(scanner, guard):
 
 
 def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, confirm=True, resume=None,
-                   progress=None):
+                   progress=None, reference=None):
     """Read the newest `count` discs by place, newest first; exact allows any count up to the whole warehouse.
 
     Three rows are read per screen and the list advances two, so each screen's first row must match discs
@@ -50,6 +54,8 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
     start, thumb) is one such report. It continues from that screen only after the top row of the warehouse
     and the screen's two middle rows read exactly as saved, observed values and lock/mark state included;
     anything else raises ResumeMismatch. Scroll counts alone never place the saved screen.
+    A reference is an independently verified, acquisition-ordered inventory. With one, each new
+    position must match that inventory, so the overlap need not be read again on every screen.
     """
     from one_dragon.base.geometry.point import Point
     from .warehouse_seats import COLUMNS, ROWS, SCREEN
@@ -58,6 +64,8 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
         raise ValueError('超出一次可读取的盘位数量')
     if total == 0:
         return []
+    if reference is not None and (confirm or not exact or count != total or previous is not None):
+        raise ValueError('盘位对照只能用于整仓核对')
     old = previous or {}
     baseline = old.get('warehouseCount')
     gain = max(0, total - baseline) if type(baseline) is int else 0
@@ -191,9 +199,9 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                 raise ValueError('没读到当前筛选下的盘位')
             rows = grid.fit(points)
             first_screen = not discs
-            skip = COLUMNS if not confirm and not first_screen else 0
+            skip = 0 if first_screen or confirm else COLUMNS * (1 if reference is None else 2)
             starts = [0] if first_screen else [i for i in range(start+COLUMNS, start+advance*COLUMNS+1, COLUMNS)
-                                               if i+skip < len(discs) and i <= last_start]
+                                               if i+skip < len(discs) + (reference is not None) and i <= last_start]
             seen = []
             for row in range(skip//COLUMNS, min(len(rows), ROWS)):
                 line = rows[row]
@@ -217,6 +225,8 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                         raise ValueError(f'仓库翻页后重叠盘位对不上，已核对 {len(discs)} 张')
                     if len(starts) != 1 or starts[0]+skip+len(seen) < len(discs):
                         continue
+                    if reference is not None and not reference(starts[0]+offset, disc):
+                        raise ReferenceMismatch(f'第 {starts[0]+offset+1} 位盘与国服获得顺序不一致')
                     start = starts[0]
                     # Read the bottom row only when the list cannot advance further.
                     for item in seen[len(discs)-start-skip:]:

@@ -19,7 +19,7 @@ from pathlib import Path
 from time import time
 
 from .disc_order import finish_scan
-from .recent_discs import ResumeMismatch, read_front_row
+from .recent_discs import ReferenceMismatch, ResumeMismatch, read_front_row
 from .stat_reading import checked_values
 from .store import digest, import_inventory, read, save
 from .warehouse import enter_warehouse
@@ -94,7 +94,7 @@ def game_identity(ctx):
         return None
 
 
-def scan_conflict(root, scanner, guard, *, reason=''):
+def scan_conflict(root, scanner, guard, *, reason='', reference=None):
     """Read the whole warehouse by place, continuing this game's saved review when it still matches. Writes
     inventory.json and the account's acquisition-scan.json, plus the export and ordered.json under
     .debug/full_review/<account>; never the CN inventory. Returns the count."""
@@ -133,9 +133,17 @@ def scan_conflict(root, scanner, guard, *, reason=''):
             persist()
 
     def read_all(resume):
-        try:
+        def run(resume, expected):
             return read_front_row(scanner, total, guard, total, exact=True, confirm=False, resume=resume,
-                                  progress=progress if game else None)
+                                  progress=progress if game else None, reference=expected)
+        try:
+            try:
+                return run(resume, reference)
+            except ReferenceMismatch as exc:
+                logging.getLogger(__name__).info('改用逐屏核对 · %s', exc)
+                if kept and kept[1] != saved:
+                    persist()
+                return run(read(path, {}) or None, None)
         except Exception:
             # Keep the last screen that matched, unless the game it was read in is gone.
             if kept and kept[1] != saved and game_identity(scanner.ctx) == game:
@@ -151,7 +159,7 @@ def scan_conflict(root, scanner, guard, *, reason=''):
         except ResumeMismatch as exc:
             logging.getLogger(__name__).info('全仓复核从头扫描 · %s', exc)
             path.unlink(missing_ok=True)
-            head['basis'], saved = basis(root), None
+            head['basis'], saved, kept = basis(root), None, None
             readings = read_all(None)
     else:
         readings = read_all(None)
