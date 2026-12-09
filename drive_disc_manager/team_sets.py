@@ -1,4 +1,6 @@
 """Per-team equipment choices, shared by settings, allocation and stock rules."""
+from itertools import permutations
+
 from .guide_sets import UNKNOWN
 from .store import equipment_key, equipment_keys
 from .subscriptions import effective
@@ -163,6 +165,20 @@ def inherits_set_plan(profile):
             and not any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets')))
 
 
+def _reachable(roster, candidates, linked):
+    if len(roster) != 3 or len(candidates) != 3:
+        return False
+    for first, second, third in permutations(roster):
+        if first not in candidates[0]:
+            continue
+        if linked:
+            if (second, third) in zip(candidates[1], candidates[2]):
+                return True
+        elif second in candidates[1] and third in candidates[2]:
+            return True
+    return False
+
+
 def _saved_members(profiles):
     seen = set()
     for profile in profiles:
@@ -173,6 +189,9 @@ def _saved_members(profiles):
             identity = team, lineup
             if identity not in seen:
                 seen.add(identity)
+                if not _reachable(variant['roster'], profile.get('nativeCandidates', ()),
+                                  profile.get('nativeLinkedSlots')):
+                    continue
                 for member in variant['members'].values():
                     yield dict(member, nativeTeamId=team)
 

@@ -346,11 +346,12 @@ class TeamBoard(QWidget):
     select(row) runs when a card is clicked, choose(row, slot) when one of its three agent tiles is,
     create(slot) for a position in the new-team card. The board never selects on its own."""
 
-    def __init__(self, select, choose, create, parent=None, *, move, link, rename=None, delete=None, confirm=None):
+    def __init__(self, select, choose, create, parent=None, *, move, link, rename=None, delete=None, confirm=None, equip=None):
         super().__init__(parent)
         self.on_select, self.on_choose, self.on_create = select, choose, create
         self.on_move, self.on_link, self.on_rename = move, link, rename
         self.on_delete, self.on_confirm = delete, confirm
+        self.on_equip = equip
         self.cards = []
         self.new_card = None
         self.selected = -1
@@ -398,7 +399,8 @@ class TeamBoard(QWidget):
                         lambda slot: self.on_choose(row, slot), self.content,
                         move=lambda *cells: self.on_move(row, *cells),
                         link=lambda: self.on_link(row), rename=rename,
-                        delete=(lambda: self.on_delete(row)) if self.on_delete else None)
+                        delete=(lambda: self.on_delete(row)) if self.on_delete else None,
+                        equip=(lambda slot: self.on_equip(row, slot)) if self.on_equip else None)
 
     def update_card(self, row, card):
         """Replace one card without closing or moving the picker; picker focus and scroll stay untouched."""

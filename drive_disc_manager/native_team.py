@@ -23,11 +23,6 @@ def roster_key(names):
     return digest(sorted(names))
 
 
-def _reachable(roster, candidates):
-    return len(roster) == len(candidates) and any(
-        all(name in slot for name, slot in zip(order, candidates)) for order in permutations(roster))
-
-
 def team_slots(profiles, canonical):
     """Return the party's active profiles in slot order and each slot's candidate agents.
 
@@ -192,6 +187,26 @@ def _detach_profile(profile):
     return detached
 
 
+def _team_lineups(by_agent):
+    variants = {}
+    for profile in by_agent.values():
+        variants.update(profile.get('nativeVariants') or {})
+    if len(by_agent) == 3:
+        key = roster_key(by_agent)
+        # A freshly saved active lineup is also the most recent source for returning candidates.
+        variants.pop(key, None)
+        variants[key] = dict(roster=sorted(by_agent), members={
+            name: {field: value for field, value in profile.items() if field not in TEAM_FIELDS}
+            for name, profile in by_agent.items()})
+    return variants
+
+
+def archive_team_lineups(profiles, indices, history, canonical):
+    """Archive the deleted team's actual lineups, replacing older snapshots of the same roster."""
+    by_agent = {canonical(profile_agent(profiles[i])): profiles[i] for i in indices}
+    return {**(history or {}), **deepcopy(_team_lineups(by_agent))}
+
+
 def remove_team(profiles, indices):
     """Delete the selected library entry, keeping adopted profiles as independent presets.
 
@@ -221,7 +236,7 @@ def _unique_name(names, group, agent):
     return name
 
 
-def apply_native_team(profiles, original_indices, values, *, canonical, agent_key=None):
+def apply_native_team(profiles, original_indices, values, *, canonical, agent_key=None, history=None):
     """Atomically update one party, retaining each unchanged member's complete profile.
 
     Native-created profiles for removed members are deleted. An imported profile is only detached, so adopting
@@ -299,17 +314,11 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
                           for index, profile in enumerate(profiles) if index not in original_set):
         team_id = uuid4().hex
 
-    variants = {}
-    for profile in originals:
-        variants.update(profile.get('nativeVariants') or {})
-    if original_by_agent:
-        old_key = roster_key(original_by_agent)
-        variants.pop(old_key, None)
-        variants[old_key] = dict(roster=sorted(original_by_agent), members={
-            name: {key: value for key, value in profile.items() if key not in TEAM_FIELDS}
-            for name, profile in original_by_agent.items()})
+    variants = _team_lineups(original_by_agent)
     new_key = roster_key(member_names)
-    stored = (variants.get(new_key) or {}).get('members', {})
+    # Existing teams own their preferences. Only new teams consult deletion history, by exact roster.
+    source = variants if originals else (history or {})
+    stored = (source.get(new_key) or {}).get('members', {})
     taken = {profile['name'] for index, profile in enumerate(profiles) if index not in original_set}
     taken.update(profile['name'] for name, profile in original_by_agent.items()
                  if name in member_names or not profile.get('nativeCreated'))
@@ -355,9 +364,8 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
             profile.pop('nativeBangbooCandidates', None)
         current[name] = profile
 
-    # The active lineup lives in the profiles themselves; keep only other lineups the candidates can still form.
-    variants = {key: entry for key, entry in variants.items()
-                if key != new_key and _reachable(entry.get('roster', ()), candidates)}
+    # The active lineup lives in the profiles themselves. Keep the rest even if a candidate was removed.
+    variants.pop(new_key, None)
     for name, profile in current.items():
         previous = {canonical(row.get('agent', '')): row for row in profile.get('squad', []) if isinstance(row, dict)}
         squad = []

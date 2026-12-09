@@ -232,6 +232,7 @@ class ManagerInterface(BaseInterface):
                                       link=lambda row: self.invoke(lambda: self.toggle_card_link(row)),
                                       rename=lambda row: self.invoke(lambda: self.rename_card_team(row)),
                                       delete=lambda row: self.invoke(lambda: self.delete_card_team(row)),
+                                      equip=lambda row, slot: self.invoke(lambda: self.edit_card_equipment(row, slot)),
                                       confirm=lambda: self.invoke(self.confirm_card_picker))
         box.addWidget(self.team_library, 1)
         self.team_members = []
@@ -1045,6 +1046,7 @@ class ManagerInterface(BaseInterface):
             view = card(self.team_draft_name.text().strip() or values['name'],
                         [member['agent'] for member in values['members']], values['candidates'],
                         values.get('linked', False))
+            view['draft'] = True
             if keep_picker:
                 self.team_library.update_card(draft['row'], view)
                 return
@@ -1429,19 +1431,28 @@ class ManagerInterface(BaseInterface):
             self.render_team_cards(row)
 
     def delete_card_team(self, row):
-        from .native_team import remove_team
+        from .native_team import archive_team_lineups, remove_team
 
         if self.equip_busy or self.team_draft is not None or not 0 <= row < len(self.team_members):
             return
+        from .challenge import agent_labels
+        from .roster import agent_id
+
+        aliases = agent_labels(read(wiki_path(), {}))
         token = self.edit_token()
         title = self.team_library.cards[row].title.text()
         answer = QMessageBox.question(self, '删除配队', f'删除「{title}」？',
                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                       QMessageBox.StandardButton.No)
         if answer == QMessageBox.StandardButton.Yes:
-            profiles, removed = remove_team(token[2]['profiles'], self.team_members[row])
-            field = token[2].get('fieldProfile', '')
-            self.finish_edit(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field))
+            cfg = token[2]
+            indices = self.team_members[row]
+            history = archive_team_lineups(cfg['profiles'], indices, cfg.get('teamLineupHistory', {}),
+                                           lambda name: aliases.get(agent_id(name), name))
+            profiles, removed = remove_team(cfg['profiles'], indices)
+            field = cfg.get('fieldProfile', '')
+            self.finish_edit(token, dict(cfg, profiles=profiles, teamLineupHistory=history,
+                                         fieldProfile='' if field in removed else field))
 
     def move_card_candidate(self, row, source, start, target, end):
         from .native_team import move_candidates
@@ -1469,7 +1480,7 @@ class ManagerInterface(BaseInterface):
         wiki = read(wiki_path(), {})
         profiles, removed, selected = apply_native_team(
             token[2]['profiles'], indices, values, canonical=canonical,
-            agent_key=lambda name: scanner_agent_key(wiki, name))
+            agent_key=lambda name: scanner_agent_key(wiki, name), history=token[2].get('teamLineupHistory'))
         field = token[2].get('fieldProfile', '')
         self.finish_edit(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field))
         self.team_views.setCurrentIndex(0)
@@ -1512,6 +1523,19 @@ class ManagerInterface(BaseInterface):
         self.edit_profile_fields(token, index, self.squad_editor.values())
         self.team_views.setCurrentIndex(0)
 
+    def edit_card_equipment(self, row, slot):
+        from .native_team import team_slots
+        from .roster import agent_id
+
+        if self.team_draft is not None or self.equip_busy:
+            return
+        members = self.team_members[row]
+        profiles = self.cfg['profiles']
+        lineup, _ = team_slots([profiles[index] for index in members], agent_id)
+        index = next(index for index in members if profiles[index] is lineup[slot])
+        self.select_library_team(row, index)
+        self.open_team_sets(index)
+
     def edit_team_sets(self):
         index = self.teams.currentRow()
         if self.team_details.isHidden() and 0 <= self.team_row < len(self.team_members):
@@ -1523,6 +1547,9 @@ class ManagerInterface(BaseInterface):
                 if not ok:
                     return
                 index = members[names.index(choice)]
+        self.open_team_sets(index)
+
+    def open_team_sets(self, index):
         if index < 0:
             return
         token = self.edit_token()

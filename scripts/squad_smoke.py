@@ -12,7 +12,7 @@ def smoke(host, temp):
     os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(host/'src')]
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+    from PySide6.QtWidgets import QAbstractButton, QApplication, QInputDialog, QMessageBox
     from qfluentwidgets import PrimaryPushButton
     from one_dragon.utils import os_utils
     from drive_disc_manager.native_team import move_candidates
@@ -215,9 +215,10 @@ def smoke(host, temp):
     expected_candidates = [{'配装角色', '队友乙'}, {'队友甲', '配装角色'}, {'队友乙', '新队友'}]
     assert all([set(slot) for slot in p['nativeCandidates']] == expected_candidates for p in edited)
     lineup_plans = [dict(four='SwingJazz', two='WoodpeckerElectro', reserve=False)]
-    widget.teams.selectRow(team_names().index(lead_name))
-    with patch.object(QInputDialog, 'getItem', return_value=(lead_name, True)):
-        widget.team_equipment_button.click()
+    buttons = board.cards[row].findChildren(QAbstractButton)
+    gear = next(button for button in buttons if button.accessibleName() == '配装角色的配装')
+    gear.click()
+    assert widget.team_set_edit[0][2]['profiles'][widget.team_set_edit[1]]['name'] == lead_name
     assert widget.team_views.currentWidget() is widget.team_set_editor
     from drive_disc_manager.team_set_editor import WEngineChoiceEditor
 
@@ -258,7 +259,17 @@ def smoke(host, temp):
     pick(row, 2, '新队友', ['新队友'])
     widget.team_draft_save.click()
     pruned = [p for p in config(account)['profiles'] if p.get('simultaneous') == '日常一队']
-    assert all(p['nativeCandidates'][2] == ['新队友'] and 'nativeVariants' not in p for p in pruned)
+    assert all(p['nativeCandidates'][2] == ['新队友'] for p in pruned)
+    widget.edit_team_button.click()
+    for slot, name in enumerate(['配装角色', '队友甲', '队友乙']):
+        pick(row, slot, name, edited[0]['nativeCandidates'][slot])
+    widget.team_draft_save.click()
+    assert lead_plans() == native_lead['discSetPlans']
+    widget.edit_team_button.click()
+    for slot, name in enumerate(['队友乙', '配装角色', '新队友']):
+        pick(row, slot, name, pruned[0]['nativeCandidates'][slot])
+    widget.team_draft_save.click()
+    assert lead_plans() == lineup_plans
     assert len({p['nativeTeamId'] for p in pruned}) == 1
     assert [len(members) for members in widget.team_members] == [1, 1, 3]
     widget.select_library_team(0)
@@ -303,6 +314,13 @@ def smoke(host, temp):
     with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
         board.cards[2].delete_button.click()
     assert config(account)['profiles'] == imported
+    board.new_card.slots[0].click()
+    board.close_picker()
+    for slot, name in enumerate(['配装角色', '队友乙', '新队友']):
+        pick(row, slot, name, [name])
+    widget.team_draft_save.click()
+    rebuilt = next(p for p in config(account)['profiles'][2:] if p['request']['characterName'] == '配装角色')
+    assert rebuilt['discSetPlans'] == lineup_plans
 
     second_account = account.parent/'2'
     save(second_account/'config.json', dict(config(second_account), profiles=[team]))

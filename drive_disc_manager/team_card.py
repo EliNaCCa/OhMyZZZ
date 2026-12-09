@@ -377,7 +377,7 @@ class TeamCard(ActionCard):
     With `link`, the heading shows the slot 2/3 link toggle and link() runs when it is clicked.
     With `delete`, the heading shows a delete button that runs delete() when clicked."""
 
-    def __init__(self, card, select, choose, parent=None, *, move=None, link=None, rename=None, delete=None):
+    def __init__(self, card, select, choose, parent=None, *, move=None, link=None, rename=None, delete=None, equip=None):
         super().__init__(select, parent)
         self.selected = False
         self.editing = None
@@ -436,7 +436,19 @@ class TeamCard(ActionCard):
         for index, members in enumerate(slots):
             tile = SlotTile(index, members, self, host=self if move is not None else None)
             tile.clicked.connect(lambda _checked=False, slot=index: choose(slot))
-            row.addWidget(tile, 1)
+            cell = QHBoxLayout()
+            cell.setSpacing(0)
+            cell.addWidget(tile, 1)
+            if members and equip is not None and not card.get('draft'):
+                button = TransparentToolButton(FluentIcon.SETTING, self)
+                button.setFixedSize(24, 24)
+                button.setIconSize(QSize(14, 14))
+                action = f'{members[0][0]}的配装'
+                button.setToolTip(action)
+                button.setAccessibleName(action)
+                button.clicked.connect(lambda _checked=False, slot=index: equip(slot))
+                cell.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
+            row.addLayout(cell, 1)
             self.slots.append(tile)
         self.layer = DragLayer(self)
         names = [tile.text() for tile in self.slots]
