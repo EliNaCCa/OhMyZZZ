@@ -12,10 +12,21 @@ RINA_SLOT_MAINS = {'5': 'pen_'}
 _PUFFER = 'PufferElectro'
 
 
+def plan_fours(plan):
+    """A plan's four-piece choices, all searched at the plan's own priority.
+
+    A grouped plan lists them in `fours`; a single-choice plan keeps `four`.
+    """
+    if 'fours' in plan:
+        return tuple(plan['fours'])
+    four = plan.get('four')
+    return (four,) if four else ()
+
+
 def plan_twos(plan):
     """A plan's two-piece choices, all searched at the plan's own priority.
 
-    A grouped plan lists them in `twos`; a legacy single-choice plan keeps `two`.
+    A grouped plan lists them in `twos`; a single-choice plan keeps `two`.
     """
     if 'twos' in plan:
         return tuple(plan['twos'])
@@ -23,9 +34,44 @@ def plan_twos(plan):
     return (two,) if two else ()
 
 
-def _plan(four, twos, **extra):
-    """The stored form: `two` for a single choice, `twos` for a group of equal choices."""
-    return dict(four=four, **(dict(two=twos[0]) if len(twos) == 1 else dict(twos=list(twos))), **extra)
+def plan_pairs(plan, key=None):
+    """Yield a plan's distinct legal 4+2 pairs, four-major in input order.
+
+    A set chosen on both sides is allowed; only its identical pair is skipped.
+    `key` maps a stored name to the identity used for that comparison.
+    """
+    key = key or (lambda value: value)
+    twos = plan_twos(plan)
+    seen = set()
+    for four in plan_fours(plan):
+        for two in twos:
+            pair = key(four), key(two)
+            if four and two and pair[0] != pair[1] and pair not in seen:
+                seen.add(pair)
+                yield four, two
+
+
+def _side(name, values):
+    return {name: values[0]} if len(values) == 1 else {name + 's': list(values)}
+
+
+def _plan(fours, twos, **extra):
+    """The stored form: `four`/`two` for a single choice, `fours`/`twos` for a group of equal choices."""
+    return dict(**_side('four', fours), **_side('two', twos), **extra)
+
+
+def _extra(plan):
+    return {key: value for key, value in plan.items() if key not in ('four', 'fours', 'two', 'twos')}
+
+
+def _choices(plan, single):
+    if single in plan and single + 's' in plan:
+        return None
+    values = plan[single + 's'] if single + 's' in plan else [plan.get(single)]
+    if (not isinstance(values, list) or not values
+            or any(not isinstance(value, str) or not value.strip() for value in values)):
+        return None
+    return values
 
 
 def validate_set_plans(profile):
@@ -36,15 +82,16 @@ def validate_set_plans(profile):
     for plan in plans:
         if not isinstance(plan, dict):
             raise ValueError('请为每个方案选择四件套和两件套')
-        four, twos = plan.get('four'), plan['twos'] if 'twos' in plan else [plan.get('two')]
-        if (not isinstance(four, str) or not four.strip() or ('twos' in plan and 'two' in plan)
-                or not isinstance(twos, list) or not twos
-                or any(not isinstance(two, str) or not two.strip() for two in twos)
-                or type(plan.get('reserve', False)) is not bool):
+        fours, twos = _choices(plan, 'four'), _choices(plan, 'two')
+        if fours is None or twos is None or type(plan.get('reserve', False)) is not bool:
             raise ValueError('请为每个方案选择四件套和两件套')
-        if four in twos or len(set(twos)) != len(twos) or any((four, two) in pairs for two in twos):
-            raise ValueError('四件套和两件套须不同，套装组合也不能重复')
-        pairs.update((four, two) for two in twos)
+        # A pair an earlier row already offers is searched at that row's priority;
+        # a row must still add at least one pair of its own.
+        legal = list(plan_pairs(plan))
+        if (len(set(fours)) != len(fours) or len(set(twos)) != len(twos)
+                or not legal or all(pair in pairs for pair in legal)):
+            raise ValueError('每个方案至少要有一组不同的四件套和两件套，也不能只重复前面方案的组合')
+        pairs.update(legal)
     engines = profile.get('teamWEngines', [])
     if (not isinstance(engines, list)
             or any(not isinstance(value, str) or not value.strip() for value in engines)
@@ -53,10 +100,12 @@ def validate_set_plans(profile):
 
 
 def _reserve_suits(plans, names, reverse):
-    # A reserved row keeps every two-piece choice of its group in stock.
-    return {equipment_key(key, names, reverse)
-            for index, plan in enumerate(plans)
-            if index == 0 or plan.get('reserve') for key in (plan['four'], *plan_twos(plan))}
+    # A reserved row keeps every set of its legal pairs in stock.
+    def key(value):
+        return equipment_key(value, names, reverse)
+    return {key(suit)
+            for index, plan in enumerate(plans) if index == 0 or plan.get('reserve')
+            for pair in plan_pairs(plan, key) for suit in pair}
 
 
 def recommended_suits(item, fields, overrides, names):
@@ -119,11 +168,11 @@ def recommended_plan(item, fields, overrides, names):
     plans = item.get('discSetPlans') or ()
     if plans:
         primary = plans[0]
-        four = canonical(primary.get('four', ''))
-        twos = list(dict.fromkeys(canonical(two) for two in plan_twos(primary)))
-        if not four or not twos or '' in twos or four in twos:
+        fours, twos = (list(dict.fromkeys(canonical(value) for value in values))
+                       for values in (plan_fours(primary), plan_twos(primary)))
+        if '' in fours or '' in twos or not any(plan_pairs(dict(fours=fours, twos=twos))):
             return None
-        return _plan(four, twos, reserve=True)
+        return _plan(fours, twos, reserve=True)
 
     def selected(field):
         values = {canonical(value) for value in effective(fields.get(field), overrides.get(field)) or ()
@@ -169,7 +218,7 @@ def recommended_plan(item, fields, overrides, names):
     guides = [selected(f'guide/{actor}/sets4') for actor in item.get('guides', ())]
     four = min(offers, key=lambda key: (-offers[key][0], offers[key][1],
                                         -sum(key in values for values in guides), key))
-    return _plan(four, sorted(offers[four][2]), reserve=True)
+    return _plan([four], sorted(offers[four][2]), reserve=True)
 
 
 def _catalog_actors(catalog, wiki):
@@ -202,25 +251,32 @@ def rina_pen_active(profile, profiles):
 
 
 def _rina_plans(plans, names, reverse):
-    """Promote Puffer alongside the primary two-piece choices for this four-piece set."""
-    four = equipment_key(plans[0]['four'], names, reverse)
-    if four == _PUFFER:
+    """Promote Puffer alongside the primary two-piece choices for its four-piece sets.
+
+    Puffer/Puffer is never a pair. A later row drops the pairs the primary now
+    covers when the rest still forms one grouped row; any other partial overlap
+    stays and is searched once, at the primary's priority.
+    """
+    def key(value):
+        return equipment_key(value, names, reverse)
+
+    primary = plans[0]
+    fours, twos = plan_fours(primary), plan_twos(primary)
+    if all(key(four) == _PUFFER for four in fours) or any(key(two) == _PUFFER for two in twos):
         return plans
-    result = []
-    for index, row in enumerate(plans):
-        if equipment_key(row['four'], names, reverse) != four:
+    primary = _plan(fours, [*twos, _PUFFER], **_extra(primary))
+    covered = {(key(four), key(two)) for four, two in plan_pairs(primary, key)}
+    result = [primary]
+    for row in plans[1:]:
+        pairs = list(plan_pairs(row, key))
+        rest = [(four, two) for four, two in pairs if (key(four), key(two)) not in covered]
+        if len(rest) == len(pairs):
             result.append(row)
-            continue
-        twos = plan_twos(row)
-        others = [two for two in twos if equipment_key(two, names, reverse) != _PUFFER]
-        has_puffer = len(others) < len(twos)
-        if index == 0 and not has_puffer:
-            result.append(_plan(row['four'], [*twos, _PUFFER], reserve=row.get('reserve', False)))
-        elif index and has_puffer:
-            if others:
-                result.append(_plan(row['four'], others, reserve=row.get('reserve', False)))
-        else:
-            result.append(row)
+        elif rest:
+            narrowed = _plan([four for four in plan_fours(row) if any(four == kept for kept, _ in rest)],
+                             [two for two in plan_twos(row) if any(two == kept for _, kept in rest)],
+                             **_extra(row))
+            result.append(narrowed if len(list(plan_pairs(narrowed, key))) == len(rest) else row)
     return result
 
 
@@ -356,7 +412,8 @@ def team_plan_inputs(profiles, reserve_profiles, catalog, fields, overrides, nam
 def optimizer_requests(profile):
     """Yield (plan index, priority, request) per searched 4+2 pair.
 
-    Every two-piece choice of a grouped plan is a separate search at its plan's index and priority.
+    Every legal pair of a grouped plan is a separate search at its plan's index
+    and priority. A pair an earlier plan already offers is searched only there.
     """
     request = profile['request']
     plans = profile.get('discSetPlans')
@@ -364,9 +421,17 @@ def optimizer_requests(profile):
         yield 0, 0, request
         return
     names = profile.get('discSetNames', {})
+
+    def name(value):
+        return names.get(value, value)
+
+    searched = set()
     for index, plan in enumerate(plans):
-        four = names.get(plan['four'], plan['four'])
-        for two in plan_twos(plan) or ('',):
-            yield index, index, dict(request, setPattern='4+2', required4Set=four,
-                                               required2Set=names.get(two, two),
-                                               required2Sets=[], required2SetPriorities={})
+        pairs = plan_pairs(plan, name) if plan_twos(plan) else ((four, '') for four in plan_fours(plan))
+        for pair in pairs:
+            four, two = map(name, pair)
+            if (four, two) in searched:
+                continue
+            searched.add((four, two))
+            yield index, index, dict(request, setPattern='4+2', required4Set=four, required2Set=two,
+                                     required2Sets=[], required2SetPriorities={})

@@ -1035,7 +1035,7 @@ class ManagerInterface(BaseInterface):
         from .mys_roster import cached_roster
         from .team_core import agent_traits, lineup_status
         from .subscriptions import with_set_rankings
-        from .team_sets import _catalog_actors, plan_twos, primary_set_plan
+        from .team_sets import _catalog_actors, plan_fours, plan_pairs, plan_twos, primary_set_plan
         from .suit_effects import selected_effects, suit_icon
 
         if self.team_render_inputs is None:
@@ -1074,18 +1074,20 @@ class ManagerInterface(BaseInterface):
             plan, source = primary_set_plan(item, fields, overrides, names, rina=rina)
             if not plan:
                 return (), ('丽娜队 · 五号位优先穿透率\n' if rina else '') + '尚未选定主选套装'
-            four = plan['four']
-            twos = plan_twos(plan)
-            two = twos[0] if twos else ''
-            icons = [(count, names.get(key, key), suit_icon(key))
-                     for count, key in ((4, four), (2, two)) if key]
-            if len(twos) > 1:
-                count, name, image = icons[-1]
-                icons[-1] = count, f'{name} +{len(twos) - 1}', image
+            fours, twos = plan_fours(plan), plan_twos(plan)
+            four, two = next(iter(plan_pairs(plan)), (fours[0] if fours else '', twos[0] if twos else ''))
+            icons = []
+            for count, key, choices in ((4, four, fours), (2, two, twos)):
+                if key:
+                    label = names.get(key, key)
+                    if len(choices) > 1:
+                        label += f' +{len(choices) - 1}'
+                    icons.append((count, label, suit_icon(key)))
             origins = {'lineup': '阵容主方案', 'target': '配装目标', 'subscription': '订阅默认'}
             effects = selected_effects(four, two, names)
-            if len(twos) > 1:
-                effects += '\n同优先级两件套：' + '、'.join(names.get(key, key) for key in twos)
+            for title, choices in (('四件套', fours), ('两件套', twos)):
+                if len(choices) > 1:
+                    effects += f'\n同优先级{title}：' + '、'.join(names.get(key, key) for key in choices)
             bonus = '\n丽娜队 · 五号位优先穿透率' if rina else ''
             return icons, f'{origins[source]}{bonus}\n{effects}'.strip()
         if self.team_draft is not None:

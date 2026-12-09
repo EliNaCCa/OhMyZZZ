@@ -9,7 +9,7 @@ from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, S
 
 from .store import equipment_key, equipment_keys
 from .suit_effects import catalog_names, plan_tooltip, selected_effects, suit_icon, suit_tooltip
-from .team_sets import plan_twos
+from .team_sets import plan_fours, plan_pairs, plan_twos
 
 
 @lru_cache(maxsize=None)
@@ -53,33 +53,24 @@ def _grid(list_widget, grid_size, icon_size):
     list_widget.setSpacing(4)
 
 
-def _with_twos(plan, twos):
-    """Keep the saved shape compact: legacy `two` for zero/one, `twos` for alternatives."""
-    result = dict(plan)
-    result.pop('two', None)
-    result.pop('twos', None)
-    twos = list(dict.fromkeys(two for two in twos if two))
-    if len(twos) <= 1:
-        result['two'] = twos[0] if twos else ''
+def _set_choices(plan, kind, choices):
+    plan.pop(kind, None)
+    plan.pop(kind + 's', None)
+    if len(choices) > 1:
+        plan[kind + 's'] = list(choices)
     else:
-        result['twos'] = twos
-    return result
+        plan[kind] = choices[0] if choices else ''
 
 
 class SuitChoiceEditor(QDialog):
-    """A compact suit grid; the two-piece variant accepts several alternatives."""
+    """Pick sets for one side of a priority row."""
 
-    def __init__(self, parent, title, names, recommended, selected, *, multi=False, excluded=(), replacing=()):
+    def __init__(self, parent, title, names, recommended, selected, *, other=()):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(620, 540)
-        self.multi = multi
         box = QVBoxLayout(self)
-        text = ('可为同一四件套勾选多个两件套，每个选项都会成为备选组合。' if multi
-                else '勾选一个套装。')
-        if replacing:
-            text += '选中本行已有的两件套后，会将它改为四件套，并从两件套备选中移除。'
-        note = BodyLabel(text + '已选套装与订阅推荐排在前面，悬停可查看官方两件套和四件套效果。')
+        note = BodyLabel('可勾选多套。同一套装可以在两边勾选，计算时跳过同名配对。')
         note.setWordWrap(True)
         box.addWidget(note)
         self.search = QLineEdit()
@@ -92,12 +83,12 @@ class SuitChoiceEditor(QDialog):
         box.addWidget(self.sets)
         selected = set(selected)
         recommended = set(recommended)
-        replacing = set(replacing)
-        keys = (set(names) | recommended | selected) - set(excluded)
+        other = set(other)
+        keys = set(names) | recommended | selected
         for key in sorted(keys, key=lambda key: (key not in selected, key not in recommended,
                                                 names.get(key, key), key)):
             label = names.get(key, key)
-            badge = '\n当前两件套' if key in replacing else '\n订阅推荐' if key in recommended else ''
+            badge = '\n也在另一侧勾选' if key in other else '\n订阅推荐' if key in recommended else ''
             item = QListWidgetItem(_suit_icon(key), label + badge)
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setToolTip(suit_tooltip(key, label))
@@ -105,24 +96,10 @@ class SuitChoiceEditor(QDialog):
             item.setCheckState(Qt.CheckState.Checked if key in selected else Qt.CheckState.Unchecked)
             self.sets.addItem(item)
         self.search.textChanged.connect(self.filter)
-        if not multi:
-            self.sets.itemChanged.connect(self.keep_one)
         actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         actions.accepted.connect(self.accept)
         actions.rejected.connect(self.reject)
         box.addWidget(actions)
-
-    def keep_one(self, changed):
-        if changed.checkState() != Qt.CheckState.Checked:
-            return
-        self.sets.blockSignals(True)
-        try:
-            for index in range(self.sets.count()):
-                item = self.sets.item(index)
-                if item is not changed:
-                    item.setCheckState(Qt.CheckState.Unchecked)
-        finally:
-            self.sets.blockSignals(False)
 
     def filter(self, query):
         terms = query.casefold().split()
@@ -136,9 +113,8 @@ class SuitChoiceEditor(QDialog):
                 if self.sets.item(index).checkState() == Qt.CheckState.Checked]
 
     def accept(self):
-        if (self.multi and not self.values()) or (not self.multi and len(self.values()) != 1):
-            QMessageBox.warning(self, self.windowTitle(),
-                                '请至少勾选一个两件套。' if self.multi else '请勾选一个套装。')
+        if not self.values():
+            QMessageBox.warning(self, self.windowTitle(), '请至少勾选一个套装。')
             return
         super().accept()
 
@@ -151,7 +127,7 @@ class SuitPlanChoiceEditor(QDialog):
         self.setWindowTitle(title)
         self.resize(700, 560)
         box = QVBoxLayout(self)
-        note = BodyLabel('新增组合各占一行。要让多个两件套同优先级，请在同一行的两件套选择器里多选。')
+        note = BodyLabel('新增组合各占一行。勾选了多个四件套的同档方案，请直接在该行编辑。')
         note.setWordWrap(True)
         box.addWidget(note)
         self.search = QLineEdit()
@@ -162,15 +138,12 @@ class SuitPlanChoiceEditor(QDialog):
         self.plans.setAccessibleName(title)
         _grid(self.plans, QSize(220, 112), QSize(88, 44))
         box.addWidget(self.plans)
-        self.pairs = []
-        selected_pairs = {(plan.get('four'), two) for plan in selected for two in plan_twos(plan)}
-        recommended_pairs = {(plan.get('four'), two) for plan in recommended for two in plan_twos(plan)}
-        ordered_pairs = dict.fromkeys((plan['four'], two) for plan in [*selected, *recommended]
-                                      for two in plan_twos(plan) if plan['four'] and two and plan['four'] != two)
+        self.selected_pairs = {pair for plan in selected for pair in plan_pairs(plan)}
+        self.grouped_pairs = {pair for plan in selected if len(plan_fours(plan)) > 1 for pair in plan_pairs(plan)}
+        self.recommended_pairs = {pair for plan in recommended for pair in plan_pairs(plan)}
+        ordered_pairs = dict.fromkeys(pair for plan in [*selected, *recommended] for pair in plan_pairs(plan))
         keys = sorted(names, key=names.get)
         ordered_pairs.update(dict.fromkeys((four, two) for four in keys for two in keys if four != two))
-        self.selected_pairs = selected_pairs
-        self.recommended_pairs = recommended_pairs
         self.pairs = tuple(ordered_pairs)
         self.names = names
         self.four_filter = QComboBox()
@@ -202,6 +175,8 @@ class SuitPlanChoiceEditor(QDialog):
             item.setToolTip(plan_tooltip(four, two, self.names))
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
             item.setCheckState(Qt.CheckState.Checked if pair in self.selected_pairs else Qt.CheckState.Unchecked)
+            if pair in self.grouped_pairs:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
             self.plans.addItem(item)
         self.filter(self.search.text())
 
@@ -278,8 +253,8 @@ class TeamSetRow(QWidget):
         super().__init__()
         self.editor = editor
         self.primary = primary
-        self.four = plan.get('four', '')
-        self.twos = list(dict.fromkeys(plan_twos(plan)))
+        self.fours = list(plan_fours(plan))
+        self.twos = list(plan_twos(plan))
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(2)
@@ -320,24 +295,21 @@ class TeamSetRow(QWidget):
 
     def show_plan(self):
         names = self.editor.names
-        four = names.get(self.four, self.four) if self.four else '沿用原配置 / 请选择'
-        two_names = [names.get(two, two) for two in self.twos]
-        two = two_names[0] if len(two_names) == 1 else (f'{two_names[0]} 等 {len(two_names)} 套' if two_names
-                                                        else '请选择' if self.four else '沿用原配置 / 请选择')
-        self.four_button.setText('四件套 · ' + four)
-        self.two_button.setText('两件套 · ' + two)
-        self.four_button.setIcon(_suit_icon(self.four))
-        self.two_button.setIcon(_suit_icon(self.twos[0] if self.twos else ''))
-        self.four_button.setToolTip(suit_tooltip(self.four, four) if self.four else four)
-        self.two_button.setToolTip('\n\n'.join(suit_tooltip(key, names.get(key, key)) for key in self.twos) or two)
-        effect_groups = [selected_effects(self.four, two, names) for two in self.twos]
-        if len(effect_groups) > 1:
-            effect_groups = [f'组合 {index} · {names.get(two, two)}\n{effects}'
-                             for index, (two, effects) in enumerate(zip(self.twos, effect_groups), 1)]
-        effects = '\n\n'.join(effect_groups)
+        details = []
+        for title, button, choices in (('四件套', self.four_button, self.fours),
+                                       ('两件套', self.two_button, self.twos)):
+            key = choices[0] if choices else ''
+            label = names.get(key, key) if key else '请选择'
+            if len(choices) > 1:
+                label += f' 等 {len(choices)} 套'
+            button.setText(f'{title} · {label}')
+            button.setIcon(_suit_icon(key))
+            button.setToolTip('\n\n'.join(suit_tooltip(suit, names.get(suit)) for suit in choices) or label)
+            details.extend(selected_effects(suit, '', names) if title == '四件套'
+                           else selected_effects('', suit, names) for suit in choices)
+        effects = '\n\n'.join(details)
         self.effects.setText(effects)
         self.effects.setVisible(self.effect_toggle.isChecked() and bool(effects))
-        self.effects.setToolTip('\n\n'.join(plan_tooltip(self.four, two, names) for two in self.twos))
         self.effects.setAccessibleDescription(effects)
         self.effect_toggle.setVisible(bool(effects))
 
@@ -346,25 +318,19 @@ class TeamSetRow(QWidget):
         self.effects.setVisible(visible and bool(self.effects.text()))
 
     def choose(self, kind):
-        title = ('主方案' if self.primary else self.title.text()) + (' · 四件套' if kind == 'four' else ' · 两件套（可多选）')
-        if kind == 'four':
-            dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended['four'],
-                                      [self.four] if self.four else [], replacing=self.twos)
-        else:
-            dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended['two'], self.twos,
-                                      multi=True, excluded=[self.four] if self.four else ())
+        title = ('主方案' if self.primary else self.title.text()) + (' · 四件套' if kind == 'four' else ' · 两件套')
+        choices, other = (self.fours, self.twos) if kind == 'four' else (self.twos, self.fours)
+        dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended[kind], choices, other=other)
         if not dialog.exec():
             return
-        if kind == 'four':
-            self.four = dialog.values()[0]
-            if self.four in self.twos:
-                self.twos.remove(self.four)
-        else:
-            self.twos = dialog.values()
+        choices[:] = dialog.values()
         self.show_plan()
 
     def value(self):
-        return _with_twos(dict(four=self.four, reserve=True if self.primary else self.reserve.isChecked()), self.twos)
+        plan = dict(reserve=self.primary or self.reserve.isChecked())
+        _set_choices(plan, 'four', self.fours)
+        _set_choices(plan, 'two', self.twos)
+        return plan
 
 
 class TeamSetEditor(QWidget):
@@ -378,8 +344,8 @@ class TeamSetEditor(QWidget):
         self.heading = StrongBodyLabel()
         self.heading.setWordWrap(True)
         box.addWidget(self.heading)
-        note = BodyLabel('主方案始终专门留盘；同一四件套可勾选多个两件套备选。备选默认只借用现有盘，'
-                         '勾选「专门留盘」后也计入备盘与试强化。')
+        note = BodyLabel('同一行的四件套和两件套均可多选，合法组合优先级相同。'
+                         '主方案始终专门留盘，备选勾选「专门留盘」后也计入备盘与试强化。')
         note.setWordWrap(True)
         box.addWidget(note)
         main_note = BodyLabel('同一套装方案优先匹配更多盘位的主属性。缺盘时可选其他主属性，配装目标的限制始终生效。')
@@ -539,11 +505,13 @@ class TeamSetEditor(QWidget):
         selected_pairs = set(selected)
         plans = []
         for plan in current:
-            four = plan['four']
-            twos = [two for two in plan_twos(plan) if (four, two) in selected_pairs]
-            if twos:
-                plans.append(_with_twos(plan, twos))
-                selected_pairs.difference_update((four, two) for two in twos)
+            pairs = tuple(pair for pair in plan_pairs(plan) if pair in selected_pairs)
+            if pairs:
+                if len(fours := plan_fours(plan)) == 1:
+                    _set_choices(plan, 'two', [two for two in plan_twos(plan)
+                                               if two == fours[0] or (fours[0], two) in selected_pairs])
+                plans.append(plan)
+                selected_pairs.difference_update(pairs)
         plans.extend(dict(four=four, two=two, reserve=False)
                      for four, two in selected if (four, two) in selected_pairs)
         self.load_plan_rows(plans)

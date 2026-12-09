@@ -53,9 +53,20 @@ def smoke_subscription_plans():
         four='PolarMetal', twos=['PufferElectro', 'SwingJazz'], reserve=True)
     plans = [dict(four='PolarMetal', twos=['PufferElectro', 'SwingJazz']), dict(four='SwingJazz', two='PolarMetal')]
     validate_set_plans(dict(discSetPlans=plans))
-    for bad in ([dict(four='PolarMetal', twos=['PolarMetal', 'SwingJazz'])],
+    # Both sides are groups and may share a set: only its identical pair is skipped.
+    # A later row may overlap an earlier one if it still adds a pair of its own.
+    grouped_plans = [dict(fours=['PolarMetal', 'SwingJazz'], twos=['SwingJazz', 'PufferElectro']),
+                     dict(fours=['SwingJazz', 'WoodpeckerElectro'], twos=['PufferElectro', 'PolarMetal'])]
+    validate_set_plans(dict(discSetPlans=grouped_plans))
+    validate_set_plans(dict(discSetPlans=[dict(four='PolarMetal', twos=['PolarMetal', 'SwingJazz'])]))
+    for bad in ([dict(four='PolarMetal', two='PolarMetal')],
+                [dict(fours=['PolarMetal'], twos=['PolarMetal'])],
                 [dict(four='PolarMetal', twos=['SwingJazz'], two='SwingJazz')],
-                [plans[0], dict(four='PolarMetal', two='SwingJazz')]):
+                [dict(four='PolarMetal', fours=['PolarMetal'], two='SwingJazz')],
+                [dict(fours=['PolarMetal', 'PolarMetal'], two='SwingJazz')],
+                [dict(fours=[], two='SwingJazz')],
+                [plans[0], dict(four='PolarMetal', two='SwingJazz')],
+                [grouped_plans[0], dict(fours=['PolarMetal', 'SwingJazz'], two='PufferElectro')]):
         try:
             validate_set_plans(dict(discSetPlans=bad))
         except ValueError:
@@ -66,6 +77,18 @@ def smoke_subscription_plans():
                     *plans, dict(four='SwingJazz', two='WoodpeckerElectro')]))]
     assert searched == [(0, 0, 'PolarMetal', 'PufferElectro'), (0, 0, 'PolarMetal', 'SwingJazz'),
                         (1, 1, 'SwingJazz', 'PolarMetal'), (2, 2, 'SwingJazz', 'WoodpeckerElectro')]
+    # Every legal pair of a grouped row shares its priority; an overlapping pair
+    # of a later row is searched once, at the earlier priority.
+    searched = [(index, priority, args['required4Set'], args['required2Set'])
+                for index, priority, args in optimizer_requests(dict(request={}, discSetPlans=grouped_plans))]
+    assert searched == [(0, 0, 'PolarMetal', 'SwingJazz'), (0, 0, 'PolarMetal', 'PufferElectro'),
+                        (0, 0, 'SwingJazz', 'PufferElectro'), (1, 1, 'SwingJazz', 'PolarMetal'),
+                        (1, 1, 'WoodpeckerElectro', 'PufferElectro'), (1, 1, 'WoodpeckerElectro', 'PolarMetal')]
+    grouped_item = dict(item, discSetPlans=[dict(fours=['极地重金属', 'SwingJazz'], twos=['SwingJazz', '河豚电音'])])
+    assert recommended_plan(grouped_item, fields, {}, names) == dict(
+        fours=['PolarMetal', 'SwingJazz'], twos=['SwingJazz', 'PufferElectro'], reserve=True)
+    assert recommended_plan(dict(item, discSetPlans=[dict(fours=['SwingJazz'], twos=['摇摆爵士'])]),
+                            fields, {}, names) is None
     source_cells = {
         'build/Ellen Joe/sets4':{'Prydwen Builds':{'cells':[['F2','4pc_0','Polar Metal'],
                                                            ['G2','4pc_1','Woodpecker Electro']]}},
@@ -136,6 +159,33 @@ def smoke_rina_priority():
     assert not inputs([rina, three_pairs])[0][1]['discSetPlans']
     illegal = dict(lead, discSetPlans=[dict(four='河豚电音', two='SwingJazz')])
     assert inputs([rina, illegal])[0][1]['discSetPlans'] == illegal['discSetPlans']
+
+    # A grouped primary four-piece choice takes Puffer as a two-piece choice for every
+    # other four; Puffer/Puffer is skipped. A later row loses what the primary now covers
+    # when the rest stays one row, and a partial overlap is searched once, at priority 0.
+    multi = dict(lead, discSetPlans=[dict(fours=['PolarMetal', '河豚电音'], two='SwingJazz'),
+                                     dict(fours=['PolarMetal', 'WoodpeckerElectro'], two='河豚电音')])
+    (_, effective), targets, pen = inputs([rina, multi])
+    assert effective['discSetPlans'] == [dict(fours=['PolarMetal', '河豚电音'], twos=['SwingJazz', 'PufferElectro']),
+                                         dict(four='WoodpeckerElectro', two='河豚电音')]
+    assert targets == pen == {'ellen': {'PolarMetal', 'SwingJazz', 'PufferElectro'}}
+    def searched(profile):
+        return [(index, priority, args['required4Set'], args['required2Set']) for index, priority, args
+                in optimizer_requests(dict(profile, discSetNames=names))]
+    assert searched(effective) == [(0, 0, '极地重金属', '摇摆爵士'), (0, 0, '极地重金属', '河豚电音'),
+                                   (0, 0, '河豚电音', '摇摆爵士'), (1, 1, 'WoodpeckerElectro', '河豚电音')]
+    assert primary_set_plan(dict(multi, discSetPlans=[dict(multi['discSetPlans'][0], reserve=False)]),
+                            fields, {}, names, rina=True) == (dict(
+        fours=['PolarMetal', 'PufferElectro'], twos=['SwingJazz', 'PufferElectro'], reserve=True), 'lineup')
+    partial = dict(lead, discSetPlans=[dict(four='PolarMetal', two='SwingJazz'),
+                                       dict(fours=['PolarMetal', 'HormonePunk'], twos=['河豚电音', 'ChaosJazz'])])
+    effective = inputs([rina, partial])[0][1]
+    assert effective['discSetPlans'][1] == partial['discSetPlans'][1]
+    assert searched(effective) == [(0, 0, '极地重金属', '摇摆爵士'), (0, 0, '极地重金属', '河豚电音'),
+                                   (1, 1, '极地重金属', 'ChaosJazz'), (1, 1, 'HormonePunk', '河豚电音'),
+                                   (1, 1, 'HormonePunk', 'ChaosJazz')]
+    puffer_only = dict(lead, discSetPlans=[dict(fours=['河豚电音'], twos=['SwingJazz', 'ChaosJazz'])])
+    assert inputs([rina, puffer_only])[0][1]['discSetPlans'] == puffer_only['discSetPlans']
 
     # Benched Rina only affects the saved roster where she actually starts.
     variant = dict(roster=['Ellen', 'Rina', 'Lycaon'], members={'Ellen': target})
@@ -259,6 +309,13 @@ def smoke(source):
             primary = select_candidate(candidate_pool(endpoint, set_profile, available, set()), set_profile, set())
             assert primary['setPlan']['index'] == 0
             assert set(primary['ids']) == {d['id'] for d in pieces[:4] + borrowed[4:]}
+            # One grouped row: every legal pair is primary; the set on both sides never pairs with itself.
+            grouped = dict(request=target, discSetPlans=[
+                dict(fours=['谶羽之誓', '啄木鸟电音'], twos=['摇摆爵士', '谶羽之誓'])])
+            for pool, two in ((borrowed, '摇摆爵士'), (alternate, '谶羽之誓')):
+                choice = select_candidate(candidate_pool(endpoint, grouped, pool, set()), grouped, set())
+                assert set(choice['ids']) == {d['id'] for d in pool}
+                assert choice['setPlan'] == dict(index=0, priority=0, four='啄木鸟电音', two=two), choice['setPlan']
             pen5 = dict(borrowed[4], id='preferred-pen5', mainStat=dict(type='PEN_RATIO', value=24))
             preferred = dict(set_profile, teamSlotMains={'5':'pen_'})
             choice = select_candidate(candidate_pool(endpoint, preferred, available+[pen5], set()), preferred, set())
