@@ -77,18 +77,30 @@ def preview_bindings(profiles, wiki):
 
 
 @lru_cache(maxsize=1)
-def host_guide_names():
-    """The host updates its Chinese roster independently of the scanner dictionary."""
+def _host_agents():
     try:
         from zzz_od.game_data.agent import AgentEnum
     except ModuleNotFoundError as exc:
         if exc.name != 'zzz_od':
             raise
         return ()
-    # OneDragon includes the protagonist variant in this key. Both sheets use Pyrois.
-    sheet_names = {'pyrois_wise': 'Pyrois'}
-    return tuple((a.value.agent_name, a.value.agent_id, sheet_names.get(a.value.agent_id, a.value.agent_id))
-                 for a in AgentEnum if a.value.agent_type.name != 'UNKNOWN')
+    return tuple(a.value for a in AgentEnum if a.value.agent_type.name != 'UNKNOWN')
+
+
+# OneDragon includes the protagonist variant in this key. Both sheets use Pyrois.
+_SHEET_NAMES = {'pyrois_wise': 'Pyrois'}
+
+
+def host_guide_names():
+    """The host updates its Chinese roster independently of the scanner dictionary."""
+    return tuple((a.agent_name, a.agent_id, _SHEET_NAMES.get(a.agent_id, a.agent_id)) for a in _host_agents())
+
+
+@lru_cache(maxsize=1)
+def host_professions():
+    """The host's profession and identity for each of its agents, by every name a roster entry may carry."""
+    return {agent_id(alias): (a.agent_type.value, a.agent_id) for a in _host_agents()
+            for alias in (a.agent_id, a.agent_name, _SHEET_NAMES.get(a.agent_id, a.agent_id))}
 
 
 def roster_catalog(z, fields, cfg, wiki, known_owned=()):
@@ -234,13 +246,83 @@ def parse_substats(values):
     return stat_parts('subs', values)[0]
 
 
+# Both > and >= start a lower tier; =, comma, slash, pipe and a newline join recommendations at the same tier.
+_SPLIT_PRIORITY = re.compile(r'(>=|>|=|[,/|\n])')
+
+
+def priority_weights(values):
+    """Substat weights in tenths from a role's ranked recommendations, plus the unrecognized terms."""
+    from .disc_scoring import LOWEST_TIER_WEIGHT, TIER_WEIGHTS
+    weights, unknown = {}, set()
+    for value in values:
+        tier = 0
+        for part in _SPLIT_PRIORITY.split(value):
+            if not part.strip() or part == '=' or part in ',/|\n':
+                continue
+            if part in ('>', '>='):
+                # An unknown recommendation still consumes its tier, so a known one after it never inherits it.
+                tier += 1
+                continue
+            stats, unrecognized = stat_parts('subs', [part])
+            unknown.update(unrecognized)
+            weight = TIER_WEIGHTS[tier] if tier < len(TIER_WEIGHTS) else LOWEST_TIER_WEIGHT
+            for stat in stats:
+                # Several build and guide rows are alternatives: keep the strongest explicit recommendation.
+                weights[stat] = max(weight, weights.get(stat, 0))
+    return weights, unknown
+
+
+def _own_weights(item, fields, overrides):
+    weights, explicit = {}, False
+    for source, names in (('build', item.get('builds', ())), ('guide', item.get('guides', ()))):
+        for name in names:
+            key = f'{source}/{name}/subs'
+            override = overrides.get(key)
+            explicit |= bool(override and override.get('mode') == 'only')
+            for stat, weight in priority_weights(effective(fields.get(key), override) or [])[0].items():
+                weights[stat] = max(weight, weights.get(stat, 0))
+    return weights, explicit
+
+
+def role_weights(catalog, fields, overrides):
+    """Each entry's substat weights and their source, in catalog order.
+
+    An agent's own subscription or manual substat rule wins, even an explicitly emptied one. Without one,
+    the agent takes its profession's default, drawn from the published rules of the other agents of that
+    profession; without either it has no weights.
+    """
+    from .disc_scoring import profession_weights
+    professions = host_professions()
+    found, samples = [], defaultdict(dict)
+    for item in catalog:
+        weights, explicit = _own_weights(item, fields, overrides)
+        profession, identity = (professions.get(item.get('key') or agent_id(item.get('label', '')))
+                                or professions.get(agent_id(item.get('label', ''))) or (None, None))
+        found.append((weights, explicit, profession))
+        if profession:
+            published = _own_weights(item, fields, {})[0] if overrides else weights
+            sample = samples[profession].setdefault(identity, {}) if published else {}
+            for stat, weight in published.items():
+                sample[stat] = max(weight, sample.get(stat, 0))
+    defaults = {profession: profession_weights(tuple(by_agent.values())) for profession, by_agent in samples.items()}
+    result = []
+    for weights, explicit, profession in found:
+        if weights or explicit:
+            result.append(dict(weights=weights, source='角色'))
+        elif defaults.get(profession):
+            result.append(dict(weights=defaults[profession], source='职业默认'))
+        else:
+            result.append(dict(weights={}, source=None))
+    return result
+
+
 def compile_roster(catalog, fields, overrides, set_aliases=None, *, set_targets=None, pen_targets=None):
     aliases = set_aliases or {}
     def set_id(name):
         return identifier(aliases.get(name, name))
 
     by_set, unresolved, excluded = defaultdict(list), [], defaultdict(list)
-    for item in catalog:
+    for item, scoring in zip(catalog, role_weights(catalog, fields, overrides)):
         if not item['selected']:
             continue
         target = (set_targets or {}).get(item.get('key'))
@@ -298,7 +380,7 @@ def compile_roster(catalog, fields, overrides, set_aliases=None, *, set_targets=
             rules = slot_rules
             if key in pen_sets:
                 rules = {**rules, '5': [*rules.get('5', ()), ('丽娜队优先穿透率', {'pen_'}, False)]}
-            by_set[key].append((item,set_fields,rules,preferred,sub_fields,unknown_substats))
+            by_set[key].append((item,set_fields,rules,preferred,sub_fields,unknown_substats,scoring))
     return by_set, unresolved, excluded
 
 
@@ -308,7 +390,7 @@ def explain(row, by_set, unresolved, excluded):
     key = identifier(row['set'])
     for label, field in excluded.get(key, ()):
         rules.append((field, label, '个人规则排除了这套盘'))
-    for item, set_fields, slots, preferred, sub_fields, unknown_substats in by_set.get(key, ()):
+    for item, set_fields, slots, preferred, sub_fields, unknown_substats, scoring in by_set.get(key, ()):
         label = item['label']
         matched = [field for field, stats, _ in slots.get(row['slot'], ()) if row['main'] in stats]
         rules.extend((field, label, '角色使用此套装') for field in set_fields)
@@ -317,7 +399,9 @@ def explain(row, by_set, unresolved, excluded):
             rules.append((field, label, outcome))
         if fixed or matched:
             if 'ownedUses' in row and item['owned'] and not item.get('excluded'):
-                row['ownedUses'][item['key']] = dict(label=label, stats=sorted(preferred))
+                row['ownedUses'][item['key']] = dict(label=label, stats=sorted(scoring['weights']),
+                                                    weights=dict(scoring['weights']), weightSource=scoring['source'],
+                                                    mainC=item.get('mainC', False))
             row['recommendations'].append('适合'+label)
             for field, terms in unknown_substats.items():
                 note = '角色副词条待核 · '+label+' · '+'、'.join(terms)
@@ -340,6 +424,10 @@ def explain(row, by_set, unresolved, excluded):
             label, field = item
             message = label+'的四件套图标待核对'
             rules.append((field, label, message))
+        elif 'ownedUses' in row:
+            # Owned stock only weighs agents a rule ties to this disc. An agent with no suit rule at all ties to
+            # none, so it neither holds every disc for review nor counts as a use here.
+            continue
         else:
             message = '角色套装待核 · '+item
         row['review'].append(message)

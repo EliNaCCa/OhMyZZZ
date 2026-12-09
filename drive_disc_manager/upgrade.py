@@ -368,9 +368,7 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
 
     if report.get('networkPreview') or report.get('issues') or digest(snapshot) != report['inventory']:
         raise ValueError('试强化需要本次游戏库存')
-    limit = cfg['upgradeSteps']
-    if type(limit) is not int or not 1 <= limit <= 99:
-        raise ValueError('每轮强化可设 1 到 99 档')
+    limit = cfg['upgradeStepLimit']
     def guard():
         if (app.ctx.current_instance_idx != app.account or not app.ctx.run_context.is_context_running
                 or not app.ctx.controller.game_win.is_win_active or digest(config(app.root)) != report['configuration']):
@@ -397,10 +395,11 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         excluded = {e['fp'] for e in batch['entries']}
     touched = Counter()
     notes = []
+    continuing = None
     run_started_ns = time_ns()
     reverse = equipment_keys(names)
     limits = dict(cfg, reserve_rules=[normalized_rule(rule, reverse) for rule in cfg['reserve_rules']])
-    for _ in range(limit):
+    while not limit or len(notes) < limit:
         guard()
         owned_stock = report.get('ownedStock', False)
         if owned_stock and notes:
@@ -440,7 +439,8 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         if not candidates:
             break
         def priority(row):
-            return touched[row['id']], len(row['rolls']) != 3, -row['upgrade']['rolls']
+            return (not limit and row['id'] != continuing, touched[row['id']],
+                    len(row['rolls']) != 3, -row['upgrade']['rolls'])
         first = min(map(priority, candidates))
         targets = {r['fp']:r for r in candidates if priority(r) == first}
         selected = select_disc(scanner, len(discs), guard, targets, app.root)
@@ -466,6 +466,7 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         if peers is not None:
             apply_reading(peers[ident], receipt, cfg, names)
         touched[ident] += 1
+        continuing = ident if receipt.get('nextUpgrade') else None
         notes.append(receipt['note'])
     if len(notes) > 1:
         return f'已试强化 {len(touched)} 张盘，共 {len(notes)} 档 · ' + notes[-1]

@@ -28,7 +28,7 @@ def stock(discs):
 with TemporaryDirectory() as tmp:
     root=Path(tmp)/'1'
     game_data_fixture.install(root)        # the names a note shows are the game's own data: it has to be there
-    cfg=dict(config(root), autoUpgrade=True, applyMarkers=True, includeOwned=False, reserve=1)
+    cfg=dict(config(root), autoUpgrade=True, applyMarkers=True, includeOwned=False, reserve=1, upgradeStepLimit=1)
     save(root/'config.json',cfg)
     app=SimpleNamespace(root=root, account=1,ctx=SimpleNamespace(current_instance_idx=1,
                         controller=SimpleNamespace(game_win=SimpleNamespace(is_win_active=True)),
@@ -218,7 +218,7 @@ with TemporaryDirectory() as tmp:
     from drive_disc_manager import upgrade
     from drive_disc_manager.salvage_audit import uid_item
     rules = {'version':'v','fields':{'matrix/TestSet/4':['atk_']}}
-    cfg.update(upgradeSteps=3, trimRecommended=True, inventorySource='cn_export')
+    cfg.update(upgradeStepLimit=3, trimRecommended=True, inventorySource='cn_export')
     save(root/'config.json', cfg)
     one = piece('1', 0, base)
     two = piece('2', 0, {'crit_dmg_':1,'hp_':1,'def':1})

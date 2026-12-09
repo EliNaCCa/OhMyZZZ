@@ -143,6 +143,8 @@ class Marker:
             self.newly_marked.append({key:self.rows[fp][key] for key in ('set', 'slot', 'main', 'level')})
 
     def handle_disc(self, mode, detail, row):
+        if row.get('frozenFifteen'):
+            return False
         fp, lock, mark, equipped = detail
         if lock in ('locked', 'unlocked'):
             self.confirmed_locks[fp] = lock == 'locked'
@@ -201,6 +203,7 @@ class Marker:
         todo = {}
         for fp,row in self.rows.items():
             if self.scope is not None and row.get('exportUid') not in self.scope: continue
+            if row.get('frozenFifteen'): continue
             if row['review'] or row.get('ambiguous') or self.seen_counts[fp]!=1: continue
             if mode=='lock' and row['decision']=='保留': todo[fp]=row
             if mode=='mark' and row['decision']=='弃置候选': todo[fp]=row

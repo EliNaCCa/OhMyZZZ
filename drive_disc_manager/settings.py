@@ -307,10 +307,11 @@ class ManagerInterface(BaseInterface):
                 self.upgrade_budget = QWidget()
                 budget = QHBoxLayout(self.upgrade_budget)
                 budget.addWidget(BodyLabel('每次整理最多强化'))
-                steps = SpinBox(); steps.setRange(1, 99); steps.setSuffix(' 档')
+                steps = SpinBox(); steps.setRange(0, 99); steps.setSuffix(' 档')
+                steps.setSpecialValueText('不限')
                 steps.setAccessibleName('每次整理最多强化几档')
-                steps.valueChanged.connect(lambda value: self.invoke(lambda: self.set_limit('upgradeSteps', value)))
-                self.limits['upgradeSteps'] = steps
+                steps.valueChanged.connect(lambda value: self.invoke(lambda: self.set_limit('upgradeStepLimit', value)))
+                self.limits['upgradeStepLimit'] = steps
                 budget.addWidget(steps); budget.addStretch(); box.addWidget(self.upgrade_budget)
         self.rina_priority = CheckBox('丽娜队优先穿透率')
         self.rina_priority.setToolTip('丽娜出场时，一号位代理人优先选五号位穿透率，河豚电音与最高档两件套并列。')

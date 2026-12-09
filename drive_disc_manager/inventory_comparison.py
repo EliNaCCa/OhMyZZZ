@@ -207,6 +207,7 @@ def fill_spare_gaps(planned, rows, cfg, names):
 
 def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
     """Translate the UID plan for the game UI. Game observations can add protection."""
+    from .planner import hold_fifteen
     if (not planned.get('networkPreview') or planned['inventory'] != snapshot.get('exportInventory')
             or inspected['inventory'] != digest(snapshot) or inspected.get('networkPreview')
             or planned['rules'] != inspected['rules'] or planned['configuration'] != inspected['configuration']):
@@ -217,6 +218,9 @@ def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
         raise ValueError('国服驱动盘编号已变化，请刷新仓库')
     for uid, row in rows.items():
         wanted = targets[uid]
+        if wanted.get('frozenFifteen'):
+            # Either reading of a disc that began the round at +15 keeps it out of every game action.
+            row['frozenFifteen'] = True
         if wanted['decision'] == '保留' and not row['marked']:
             reasons = [reason for reason in wanted['reasons'] if reason != '游戏内已锁定' or row.get('scannedLock') == 'locked']
             row['reasons'] = list(dict.fromkeys([*reasons, *row['reasons']]))
@@ -261,6 +265,7 @@ def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
         reverse = equipment_keys(names)
         limits = dict(cfg, reserve_rules=[normalized_rule(rule, reverse) for rule in cfg['reserve_rules']])
         coverage = apply_stock(rows.values(), limits)
+        hold_fifteen(rows.values(), stock=True)
         for uid, row in rows.items():
             if row['decision'] == '弃置候选' and not targets[uid].get('checkForDiscard'):
                 row['decision'] = '待复核'
@@ -282,6 +287,7 @@ def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
         refresh_upgrade(row, limits)
     from .potential import evaluate
     evaluate(list(rows.values()), limits)
+    hold_fifteen(rows.values(), stock=False)
     for row in rows.values():
         if row.get('outgrown') and not targets[row['exportUid']].get('checkForDiscard'):
             row.update(decision='待复核', upgradeFloor=[])

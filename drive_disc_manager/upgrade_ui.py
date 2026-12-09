@@ -204,7 +204,7 @@ class UpgradeUI:
         while monotonic() < end:
             shot = self.frame()
             pair, _ = stage_reading(self.ocr, shot)
-            if pair:
+            if pair and pair[0] != pair[1]:
                 self.check_piece(shot)
                 return pair
             sleep(.2)

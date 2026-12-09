@@ -11,6 +11,57 @@ from .stat_reading import MAIN_STAT_NAMES, checked_values
 from .team_sets import team_plan_inputs
 
 
+FROZEN15 = '满级盘（+15）只读'
+
+
+def hold_fifteen(rows, *, stock):
+    """+15 discs from the round's start rank as peers, but no plan may act on them in the game."""
+    for row in rows:
+        if not row.get('frozenFifteen') or row['marked']:
+            continue
+        for key in ('checkForDiscard', 'outgrown', 'upgrade'):
+            row.pop(key, None)
+        if row['review']:
+            continue
+        reason = FROZEN15 if stock else '满级盘（+15）'
+        if reason not in row['reasons']:
+            row['reasons'].append(reason)
+        row['decision'] = '保留'
+
+
+def main_damage_roles(profiles, catalog, wiki):
+    from .roster import agent_id
+    from .team_core import agent_traits, canonical_agent
+    from .team_sets import _catalog_actors, _reachable_leads
+
+    actors = _catalog_actors(catalog, wiki)
+    traits = agent_traits()
+    lineups, seen = defaultdict(list), set()
+    for profile in profiles:
+        team = profile.get('nativeTeamId')
+        if not team or (not profile.get('enabled', True) and not profile.get('needsTarget')):
+            continue
+        lineups[team].append(profile['request'].get('characterName', ''))
+        for key, variant in (profile.get('nativeVariants') or {}).items():
+            if (team, key) in seen:
+                continue
+            seen.add((team, key))
+            if _reachable_leads(variant['roster'], profile.get('nativeCandidates', ()), profile.get('nativeLinkedSlots')):
+                lineups[team, key] = variant['roster']
+    sole, shared = set(), set()
+    for names in lineups.values():
+        if len(names) != 3:
+            continue
+        damage = set()
+        for name in names:
+            trait = traits.get(canonical_agent(name), {})
+            item = actors.get(agent_id(name))
+            if item and trait.get('profession') in {'强攻', '异常', '命破', '锋御'}:
+                damage.add(item['key'])
+        (sole if len(damage) == 1 else shared).update(damage)
+    return sole - shared
+
+
 def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, matrix, local_matrix):
     identity = 'matrix/'+row['set']+'/'+row['slot']
     override_key = local_matrix.get(identity, identity)
@@ -64,7 +115,10 @@ def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, mat
         row['review'].append('缺少明确规则')
 
 
-def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_owned=(),history=None,previous_preview=None,comparison=None,game_discards=(),kept_builds=None,reserve_profiles=None):
+def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_owned=(),history=None,previous_preview=None,comparison=None,game_discards=(),kept_builds=None,reserve_profiles=None,
+         fifteen_at_start=None):
+    """``fifteen_at_start``: IDs or fingerprints of discs already at +15 when this round began.
+    None means every +15 disc in ``z`` (correct when ``z`` is the round's first reading)."""
     ds, _ = inventory(z, preview_only=True)
     stats_only = z.get('networkPreview') is True and z.get('source') == 'zzz-drive-exporter'
     if game_discards:
@@ -103,6 +157,9 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     if targets:
         catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
                    else item for item in catalog]
+    if cfg.get('includeOwned', True):
+        main_cs = main_damage_roles(cfg['profiles'] if reserve_profiles is None else reserve_profiles, catalog, wiki or {})
+        catalog = [dict(item, mainC=True) if item['key'] in main_cs else item for item in catalog]
     by_set, unresolved, excluded = compile_roster(catalog, fields, cfg['overrides'], reverse,
                                                   set_targets=targets, pen_targets=pen_targets)
     stock = cfg.get('includeOwned', True)
@@ -248,7 +305,9 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             why.append('手动解锁后保留')
         if 'manual-keep' in states:
             why.append('手动撤销弃置后保留')
-        if cfg['protect15'] and d['level']==15:
+        frozen = cfg['protect15'] and d['level'] == 15 and (
+            fifteen_at_start is None or d['id'] in fifteen_at_start or fp in fifteen_at_start)
+        if frozen:
             why.append('满级盘（+15）')
         row = dict(fp=fp, id=d['id'], set=set_key(d), slot=str(d['slotKey']), main=d['mainStatKey'],
                    level=d['level'], location=d.get('location',''), rolls={s['key']:1+s['upgrades']-base for s in d['substats']}, reasons=why, recommendations=[], explanation=[], review=[], ruleUses=[])
@@ -273,6 +332,8 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         if is_pinned(row, saved_build_keys):
             why.append('已保存配装用盘')
         row['marked'] = d.get('trash') is True
+        if frozen:
+            row['frozenFifteen'] = True
         if 'ownerState' in d:
             row['ownerState'] = d['ownerState']
             if d['ownerState'] == 'unknown' and not stats_only:
@@ -349,6 +410,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         if issues:
             row['review'].append('有启用配队尚未完成计算')
     coverage = plan_reserves(rows, cfg, reverse, stats_only=stats_only)
+    hold_fifteen(rows, stock=stock)
     for row in rows:
         if row.get('dailyOcr'):
             # Provisional rows may rank and protect through their canonical fingerprint,

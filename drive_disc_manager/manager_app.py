@@ -42,6 +42,8 @@ class ManagerApp(ZApplication):
             raise
 
     def manage_inventory(self):
+        from .salvage_audit import ProtectedDismantle
+
         try:
             if self.ctx.current_instance_idx != self.account:
                 return self.round_fail('当前账号已改变')
@@ -169,11 +171,13 @@ class ManagerApp(ZApplication):
                     from .full_review import scan_conflict
                     total = scan_conflict(self.root, scanner, guard_current, reason=str(exc))
                     return self.round_fail(f'{exc} · 已完成全仓复核 {total} 张，保留上次国服库存')
-                preview(self.root, wiki, snapshot=pinned, triage_only=True, daily=True)
+                if interactive or not (cfg['applyMarkers'] or cfg['autoUpgrade']):
+                    preview(self.root, wiki, snapshot=pinned, triage_only=True, daily=True)
                 from .frequency import record_calibration
                 record_calibration(self.root, read(self.root/'cn-inventory.json')['verifiedLogin'],
                                    self.ctx.game_account_config.game_refresh_hour_offset)
-                return self.round_success(f'本轮库存 {count} 张 · 预览已保存')
+                if interactive or not (cfg['applyMarkers'] or cfg['autoUpgrade']):
+                    return self.round_success(f'本轮库存 {count} 张 · 预览已保存')
             if self.group == MANUAL_GROUP:
                 from .store import digest
                 if digest(cfg) != request['configuration'] or request['rules'] != pinned[1].get('version'):
@@ -201,8 +205,9 @@ class ManagerApp(ZApplication):
                         raise ValueError('账号已切换或任务已停止')
                 try:
                     if source == 'cn_export':
-                        from .cn_export import refresh
-                        refresh(self.root, same_account, showcase_uid=cfg.get('showcaseUid', ''), wiki=read(wiki_path(), {}))
+                        if not weekly:
+                            from .cn_export import refresh
+                            refresh(self.root, same_account, showcase_uid=cfg.get('showcaseUid', ''), wiki=read(wiki_path(), {}))
                     else:
                         from .network_reader import capture
                         capture(self.root, same_account)
@@ -396,7 +401,12 @@ class ManagerApp(ZApplication):
                 from .upgrade import run_trials
                 messages.append(run_trials(self, scanner, report, snapshot, cfg, names,
                                            network_plan=cn_plan or network_plan, guard_export=guard_export))
+            if weekly:
+                messages.insert(0, f'本周国服校准 · 库存 {count} 张')
             return self.round_success(' / '.join(messages) if messages else '预览 · '+str(report['counts']))
+        except ProtectedDismantle as exc:
+            self.ctx.run_context.stop_running()
+            return self.round_fail(str(exc))
         except (KeyError,ValueError,OSError,TypeError) as exc:
             return self.round_fail(str(exc))
 

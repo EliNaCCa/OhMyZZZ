@@ -178,7 +178,7 @@ def inventory(z, *, preview_only=False):
 
 def defaults():
     return dict(reserve=2, reserve_rules=[], trimRecommended=False, pins=[], protect15=True, protectNaturalCrit=True, profiles=[], overrides={},
-                auto_sync=True, run_scanner=True, applyMarkers=False, autoUpgrade=False, upgradeSteps=1, rotateSpareLocks=False, fieldProfile='',
+                auto_sync=True, run_scanner=True, applyMarkers=False, autoUpgrade=False, upgradeStepLimit=0, rotateSpareLocks=False, fieldProfile='',
                 optimizer_url='', roster=[], aliases={}, includeOwned=True, futureAgents=[], excludedAgents=[],
                 inventorySource='ocr', dailyLimit=1, weeklyLimit=7, networkWeeklyLimit=1, autoFullReview=False,
                 rinaPenPriority=False)
@@ -199,6 +199,9 @@ def preview_path(root, cfg):
 def config(root):
     saved = read(root / 'config.json', {})
     saved.pop('afterEarly', None)  # Retired scheduler integration.
+    legacy_limit = saved.pop('upgradeSteps', 1)
+    if type(legacy_limit) is int and 2 <= legacy_limit <= 99:
+        saved.setdefault('upgradeStepLimit', legacy_limit)
     return {**defaults(), **saved}
 
 

@@ -119,7 +119,51 @@ def smoke(root):
         assert (read(account/'markers.json')[kept_fp]['state'] == 'absent-after-rescan') == (state == 'marked')
 
 
+def frozen_fifteen():
+    """A disc already +15 when the round starts gets no game action and stops a native batch that could take it."""
+    from drive_disc_manager.planner import FROZEN15, plan
+    from drive_disc_manager.store import defaults
+    rules = dict(version='fixture', fields={'matrix/SwingJazz/4':['atk_'], 'matrix/SwingJazz/4/known':['atk_']})
+    full = dict(disc('full', 'SwingJazz', 'hp_', {'atk':19, 'def':15, 'pen':9, 'hp':112}),
+                level=15, rarity='A', observedGrade='A')
+    z = warehouse(full)
+    cfg = defaults()
+    assert cfg['protect15'] and cfg['includeOwned']
+    report = plan(z, cfg, rules, {})
+    row, = report['discs']
+    assert row['frozenFifteen'] and row['decision'] == '待复核'
+    assert not any(row.get(key) for key in ('checkForDiscard', 'outgrown', 'upgrade'))
+    usable = warehouse(dict(disc('scored', 'SwingJazz', 'atk_', {'crit_':2.4, 'hp':112, 'pen':9, 'def':15}),
+                            level=15))
+    kept, = plan(usable, cfg, rules, {})['discs']
+    assert kept['frozenFifteen'] and kept['decision'] != '弃置候选' and not kept.get('checkForDiscard')
+    try:
+        prepare_batch(z, report, {}, 'A及以下')
+    except ValueError as exc:
+        assert '满级盘' in str(exc)
+    else:
+        raise AssertionError('轮初 +15 低品级盘进入了拆解范围')
+    preview = prepare_batch(z, report, {}, 'A及以下', existing_only=True)
+    assert [e['why'] for e in preview['frozenFifteenAtRisk']] == ['品级在拆解范围内']
+    # A disc marked before the round stays marked and still stops the batch, whatever its grade.
+    marked = warehouse(dict(full, rarity='S', observedGrade='S', trash=True, markState='marked'))
+    try:
+        prepare_batch(marked, plan(marked, cfg, rules, {}), {}, 'B')
+    except ValueError as exc:
+        assert '满级盘' in str(exc)
+    else:
+        raise AssertionError('轮初 +15 已弃置盘进入了拆解范围')
+    locked = warehouse(dict(full, lock=True, lockState='locked'))
+    assert not prepare_batch(locked, plan(locked, cfg, rules, {}), {}, 'A及以下')['frozenFifteenAtRisk']
+    # Upgraded to +15 during this round, or protection switched off: the ordinary rules apply.
+    for options, start in ((dict(cfg), ()), (dict(cfg, protect15=False), None)):
+        free, = plan(z, options, rules, {}, fifteen_at_start=start)['discs']
+        assert not free.get('frozenFifteen') and FROZEN15 not in free['reasons']
+    assert prepare_batch(z, plan(z, dict(cfg, protect15=False), rules, {}), {}, 'A及以下')['entries']
+
+
 if __name__ == '__main__':
     with TemporaryDirectory() as temp:
         smoke(Path(temp))
+    frozen_fifteen()
     print('PASS next-day salvage reconciliation with one new disc, surviving gear and an interrupted run')
