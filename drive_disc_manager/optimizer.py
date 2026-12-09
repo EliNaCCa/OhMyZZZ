@@ -359,7 +359,7 @@ def _planned_candidates(url, profile, discs, current, request):
     planned = bool(profile.get('discSetPlans'))
     builds, problems = {}, []
     main_filters, matched_ids = _main_searches(profile, discs)
-    for index, (priority, args) in enumerate(variants):
+    for index, priority, args in variants:
         for extra in main_filters:
             configured = dict(profile, request=dict(args, **extra) if extra else args)
             try:

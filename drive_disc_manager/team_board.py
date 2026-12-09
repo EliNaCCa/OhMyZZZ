@@ -353,6 +353,7 @@ class TeamBoard(QWidget):
         self.on_delete, self.on_confirm = delete, confirm
         self.on_equip = equip
         self.cards = []
+        self.card_views = []
         self.new_card = None
         self.selected = -1
         self.editing = None
@@ -374,6 +375,22 @@ class TeamBoard(QWidget):
         self.picker.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.picker.hide()
         self.box.addWidget(self.picker, 1)
+        self.equipment_panel = None
+
+    def open_equipment(self, panel, row):
+        self.close_picker()
+        self.close_equipment()
+        self.equipment_panel = panel
+        self.box.insertWidget(1 if row % self.fitting_columns() == 0 else 0, panel, 1)
+        panel.show()
+        self.arrange()
+
+    def close_equipment(self):
+        if self.equipment_panel is not None:
+            panel, self.equipment_panel = self.equipment_panel, None
+            self.box.removeWidget(panel)
+            panel.hide()
+            self.arrange()
 
     def populate(self, cards, selected=-1, *, show_new=True):
         """Show `cards` (dicts with title, slots and optional statuses/current_statuses) and select row `selected`.
@@ -381,12 +398,18 @@ class TeamBoard(QWidget):
         focus = QApplication.focusWidget()
         refocus = self.editing if self.editing and focus is not None and self.picker.isAncestorOf(focus) else None
         self.close_picker()
+        if len(cards) == len(self.cards) and show_new == (self.new_card is not None):
+            for row, card in enumerate(cards):
+                self.update_card(row, card)
+            self.select_row(selected)
+            return
         for widget in [*self.cards, self.new_card]:
             if widget is not None:
                 self.grid.removeWidget(widget)
                 widget.hide()
                 widget.deleteLater()
         self.cards = [self.make_card(row, card) for row, card in enumerate(cards)]
+        self.card_views = list(cards)
         self.new_card = NewTeamCard(self.on_create, self.content) if show_new else None
         self.arrange()
         self.select_row(selected)
@@ -406,6 +429,9 @@ class TeamBoard(QWidget):
         """Replace one card without closing or moving the picker; picker focus and scroll stay untouched."""
         if not 0 <= row < len(self.cards):
             raise IndexError(row)
+        if self.card_views[row] == card:
+            return
+        self.card_views[row] = card
         focus = QApplication.focusWidget()
         focused_slot = next((slot for slot, tile in enumerate(self.cards[row].slots) if tile is focus), None)
         old = self.cards[row]
@@ -486,7 +512,7 @@ class TeamBoard(QWidget):
         return 1 if self.width() < 2 * CARD_WIDTH + self.grid.spacing() else 2
 
     def arrange(self):
-        columns = 1 if self.editing is not None else self.fitting_columns()
+        columns = 1 if self.editing is not None or self.equipment_panel is not None else self.fitting_columns()
         self.columns = columns
         widgets = [*self.cards, self.new_card] if self.new_card is not None else self.cards
         for widget in widgets:
@@ -506,5 +532,5 @@ class TeamBoard(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.editing is None and self.fitting_columns() != self.columns:
+        if self.editing is None and self.equipment_panel is None and self.fitting_columns() != self.columns:
             self.arrange()

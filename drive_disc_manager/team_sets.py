@@ -6,20 +6,39 @@ from .store import equipment_key, equipment_keys
 from .subscriptions import effective
 
 
+def plan_twos(plan):
+    """A plan's two-piece choices, all searched at the plan's own priority.
+
+    A grouped plan lists them in `twos`; a legacy single-choice plan keeps `two`.
+    """
+    if 'twos' in plan:
+        return tuple(plan['twos'])
+    two = plan.get('two')
+    return (two,) if two else ()
+
+
+def _plan(four, twos, **extra):
+    """The stored form: `two` for a single choice, `twos` for a group of equal choices."""
+    return dict(four=four, **(dict(two=twos[0]) if len(twos) == 1 else dict(twos=list(twos))), **extra)
+
+
 def validate_set_plans(profile):
     plans = profile.get('discSetPlans', [])
     if not isinstance(plans, list):
         raise ValueError('套装方案应为列表')
     pairs = set()
     for plan in plans:
-        if (not isinstance(plan, dict) or any(not isinstance(plan.get(k), str) or not plan[k].strip()
-                                              for k in ('four', 'two'))
+        if not isinstance(plan, dict):
+            raise ValueError('请为每个方案选择四件套和两件套')
+        four, twos = plan.get('four'), plan['twos'] if 'twos' in plan else [plan.get('two')]
+        if (not isinstance(four, str) or not four.strip() or ('twos' in plan and 'two' in plan)
+                or not isinstance(twos, list) or not twos
+                or any(not isinstance(two, str) or not two.strip() for two in twos)
                 or type(plan.get('reserve', False)) is not bool):
             raise ValueError('请为每个方案选择四件套和两件套')
-        pair = plan['four'], plan['two']
-        if pair[0] == pair[1] or pair in pairs:
+        if four in twos or len(set(twos)) != len(twos) or any((four, two) in pairs for two in twos):
             raise ValueError('四件套和两件套须不同，套装组合也不能重复')
-        pairs.add(pair)
+        pairs.update((four, two) for two in twos)
     engines = profile.get('teamWEngines', [])
     if (not isinstance(engines, list)
             or any(not isinstance(value, str) or not value.strip() for value in engines)
@@ -28,9 +47,10 @@ def validate_set_plans(profile):
 
 
 def _reserve_suits(plans, names, reverse):
-    return {equipment_key(plan[key], names, reverse)
+    # A reserved row keeps every two-piece choice of its group in stock.
+    return {equipment_key(key, names, reverse)
             for index, plan in enumerate(plans)
-            if index == 0 or plan.get('reserve') for key in ('four', 'two')}
+            if index == 0 or plan.get('reserve') for key in (plan['four'], *plan_twos(plan))}
 
 
 def recommended_suits(item, fields, overrides, names):
@@ -75,13 +95,15 @@ def recommended_plans(item, fields, overrides, names):
 
 
 def recommended_plan(item, fields, overrides, names):
-    """Return the manual primary plan or one unambiguous subscription default.
+    """Return the manual primary plan or the subscription default.
 
     Prydwen's numbered columns rank the four- and two-piece sets independently.
-    Prefer the best ranked legal four-piece set, then its best ranked legal
-    two-piece partner. Tied cells never acquire an invented order: if more than
-    one pair wins, there is no default. An old snapshot without source cells can
-    still supply a default when its effective values identify exactly one pair.
+    Take the best ranked four-piece group that has a legal partner, then each
+    four's best ranked legal two-piece group. Equally ranked two-piece sets stay
+    one grouped choice (`twos`). Equally ranked four-piece sets are resolved by
+    the number of builds offering them, their best partner rank, the number of
+    guides recommending them, then the canonical key. A snapshot without source
+    cells treats each set's effective values as one tied group.
     """
     reverse = equipment_keys(names)
 
@@ -91,57 +113,57 @@ def recommended_plan(item, fields, overrides, names):
     plans = item.get('discSetPlans') or ()
     if plans:
         primary = plans[0]
-        four, two = (canonical(primary.get(key, '')) for key in ('four', 'two'))
-        if not four or not two or four == two:
+        four = canonical(primary.get('four', ''))
+        twos = list(dict.fromkeys(canonical(two) for two in plan_twos(primary)))
+        if not four or not twos or '' in twos or four in twos:
             return None
-        return dict(four=four, two=two, reserve=True)
+        return _plan(four, twos, reserve=True)
+
+    def selected(field):
+        values = {canonical(value) for value in effective(fields.get(field), overrides.get(field)) or ()
+                  if value != UNKNOWN}
+        values.discard('')
+        return values
 
     def ranked_choices(actor, group):
         field = f'build/{actor}/{group}'
-        selected = {canonical(value) for value in effective(fields.get(field), overrides.get(field)) or ()
-                    if value != UNKNOWN}
-        selected.discard('')
+        chosen = selected(field)
         ranks = fields.get(field + '/ranks')
-        if ranks is None:
-            return [selected] if selected else ()
         choices = []
-        for values in ranks:
-            tied = []
-            for value in values:
-                if value == UNKNOWN:
-                    continue
-                key = canonical(value)
-                if key in selected and key not in tied:
-                    tied.append(key)
+        for values in ranks or ():
+            tied = sorted({key for value in values if value != UNKNOWN and (key := canonical(value)) in chosen})
             if tied:
                 choices.append(tied)
-        # Local additions have no source rank. A sole effective value is still
-        # unambiguous; otherwise ranked source values remain the only defaults.
-        if not choices and len(selected) == 1:
-            choices = [[next(iter(selected))]]
+        # Local additions have no source rank; then the effective values are one tie.
+        if not choices and chosen:
+            choices = [sorted(chosen)]
         return choices
 
-    winner = None
+    offers = {}
     for actor in item.get('builds', ()):
-        fours = ranked_choices(actor, 'sets4')
         twos = ranked_choices(actor, 'sets2')
-        if not fours or not twos:
-            continue
-        chosen = None
-        for four_group in fours:
-            for two_group in twos:
-                pairs = [(four, two) for four in four_group for two in two_group if four != two]
-                if not pairs:
+        for four_group in ranked_choices(actor, 'sets4'):
+            found = False
+            for four in four_group:
+                rank, partners = next(((rank, [two for two in group if two != four])
+                                       for rank, group in enumerate(twos) if group != [four]), (None, ()))
+                if rank is None:
                     continue
-                if len(pairs) > 1 or (winner and winner != pairs[0]):
-                    return None
-                chosen = pairs[0]
+                found = True
+                builds, best, group = offers.get(four, (0, rank, []))
+                if rank < best:
+                    best, group = rank, []
+                if rank == best:
+                    group = group + [two for two in partners if two not in group]
+                offers[four] = builds + 1, best, group
+            if found:
                 break
-            if chosen:
-                break
-        if chosen:
-            winner = chosen
-    return dict(four=winner[0], two=winner[1], reserve=True) if winner else None
+    if not offers:
+        return None
+    guides = [selected(f'guide/{actor}/sets4') for actor in item.get('guides', ())]
+    four = min(offers, key=lambda key: (-offers[key][0], offers[key][1],
+                                        -sum(key in values for values in guides), key))
+    return _plan(four, sorted(offers[four][2]), reserve=True)
 
 
 def _catalog_actors(catalog, wiki):
@@ -266,13 +288,19 @@ def team_plan_inputs(profiles, reserve_profiles, catalog, fields, overrides, nam
 
 
 def optimizer_requests(profile):
+    """Yield (plan index, priority, request) per searched 4+2 pair.
+
+    Every two-piece choice of a grouped plan is a separate search at its plan's index and priority.
+    """
     request = profile['request']
     plans = profile.get('discSetPlans')
     if not plans:
-        yield 0, request
+        yield 0, 0, request
         return
     names = profile.get('discSetNames', {})
     for index, plan in enumerate(plans):
-        four, two = (names.get(plan[key], plan[key]) for key in ('four', 'two'))
-        yield int(index != 0), dict(request, setPattern='4+2', required4Set=four, required2Set=two,
-                                   required2Sets=[], required2SetPriorities={})
+        four = names.get(plan['four'], plan['four'])
+        for two in plan_twos(plan) or ('',):
+            yield index, int(index != 0), dict(request, setPattern='4+2', required4Set=four,
+                                               required2Set=names.get(two, two),
+                                               required2Sets=[], required2SetPriorities={})

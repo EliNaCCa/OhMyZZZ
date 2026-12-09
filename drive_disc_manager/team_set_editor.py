@@ -1,25 +1,118 @@
 """Edit one profile's set plans, preferred main stats and saved W-Engine preferences."""
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit,
-                               QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout, QWidget)
-from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, ScrollArea, StrongBodyLabel
+from functools import lru_cache
 
-from .set_rule_editor import SetRuleEditor
+from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+                               QLineEdit, QListView, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout, QWidget)
+from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, StrongBodyLabel
+
 from .store import equipment_key, equipment_keys
-from .suit_effects import plan_tooltip, selected_effects, suit_tooltip
+from .suit_effects import plan_tooltip, selected_effects, suit_icon, suit_tooltip
+from .team_sets import plan_twos
 
 
-class SuitChoiceEditor(SetRuleEditor):
-    """The subscription set picker, restricted to one checked suit."""
+@lru_cache(maxsize=None)
+def _suit_icon(key):
+    path = suit_icon(key)
+    return QIcon(str(path)) if path else QIcon()
 
-    def __init__(self, parent, title, names, recommended, selected):
-        super().__init__(parent, title, 'only', names, recommended, selected)
-        self.layout().itemAt(0).widget().setText('勾选一个套装。已选套装与规则推荐排在前面。悬停查看两件套和四件套效果。')
-        for index in range(self.sets.count()):
-            item = self.sets.item(index)
-            key = item.data(Qt.ItemDataRole.UserRole)
-            item.setToolTip(suit_tooltip(key, names.get(key, key)))
-        self.sets.itemChanged.connect(self.keep_one)
+
+@lru_cache(maxsize=None)
+def _plan_icon(four, two):
+    paths = suit_icon(four), suit_icon(two)
+    if not any(paths):
+        return QIcon()
+    image = QPixmap(88, 44)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    for index, path in enumerate(paths):
+        if path is None:
+            continue
+        source = QPixmap(str(path))
+        if source.isNull():
+            continue
+        scaled = source.scaled(QSize(40, 40), Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+        painter.drawPixmap(index * 44 + (40 - scaled.width()) // 2, (44 - scaled.height()) // 2, scaled)
+    painter.end()
+    return QIcon(image)
+
+
+def _grid(list_widget, grid_size, icon_size):
+    """Use one compact, wrapping icon grid; the list itself is the only scroll surface."""
+    list_widget.setViewMode(QListView.ViewMode.IconMode)
+    list_widget.setMovement(QListView.Movement.Static)
+    list_widget.setResizeMode(QListView.ResizeMode.Adjust)
+    list_widget.setWrapping(True)
+    list_widget.setWordWrap(True)
+    list_widget.setUniformItemSizes(True)
+    list_widget.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+    list_widget.setGridSize(grid_size)
+    list_widget.setIconSize(icon_size)
+    list_widget.setSpacing(4)
+
+
+def _with_twos(plan, twos):
+    """Keep the saved shape compact: legacy `two` for zero/one, `twos` for alternatives."""
+    result = dict(plan)
+    result.pop('two', None)
+    result.pop('twos', None)
+    twos = list(dict.fromkeys(two for two in twos if two))
+    if len(twos) <= 1:
+        result['two'] = twos[0] if twos else ''
+    else:
+        result['twos'] = twos
+    return result
+
+
+def _merge_plans(plan, other):
+    merged = _with_twos(plan, [*plan_twos(plan), *plan_twos(other)])
+    merged['reserve'] = bool(plan.get('reserve', False) or other.get('reserve', False))
+    return merged
+
+
+class SuitChoiceEditor(QDialog):
+    """A compact suit grid; the two-piece variant accepts several alternatives."""
+
+    def __init__(self, parent, title, names, recommended, selected, *, multi=False, excluded=()):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(620, 540)
+        self.multi = multi
+        box = QVBoxLayout(self)
+        text = ('可为同一四件套勾选多个两件套，每个选项都会成为备选组合。' if multi
+                else '勾选一个套装。')
+        note = BodyLabel(text + '已选套装与订阅推荐排在前面，悬停可查看官方两件套和四件套效果。')
+        note.setWordWrap(True)
+        box.addWidget(note)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('搜索套装中文名、订阅名称或效果')
+        self.search.setClearButtonEnabled(True)
+        box.addWidget(self.search)
+        self.sets = QListWidget()
+        self.sets.setAccessibleName(title)
+        _grid(self.sets, QSize(138, 96), QSize(42, 42))
+        box.addWidget(self.sets)
+        selected = set(selected)
+        recommended = set(recommended)
+        keys = (set(names) | recommended | selected) - set(excluded)
+        for key in sorted(keys, key=lambda key: (key not in selected, key not in recommended,
+                                                names.get(key, key), key)):
+            label = names.get(key, key)
+            item = QListWidgetItem(_suit_icon(key), label + ('\n订阅推荐' if key in recommended else ''))
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setToolTip(suit_tooltip(key, label))
+            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+            item.setCheckState(Qt.CheckState.Checked if key in selected else Qt.CheckState.Unchecked)
+            self.sets.addItem(item)
+        self.search.textChanged.connect(self.filter)
+        if not multi:
+            self.sets.itemChanged.connect(self.keep_one)
+        actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        actions.accepted.connect(self.accept)
+        actions.rejected.connect(self.reject)
+        box.addWidget(actions)
 
     def keep_one(self, changed):
         if changed.checkState() != Qt.CheckState.Checked:
@@ -33,9 +126,21 @@ class SuitChoiceEditor(SetRuleEditor):
         finally:
             self.sets.blockSignals(False)
 
+    def filter(self, query):
+        terms = query.casefold().split()
+        for index in range(self.sets.count()):
+            item = self.sets.item(index)
+            text = (item.text() + ' ' + item.toolTip()).casefold()
+            item.setHidden(not all(term in text for term in terms))
+
+    def values(self):
+        return [self.sets.item(index).data(Qt.ItemDataRole.UserRole) for index in range(self.sets.count())
+                if self.sets.item(index).checkState() == Qt.CheckState.Checked]
+
     def accept(self):
-        if len(self.values()) != 1:
-            QMessageBox.warning(self, self.windowTitle(), '请勾选一个套装。')
+        if (self.multi and not self.values()) or (not self.multi and len(self.values()) != 1):
+            QMessageBox.warning(self, self.windowTitle(),
+                                '请至少勾选一个两件套。' if self.multi else '请勾选一个套装。')
             return
         super().accept()
 
@@ -46,33 +151,39 @@ class SuitPlanChoiceEditor(QDialog):
     def __init__(self, parent, title, names, recommended, selected):
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.resize(560, 500)
+        self.resize(700, 560)
         box = QVBoxLayout(self)
-        note = BodyLabel('直接勾选完整的 4+2 组合。订阅的四件套与两件套推荐在这里组成可选项，不代表订阅为这些组合逐一排名。')
+        note = BodyLabel('直接勾选完整的 4+2 组合。同一四件套的多个两件套会在保存时归为一组；'
+                         '订阅的四件套与两件套推荐在这里组成可选项，不代表订阅为这些组合逐一排名。')
         note.setWordWrap(True)
         box.addWidget(note)
         self.search = QLineEdit()
-        self.search.setPlaceholderText('搜索套装中文名或订阅名称')
+        self.search.setPlaceholderText('搜索套装中文名、订阅名称或效果')
         self.search.setClearButtonEnabled(True)
         box.addWidget(self.search)
         self.plans = QListWidget()
+        self.plans.setAccessibleName(title)
+        _grid(self.plans, QSize(220, 112), QSize(88, 44))
         box.addWidget(self.plans)
         self.pairs = []
-        selected_pairs = {(plan.get('four'), plan.get('two')) for plan in selected}
-        recommended_pairs = {(plan.get('four'), plan.get('two')) for plan in recommended}
+        selected_pairs = {(plan.get('four'), two) for plan in selected for two in plan_twos(plan)}
+        recommended_pairs = {(plan.get('four'), two) for plan in recommended for two in plan_twos(plan)}
         for plan in [*selected, *recommended]:
-            pair = plan.get('four', ''), plan.get('two', '')
-            if not all(pair) or pair[0] == pair[1] or pair in self.pairs:
-                continue
-            self.pairs.append(pair)
-            label = f'{names.get(pair[0], pair[0])} ＋ {names.get(pair[1], pair[1])}'
-            if pair in recommended_pairs:
-                label += '（订阅套装推荐）'
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, len(self.pairs) - 1)
-            item.setToolTip(plan_tooltip(pair[0], pair[1], names))
-            item.setCheckState(Qt.CheckState.Checked if pair in selected_pairs else Qt.CheckState.Unchecked)
-            self.plans.addItem(item)
+            four = plan.get('four', '')
+            for two in plan_twos(plan):
+                pair = four, two
+                if not all(pair) or pair[0] == pair[1] or pair in self.pairs:
+                    continue
+                self.pairs.append(pair)
+                label = f'{names.get(four, four)}\n＋ {names.get(two, two)}'
+                if pair in recommended_pairs:
+                    label += '\n订阅套装推荐'
+                item = QListWidgetItem(_plan_icon(four, two), label)
+                item.setData(Qt.ItemDataRole.UserRole, len(self.pairs) - 1)
+                item.setToolTip(plan_tooltip(four, two, names))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+                item.setCheckState(Qt.CheckState.Checked if pair in selected_pairs else Qt.CheckState.Unchecked)
+                self.plans.addItem(item)
         self.search.textChanged.connect(self.filter)
         actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         actions.accepted.connect(self.accept)
@@ -148,7 +259,7 @@ class TeamSetRow(QWidget):
         self.editor = editor
         self.primary = primary
         self.four = plan.get('four', '')
-        self.two = plan.get('two', '')
+        self.twos = list(dict.fromkeys(plan_twos(plan)))
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(2)
@@ -156,12 +267,11 @@ class TeamSetRow(QWidget):
         box.addLayout(controls)
         self.title = StrongBodyLabel()
         controls.addWidget(self.title)
-        self.four_button = PushButton()
-        self.two_button = PushButton()
-        self.four_button.clicked.connect(lambda: self.choose('four'))
-        self.two_button.clicked.connect(lambda: self.choose('two'))
-        controls.addWidget(self.four_button, 1)
-        controls.addWidget(self.two_button, 1)
+        controls.addStretch(1)
+        self.effect_toggle = PushButton('显示套装效果')
+        self.effect_toggle.setCheckable(True)
+        self.effect_toggle.toggled.connect(self.toggle_effects)
+        controls.addWidget(self.effect_toggle)
         self.reserve = CheckBox('专门留盘')
         self.reserve.setChecked(primary or bool(plan.get('reserve', False)))
         self.reserve.setDisabled(primary)
@@ -170,6 +280,17 @@ class TeamSetRow(QWidget):
         self.remove_button.clicked.connect(lambda: editor.remove_alternative(self))
         self.remove_button.setVisible(not primary)
         controls.addWidget(self.remove_button)
+        choices = QHBoxLayout()
+        choices.setSpacing(4)
+        box.addLayout(choices)
+        self.four_button = PushButton()
+        self.two_button = PushButton()
+        self.four_button.setIconSize(QSize(24, 24))
+        self.two_button.setIconSize(QSize(24, 24))
+        self.four_button.clicked.connect(lambda: self.choose('four'))
+        self.two_button.clicked.connect(lambda: self.choose('two'))
+        choices.addWidget(self.four_button, 1)
+        choices.addWidget(self.two_button, 1)
         self.effects = BodyLabel()
         self.effects.setTextFormat(Qt.TextFormat.PlainText)
         self.effects.setWordWrap(True)
@@ -180,29 +301,48 @@ class TeamSetRow(QWidget):
     def show_plan(self):
         names = self.editor.names
         four = names.get(self.four, self.four) if self.four else '沿用原配置 / 请选择'
-        two = names.get(self.two, self.two) if self.two else '沿用原配置 / 请选择'
+        two_names = [names.get(two, two) for two in self.twos]
+        two = two_names[0] if len(two_names) == 1 else (f'{two_names[0]} 等 {len(two_names)} 套' if two_names
+                                                        else '沿用原配置 / 请选择')
         self.four_button.setText('四件套 · ' + four)
         self.two_button.setText('两件套 · ' + two)
+        self.four_button.setIcon(_suit_icon(self.four))
+        self.two_button.setIcon(_suit_icon(self.twos[0] if self.twos else ''))
         self.four_button.setToolTip(suit_tooltip(self.four, four) if self.four else four)
-        self.two_button.setToolTip(suit_tooltip(self.two, two) if self.two else two)
-        effects = selected_effects(self.four, self.two, names)
+        self.two_button.setToolTip('\n\n'.join(suit_tooltip(key, names.get(key, key)) for key in self.twos) or two)
+        effect_groups = [selected_effects(self.four, two, names) for two in self.twos]
+        if len(effect_groups) > 1:
+            effect_groups = [f'组合 {index} · {names.get(two, two)}\n{effects}'
+                             for index, (two, effects) in enumerate(zip(self.twos, effect_groups), 1)]
+        effects = '\n\n'.join(effect_groups)
         self.effects.setText(effects)
-        self.effects.setVisible(bool(effects))
-        self.effects.setToolTip(plan_tooltip(self.four, self.two, names))
+        self.effects.setVisible(self.effect_toggle.isChecked() and bool(effects))
+        self.effects.setToolTip('\n\n'.join(plan_tooltip(self.four, two, names) for two in self.twos))
         self.effects.setAccessibleDescription(effects)
+        self.effect_toggle.setVisible(bool(effects))
+
+    def toggle_effects(self, visible):
+        self.effect_toggle.setText('收起套装效果' if visible else '显示套装效果')
+        self.effects.setVisible(visible and bool(self.effects.text()))
 
     def choose(self, kind):
-        current = getattr(self, kind)
-        title = ('主方案' if self.primary else self.title.text()) + (' · 四件套' if kind == 'four' else ' · 两件套')
-        dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended[kind],
-                                  [current] if current else [])
+        title = ('主方案' if self.primary else self.title.text()) + (' · 四件套' if kind == 'four' else ' · 两件套（可多选）')
+        if kind == 'four':
+            dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended['four'],
+                                      [self.four] if self.four else [], excluded=self.twos)
+        else:
+            dialog = SuitChoiceEditor(self, title, self.editor.names, self.editor.recommended['two'], self.twos,
+                                      multi=True, excluded=[self.four] if self.four else ())
         if not dialog.exec():
             return
-        setattr(self, kind, dialog.values()[0])
+        if kind == 'four':
+            self.four = dialog.values()[0]
+        else:
+            self.twos = dialog.values()
         self.show_plan()
 
     def value(self):
-        return dict(four=self.four, two=self.two, reserve=True if self.primary else self.reserve.isChecked())
+        return _with_twos(dict(four=self.four, reserve=True if self.primary else self.reserve.isChecked()), self.twos)
 
 
 class TeamSetEditor(QWidget):
@@ -212,9 +352,12 @@ class TeamSetEditor(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         box = QVBoxLayout(self)
+        box.setSpacing(6)
         self.heading = StrongBodyLabel()
+        self.heading.setWordWrap(True)
         box.addWidget(self.heading)
-        note = BodyLabel('主方案始终专门留盘；备选默认只借用现有盘，勾选「专门留盘」后也计入备盘与试强化。')
+        note = BodyLabel('主方案始终专门留盘；同一四件套可勾选多个两件套备选。备选默认只借用现有盘，'
+                         '勾选「专门留盘」后也计入备盘与试强化。')
         note.setWordWrap(True)
         box.addWidget(note)
         main_note = BodyLabel('同一套装方案优先匹配更多盘位的主属性。缺盘时可选其他主属性，配装目标的限制始终生效。')
@@ -236,16 +379,14 @@ class TeamSetEditor(QWidget):
         self.engine_button.setAccessibleName('账号代理人音擎偏好')
         self.engine_button.clicked.connect(self.choose_engines)
         box.addWidget(self.engine_button, 0, Qt.AlignmentFlag.AlignLeft)
-        self.scroll = ScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(ScrollArea.Shape.NoFrame)
         content = QWidget()
         self.rows_layout = QVBoxLayout(content)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(8)
         self.rows_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.scroll.setWidget(content)
-        box.addWidget(self.scroll, 1)
+        box.addWidget(content, 1)
         plan_actions = QHBoxLayout()
-        self.choose_plans_button = PushButton('勾选完整 4+2 组合')
+        self.choose_plans_button = PushButton('批量勾选 4+2 组合')
         self.choose_plans_button.clicked.connect(self.choose_plans)
         self.add_button = PushButton('添加备选组合')
         self.add_button.clicked.connect(lambda: self.add_alternative())
@@ -323,7 +464,19 @@ class TeamSetEditor(QWidget):
             combo.setAccessibleDescription(restriction)
             combo.setCurrentIndex(combo.findData(preferences.get(slot, '')))
         plans = item.get('discSetPlans') or []
+        grouped = []
+        positions = {}
+        for plan in plans:
+            four_key = plan.get('four', '')
+            if four_key in positions:
+                index = positions[four_key]
+                grouped[index] = _merge_plans(grouped[index], plan)
+            else:
+                positions[four_key] = len(grouped)
+                grouped.append(_with_twos(plan, plan_twos(plan)))
         primary, plan_source = primary_set_plan(item, fields, overrides, names)
+        if plan_source == 'lineup' and grouped:
+            primary = _with_twos(primary or grouped[0], plan_twos(grouped[0]))
         if plan_source == 'subscription':
             self.heading.setText(self.heading.text() + ' · 订阅推荐')
         self.primary = TeamSetRow(self, primary or {}, primary=True)
@@ -331,7 +484,7 @@ class TeamSetEditor(QWidget):
         self.primary.title.setText('主方案')
         self.rows_layout.addWidget(self.primary)
         if plan_source == 'lineup':
-            for plan in plans[1:]:
+            for plan in grouped[1:]:
                 self.add_alternative(plan)
         self.renumber()
 
@@ -361,16 +514,25 @@ class TeamSetEditor(QWidget):
         if not dialog.exec():
             return
         selected = dialog.values()
-        primary_pair = (self.primary.four, self.primary.two) if self.primary is not None else None
-        if primary_pair in selected:
-            selected.remove(primary_pair)
-            selected.insert(0, primary_pair)
-        saved = {(row.four, row.two): row.value() for row in rows}
+        groups = {}
+        for four, two in selected:
+            groups.setdefault(four, [])
+            if two not in groups[four]:
+                groups[four].append(two)
+        primary_four = self.primary.four if self.primary is not None else None
+        order = list(groups)
+        if primary_four in groups:
+            order.remove(primary_four)
+            order.insert(0, primary_four)
+        saved = {}
+        for row in rows:
+            plan = row.value()
+            saved[row.four] = _merge_plans(saved[row.four], plan) if row.four in saved else plan
         inherited = self.inherited_plan
         self.clear()
         self.inherited_plan = inherited
-        for index, pair in enumerate(selected):
-            plan = saved.get(pair, dict(four=pair[0], two=pair[1], reserve=index == 0))
+        for index, four in enumerate(order):
+            plan = _with_twos(dict(saved.get(four, {}), four=four), groups[four])
             if index == 0:
                 self.primary = TeamSetRow(self, plan, primary=True)
                 self.primary.title.setText('主方案')
@@ -397,12 +559,14 @@ class TeamSetEditor(QWidget):
     def renumber(self):
         if self.primary is not None:
             self.primary.four_button.setAccessibleName('主方案 四件套')
-            self.primary.two_button.setAccessibleName('主方案 两件套')
+            self.primary.two_button.setAccessibleName('主方案 两件套（可多选）')
+            self.primary.effect_toggle.setAccessibleName('主方案 显示或收起套装效果')
         for index, row in enumerate(self.alternatives, 1):
             row.title.setText(f'备选 {index}')
             row.four_button.setAccessibleName(f'备选 {index} 四件套')
-            row.two_button.setAccessibleName(f'备选 {index} 两件套')
+            row.two_button.setAccessibleName(f'备选 {index} 两件套（可多选）')
             row.reserve.setAccessibleName(f'备选 {index} 专门留盘')
+            row.effect_toggle.setAccessibleName(f'备选 {index} 显示或收起套装效果')
 
     def restore_target(self):
         self.inherit = True

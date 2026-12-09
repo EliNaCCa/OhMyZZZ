@@ -14,7 +14,7 @@ from drive_disc_manager.optimizer import loopback_json, saved_targets, candidate
 from drive_disc_manager.planner import plan
 from drive_disc_manager.service import preview
 from drive_disc_manager.subscriptions import build_fields, with_set_rankings
-from drive_disc_manager.team_sets import recommended_plan
+from drive_disc_manager.team_sets import optimizer_requests, recommended_plan, validate_set_plans
 from drive_disc_manager.store import defaults, save
 from drive_disc_manager.allocation import assign_group
 
@@ -32,8 +32,16 @@ def smoke_subscription_plans():
     # equal-set pair; never treat equal column numbers as an upstream pairing.
     conflict = build_fields(header + 'Ellen Joe,,,,,Puffer Electro,Polar Metal,Puffer Electro,Swing Jazz\n')
     assert recommended_plan(item, conflict, {}, names) == dict(four='PufferElectro', two='SwingJazz', reserve=True)
+    # Tied four-piece cells fall to guide support, then the canonical key; tied
+    # two-piece cells stay one group searched at the same priority.
     tied = build_fields(header + 'Ellen Joe,,,,,"Polar Metal,Woodpecker Electro",,Puffer Electro,\n')
-    assert recommended_plan(item, tied, {}, names) is None
+    assert recommended_plan(item, tied, {}, names) == dict(four='PolarMetal', two='PufferElectro', reserve=True)
+    guided = dict(tied, **{'guide/Guide/sets4':['Woodpecker Electro']})
+    assert recommended_plan(dict(item, guides=['Guide']), guided, {}, names) == dict(
+        four='WoodpeckerElectro', two='PufferElectro', reserve=True)
+    grouped = build_fields(header + 'Ellen Joe,,,,,Polar Metal,,"Swing Jazz,Puffer Electro",Woodpecker Electro\n')
+    assert recommended_plan(item, grouped, {}, names) == dict(
+        four='PolarMetal', twos=['PufferElectro', 'SwingJazz'], reserve=True)
     override = {'build/Ellen Joe/sets4':dict(mode='only', values=['Woodpecker Electro'])}
     assert recommended_plan(item, fields, override, names) == dict(
         four='WoodpeckerElectro', two='PufferElectro', reserve=True)
@@ -41,7 +49,22 @@ def smoke_subscription_plans():
     assert recommended_plan(manual, fields, {}, names) == dict(four='SwingJazz', two='PolarMetal', reserve=True)
     legacy = {'build/Ellen Joe/sets4':['PolarMetal', 'WoodpeckerElectro'],
               'build/Ellen Joe/sets2':['PufferElectro', 'SwingJazz']}
-    assert recommended_plan(item, legacy, {}, names) is None
+    assert recommended_plan(item, legacy, {}, names) == dict(
+        four='PolarMetal', twos=['PufferElectro', 'SwingJazz'], reserve=True)
+    plans = [dict(four='PolarMetal', twos=['PufferElectro', 'SwingJazz']), dict(four='SwingJazz', two='PolarMetal')]
+    validate_set_plans(dict(discSetPlans=plans))
+    for bad in ([dict(four='PolarMetal', twos=['PolarMetal', 'SwingJazz'])],
+                [dict(four='PolarMetal', twos=['SwingJazz'], two='SwingJazz')],
+                [plans[0], dict(four='PolarMetal', two='SwingJazz')]):
+        try:
+            validate_set_plans(dict(discSetPlans=bad))
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    searched = [(index, priority, args['required4Set'], args['required2Set'])
+                for index, priority, args in optimizer_requests(dict(request={}, discSetPlans=plans))]
+    assert searched == [(0, 0, 'PolarMetal', 'PufferElectro'), (0, 0, 'PolarMetal', 'SwingJazz'),
+                        (1, 1, 'SwingJazz', 'PolarMetal')]
     source_cells = {
         'build/Ellen Joe/sets4':{'Prydwen Builds':{'cells':[['F2','4pc_0','Polar Metal'],
                                                            ['G2','4pc_1','Woodpecker Electro']]}},

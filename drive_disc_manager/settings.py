@@ -178,9 +178,14 @@ class ManagerInterface(BaseInterface):
         self.squad_editor.saved.connect(lambda: self.invoke(self.save_squad))
         self.squad_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
         from .team_set_editor import TeamSetEditor
-        self.team_set_editor = TeamSetEditor(); self.team_views.addWidget(self.team_set_editor)
+        self.team_set_editor = TeamSetEditor()
+        self.team_set_panel = ScrollArea()
+        self.team_set_panel.setWidgetResizable(True)
+        self.team_set_panel.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.team_set_panel.setWidget(self.team_set_editor)
+        self.team_set_panel.hide()
         self.team_set_editor.saved.connect(lambda: self.invoke(self.save_team_sets))
-        self.team_set_editor.canceled.connect(lambda: self.team_views.setCurrentIndex(0))
+        self.team_set_editor.canceled.connect(lambda: self.team_library.close_equipment())
         from .team_board import TeamBoard
         self.team_draft = None
         self.team_row = -1
@@ -751,6 +756,8 @@ class ManagerInterface(BaseInterface):
     def reload(self):
         self.team_views.setCurrentIndex(0)
         self.close_team_draft()
+        self.team_library.close_equipment()
+        self.team_render_inputs = None
         self.read_agents_button.setEnabled(self.root not in self.showcase_jobs)
         self.read_mys_button.setEnabled(self.root not in self.mys_roster_jobs)
         if self.editor_account is not None:
@@ -1018,16 +1025,21 @@ class ManagerInterface(BaseInterface):
 
     def render_team_cards(self, selected, *, keep_picker=False):
         from . import game_data
-        from .native_team import profile_agent, team_slots
+        from .native_team import apply_native_team, profile_agent, team_slots
         from .roster import agent_id
         from .mys_roster import cached_roster
         from .team_core import agent_traits, lineup_status
         from .subscriptions import with_set_rankings
-        from .team_sets import _catalog_actors, primary_set_plan
+        from .team_sets import _catalog_actors, plan_twos, primary_set_plan
         from .suit_effects import selected_effects, suit_icon
 
-        portrait = self.team_portraits()
-        traits = agent_traits(cached_roster(self.root))
+        if self.team_render_inputs is None:
+            self.team_render_inputs = (
+                self.team_portraits(), agent_traits(cached_roster(self.root)),
+                with_set_rankings(self.rules.get('fields', {}), self.rules.get('sourceCells', {})),
+                _catalog_actors(self.agents, read(wiki_path(), {})),
+            )
+        portrait, traits, fields, actors = self.team_render_inputs
 
         def card(title, agents, candidates, linked=False):
             slots = [[(name, portrait(name)) for name in dict.fromkeys([active, *choices]) if name]
@@ -1043,22 +1055,10 @@ class ManagerInterface(BaseInterface):
                         status_tip='\n'.join(tip))
             return view
 
-        if self.team_draft is not None:
-            draft = self.team_draft
-            values = draft['values']
-            view = card(self.team_draft_name.text().strip() or values['name'],
-                        [member['agent'] for member in values['members']], values['candidates'],
-                        values.get('linked', False))
-            view['draft'] = True
-            if keep_picker:
-                self.team_library.update_card(draft['row'], view)
-                return
         cards = []
         profiles = self.cfg['profiles']
         names = self.set_names
-        fields = with_set_rankings(self.rules.get('fields', {}), self.rules.get('sourceCells', {}))
         overrides = self.cfg['overrides']
-        actors = _catalog_actors(self.agents, read(wiki_path(), {})) if profiles else {}
 
         def equipment(profile):
             actor = actors.get(agent_id(profile_agent(profile))) or actors.get(agent_id(profile.get('agentKey') or '')) or {}
@@ -1066,11 +1066,39 @@ class ManagerInterface(BaseInterface):
             plan, source = primary_set_plan(item, fields, overrides, names)
             if not plan:
                 return (), '尚未选定主选套装'
-            four, two = plan['four'], plan['two']
+            four = plan['four']
+            twos = plan_twos(plan)
+            two = twos[0] if twos else ''
             icons = [(count, names.get(key, key), suit_icon(key))
                      for count, key in ((4, four), (2, two)) if key]
+            if len(twos) > 1:
+                count, name, image = icons[-1]
+                icons[-1] = count, f'{name} +{len(twos) - 1}', image
             origins = {'lineup': '阵容主方案', 'target': '配装目标', 'subscription': '订阅默认'}
-            return icons, f'{origins[source]}\n{selected_effects(four, two, names)}'.strip()
+            effects = selected_effects(four, two, names)
+            if len(twos) > 1:
+                effects += '\n同优先级两件套：' + '、'.join(names.get(key, key) for key in twos)
+            return icons, f'{origins[source]}\n{effects}'.strip()
+        if self.team_draft is not None:
+            draft = self.team_draft
+            values = self.team_draft_values()
+            agents = [member['agent'] for member in values['members']]
+            view = card(values['name'], agents, values['candidates'], values.get('linked', False))
+            view['draft'] = True
+            if all(agents) and len(set(agents)) == 3:
+                try:
+                    predicted, _, lead_name = apply_native_team(profiles, draft['indices'], values,
+                        canonical=draft['canonical'], history=self.cfg.get('teamLineupHistory'))
+                except ValueError:
+                    pass  # The picker can contain an invalid lineup until the next edit.
+                else:
+                    lead = next(p for p in predicted if p['name'] == lead_name)
+                    lineup = sorted((p for p in predicted if p.get('nativeTeamId') == lead['nativeTeamId']
+                                     and p.get('simultaneous') == lead['simultaneous']), key=lambda p: p['nativeSlot'])
+                    view['equipment'] = [equipment(p) for p in lineup]
+            if keep_picker:
+                self.team_library.update_card(draft['row'], view)
+                return
         for members in self.team_members:
             lineup, candidates = team_slots([profiles[i] for i in members], lambda name: game_data.agent_name_of(agent_id(name)) or name)
             lead = lineup[0]
@@ -1308,9 +1336,8 @@ class ManagerInterface(BaseInterface):
         self.swap_card_slot(len(self.team_members), slot)
 
     def edit_native_team(self):
-        self.edit_card_team(self.team_row)
-        if self.team_draft is not None:
-            self.team_draft['whole_edit'] = True
+        if self.team_row >= 0:
+            self.swap_card_slot(self.team_row, 0)
 
     def edit_card_team(self, row):
         from .native_team import profile_agent, team_slots
@@ -1349,12 +1376,15 @@ class ManagerInterface(BaseInterface):
                 if isinstance(party, (tuple, list)) and len(party) == 3 and all(isinstance(name, str) for name in party):
                     self.team_draft_preset.addItem(' / '.join(party), userData=party)
         self.team_draft_preset.setVisible(self.team_draft_preset.count() > 1)
-        self.team_draft_bar.show()
-        self.team_details_button.hide()
-        self.team_details.hide()
-        self.team_actions.hide()
-        self.team_sources.hide()
-        self.render_team_cards(row)
+        self.team_library.close_equipment()
+        self.team_draft_bar.hide()
+        if not indices:
+            self.team_draft_bar.show()
+            self.team_draft_save.hide()
+        if row < len(self.team_library.cards):
+            self.render_team_cards(row, keep_picker=True)
+        else:
+            self.render_team_cards(row)
 
     def fill_team_preset(self, index):
         if index <= 0 or self.team_draft is None:
@@ -1365,7 +1395,10 @@ class ManagerInterface(BaseInterface):
             name = draft['canonical'](name)
             values['members'][slot] = dict(agent=name, mindscape=draft['ranks'].get(name, 0))
             values['candidates'][slot] = [name]
-        self.render_team_cards(draft['row'])
+        picker = self.team_library.editing
+        self.render_team_cards(draft['row'], keep_picker=True)
+        if picker is not None:
+            self.swap_card_slot(*picker)
 
     def close_team_draft(self):
         self.team_draft = None
@@ -1384,7 +1417,7 @@ class ManagerInterface(BaseInterface):
     def confirm_card_picker(self):
         draft = self.team_draft
         names = [member['agent'] for member in draft['values']['members']]
-        if draft.get('whole_edit') or (not draft['indices'] and not all(names)):
+        if not draft['indices'] and not all(names):
             self.team_library.close_picker()
             return
         self.save_native_team()
@@ -1393,11 +1426,13 @@ class ManagerInterface(BaseInterface):
         self.close_team_draft()
         self.render_team_cards(self.team_row)
 
+    def team_draft_values(self):
+        return dict(self.team_draft['values'], name=self.team_draft_name.text(),
+                    simultaneous=self.team_draft_group.text())
+
     def save_native_team(self):
         draft = self.team_draft
-        values = dict(draft['values'], name=self.team_draft_name.text(),
-                      simultaneous=self.team_draft_group.text())
-        self.save_team_values(draft['token'], draft['indices'], draft['canonical'], values)
+        self.save_team_values(draft['token'], draft['indices'], draft['canonical'], self.team_draft_values())
 
     def swap_card_slot(self, row, slot):
         draft = self.card_draft(row)
@@ -1424,10 +1459,11 @@ class ManagerInterface(BaseInterface):
             self.team_library.picker.set_fielded({member['agent'] for member in values['members'] if member['agent']})
             return True
 
+        self.team_library.close_equipment()
         self.team_library.open_picker(row, slot, options, selected, active, apply,
                                       owned=draft['owned'], fielded=fielded, professions=professions)
-        self.team_library.picker.done_button.setText('返回队伍' if draft.get('whole_edit') else '确认')
-        self.team_library.picker.done_button.setToolTip('关闭选择面板' if draft.get('whole_edit') else '确认当前选择')
+        self.team_library.picker.done_button.setText('确认')
+        self.team_library.picker.done_button.setToolTip('确认当前选择')
 
     def card_draft(self, row):
         if self.equip_busy:
@@ -1440,6 +1476,8 @@ class ManagerInterface(BaseInterface):
 
     def rename_card_team(self, row):
         if self.card_draft(row):
+            self.team_draft_bar.show()
+            self.team_draft_save.show()
             self.team_draft_name.setFocus()
             self.team_draft_name.selectAll()
 
@@ -1448,7 +1486,10 @@ class ManagerInterface(BaseInterface):
         if draft:
             values = draft['values']
             values['linked'] = not values.get('linked', False)
-            self.render_team_cards(row)
+            if draft['indices']:
+                self.save_native_team()
+            else:
+                self.render_team_cards(row, keep_picker=True)
 
     def delete_card_team(self, row):
         from .native_team import archive_team_lineups, remove_team
@@ -1477,7 +1518,6 @@ class ManagerInterface(BaseInterface):
     def move_card_candidate(self, row, source, start, target, end):
         from .native_team import move_candidates
 
-        direct = self.team_draft is None
         draft = self.card_draft(row)
         if not draft:
             return
@@ -1489,10 +1529,10 @@ class ManagerInterface(BaseInterface):
         for i, slot in enumerate(slots[:3]):
             name = slot[0] if slot else ''
             values['members'][i] = dict(agent=name, mindscape=draft['ranks'].get(name, 0))
-        if direct and all(slots[:3]):
+        if all(slots[:3]):
             self.save_native_team()
         else:
-            self.render_team_cards(row)
+            self.render_team_cards(row, keep_picker=True)
 
     def save_team_values(self, token, indices, canonical, values):
         from .native_team import apply_native_team
@@ -1502,9 +1542,18 @@ class ManagerInterface(BaseInterface):
             token[2]['profiles'], indices, values, canonical=canonical,
             agent_key=lambda name: scanner_agent_key(wiki, name), history=token[2].get('teamLineupHistory'))
         field = token[2].get('fieldProfile', '')
-        self.finish_edit(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field))
-        self.team_views.setCurrentIndex(0)
+        self.save_team_config(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field), selected)
+
+    def save_team_config(self, token, updated, selected):
+        account, expected, _ = token
+        self.check_account(account)
+        save_config(account, updated, expected)
         self.close_team_draft()
+        self.team_library.close_equipment()
+        self.cfg = updated
+        self.config_hash = digest(updated)
+        self.preview_stale = True
+        self.equip_review = None
         self.refresh_teams(selected)
 
     def squad_text(self, profile):
@@ -1595,7 +1644,7 @@ class ManagerInterface(BaseInterface):
         self.team_set_editor.present(item, fields, token[2].get('overrides', {}), self.set_names,
                                      wiki=wiki, inventory=inventory, roster=cached_roster(self.root),
                                      engine_preferences=agent_engine_preferences(token[2], profile))
-        self.team_views.setCurrentWidget(self.team_set_editor)
+        self.team_library.open_equipment(self.team_set_panel, self.team_row)
 
     def save_team_sets(self):
         from .team_sets import validate_set_plans
@@ -1613,9 +1662,7 @@ class ManagerInterface(BaseInterface):
         profiles[index] = dict(profile, **changes)
         profiles[index].pop('teamWEngines', None)
         updated = save_agent_engine_preferences(cfg, profile, engines)
-        self.finish_edit(token, dict(updated, profiles=profiles))
-        self.refresh_teams(profile['name'])
-        self.team_views.setCurrentIndex(0)
+        self.save_team_config(token, dict(updated, profiles=profiles), profile['name'])
 
     @staticmethod
     def crit_summary(result):

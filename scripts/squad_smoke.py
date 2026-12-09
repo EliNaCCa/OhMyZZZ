@@ -162,8 +162,11 @@ def smoke(host, temp):
             picker.tiles[name].portrait.click()
         assert set(picker.result()[1]) == set(candidates)
         assert picker.isVisible()
-        if confirms or widget.team_draft.get('whole_edit'):
+        if confirms:
+            old_card = board.cards[0]
             picker.done_button.click()
+            if row < len(board.cards) and len(board.cards) == len(widget.team_members) and old_card is not None:
+                assert board.cards[0].title.text() == old_card.title.text()
         else:
             board.close_picker()
         assert board.editing is None and not picker.isVisible()
@@ -189,7 +192,7 @@ def smoke(host, temp):
     lead_name = native_lead['name']
     stun_name = next(p['name'] for p in created if p['request']['characterName'] == '队友乙')
     widget.select_library_team(row)
-    widget.edit_team_button.click()
+    widget.edit_card_team(row)
     pick(row, 0, '队友乙', ['配装角色', '队友乙'])
     pick(row, 1, '配装角色', ['队友甲', '配装角色'])
     pick(row, 2, '新队友', ['队友乙', '新队友'])
@@ -219,7 +222,7 @@ def smoke(host, temp):
     summary = next(button for button in buttons if button.accessibleName().startswith('配装角色的主选套装'))
     summary.click()
     assert widget.team_set_edit[0][2]['profiles'][widget.team_set_edit[1]]['name'] == lead_name
-    assert widget.team_views.currentWidget() is widget.team_set_editor
+    assert widget.team_library.equipment_panel is widget.team_set_panel
     from drive_disc_manager.team_set_editor import WEngineChoiceEditor
 
     def select_test_engine(dialog):
@@ -244,7 +247,7 @@ def smoke(host, temp):
     assert '四件套' in summary.toolTip() and '能量自动回复' in summary.toolTip()
     assert '暴击率' in summary.toolTip()
     widget.teams.selectRow(team_names().index(lead_name))
-    widget.edit_team_button.click()
+    widget.edit_card_team(row)
     for slot, name in enumerate(['配装角色', '队友甲', '队友乙']):
         pick(row, slot, name, edited[0]['nativeCandidates'][slot])
     widget.team_draft_save.click()
@@ -255,7 +258,7 @@ def smoke(host, temp):
     assert returned['request'] == {'characterName': '队友甲'} and returned['needsTarget']
     assert all([set(slot) for slot in p['nativeCandidates']] == expected_candidates and len(p['nativeVariants']) == 1 for p in back)
     widget.teams.selectRow(team_names().index(lead_name))
-    widget.edit_team_button.click()
+    widget.edit_card_team(row)
     for slot, name in enumerate(['队友乙', '配装角色', '新队友']):
         pick(row, slot, name, edited[0]['nativeCandidates'][slot])
     widget.team_draft_save.click()
@@ -265,17 +268,17 @@ def smoke(host, temp):
     assert agent_engine_preferences(current, current['profiles'][0]) == ['TestEngine']
     assert next(p for p in config(account)['profiles'] if p['request']['characterName'] == '新队友')['name'] == '日常一队 · 新队友'
     widget.teams.selectRow(team_names().index(lead_name))
-    widget.edit_team_button.click()
+    widget.edit_card_team(row)
     pick(row, 2, '新队友', ['新队友'])
     widget.team_draft_save.click()
     pruned = [p for p in config(account)['profiles'] if p.get('simultaneous') == '日常一队']
     assert all(p['nativeCandidates'][2] == ['新队友'] for p in pruned)
-    widget.edit_team_button.click()
+    widget.edit_card_team(row)
     for slot, name in enumerate(['配装角色', '队友甲', '队友乙']):
         pick(row, slot, name, edited[0]['nativeCandidates'][slot])
     widget.team_draft_save.click()
     assert lead_plans() == native_lead['discSetPlans']
-    widget.edit_team_button.click()
+    widget.edit_card_team(row)
     for slot, name in enumerate(['队友乙', '配装角色', '新队友']):
         pick(row, slot, name, pruned[0]['nativeCandidates'][slot])
     widget.team_draft_save.click()
@@ -291,7 +294,7 @@ def smoke(host, temp):
     board.close_picker()
     widget.team_draft_cancel.click()
     assert config(account) == before
-    widget.edit_team_button.click()
+    widget.edit_card_team(row)
     pick(2, 0, '队友甲', ['队友甲', '配装角色', '队友乙'])
     widget.team_draft_save.click()
     saved_team = [p for p in config(account)['profiles'] if p.get('nativeTeamId') == pruned[0]['nativeTeamId']]
@@ -299,15 +302,12 @@ def smoke(host, temp):
     assert '队友甲' in saved_team[0]['nativeCandidates'][0]
     pick(2, 2, '新队友', ['新队友', '未拥有'], confirms=True)
     assert any('未拥有' in p['nativeCandidates'][2] for p in config(account)['profiles'] if p.get('nativeTeamId'))
-    widget.edit_team_button.click()
-    pick(2, 1, '配装角色', ['配装角色', '队友乙'])
-    pick(2, 2, '新队友', ['新队友', '未拥有'])
+    pick(2, 1, '配装角色', ['配装角色', '队友乙'], confirms=True)
     board.cards[2].link_button.click()
     assert board.cards[2].drop(1, 1, 1, 0)
     assert [slot.text() for slot in board.cards[2].slots[:3]] == ['队友甲', '队友乙', '未拥有']
     assert '3 生效' in board.cards[2].badge.toolTip()
     assert board.cards[2].drop(0, 0, 2, 0)
-    widget.team_draft_save.click()
     assert board.cards[2].link_button.isChecked()
     assert [slot.text() for slot in board.cards[2].slots[:3]] == ['未拥有', '队友乙', '队友甲']
     assert all(p['nativeLinkedSlots'] for p in config(account)['profiles'] if p.get('nativeTeamId') == pruned[0]['nativeTeamId'])
