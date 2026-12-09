@@ -165,6 +165,23 @@ def inherits_set_plan(profile):
             and not any(request.get(key) for key in ('required4Set', 'required2Set', 'required2Sets')))
 
 
+def primary_set_plan(item, fields, overrides, names):
+    """Return the displayed primary set plan and its source."""
+    if item.get('discSetPlans'):
+        return recommended_plan(item, fields, overrides, names), 'lineup'
+    request = item.get('request') or {}
+    reverse = equipment_keys(names)
+    four, two = (equipment_key(request[key], names, reverse) if request.get(key) else ''
+                 for key in ('required4Set', 'required2Set'))
+    if four or two:
+        return dict(four=four, two=two, reserve=True), 'target'
+    if inherits_set_plan(item):
+        plan = recommended_plan(item, fields, overrides, names)
+        if plan:
+            return plan, 'subscription'
+    return None, ''
+
+
 def _reachable(roster, candidates, linked):
     if len(roster) != 3 or len(candidates) != 3:
         return False

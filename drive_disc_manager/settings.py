@@ -1022,6 +1022,9 @@ class ManagerInterface(BaseInterface):
         from .roster import agent_id
         from .mys_roster import cached_roster
         from .team_core import agent_traits, lineup_status
+        from .subscriptions import with_set_rankings
+        from .team_sets import _catalog_actors, primary_set_plan
+        from .suit_effects import selected_effects
 
         portrait = self.team_portraits()
         traits = agent_traits(cached_roster(self.root))
@@ -1052,13 +1055,29 @@ class ManagerInterface(BaseInterface):
                 return
         cards = []
         profiles = self.cfg['profiles']
+        names = self.set_names
+        fields = with_set_rankings(self.rules.get('fields', {}), self.rules.get('sourceCells', {}))
+        overrides = self.cfg['overrides']
+        actors = _catalog_actors(self.agents, read(wiki_path(), {})) if profiles else {}
+
+        def equipment(profile):
+            actor = actors.get(agent_id(profile_agent(profile))) or actors.get(agent_id(profile.get('agentKey') or '')) or {}
+            item = dict(profile, builds=actor.get('builds', ()), guides=actor.get('guides', ()))
+            plan, source = primary_set_plan(item, fields, overrides, names)
+            if not plan:
+                return '', '尚未选定主选套装'
+            four, two = plan['four'], plan['two']
+            label = '\n'.join(f'{count}件 · {names.get(key, key)}' for count, key in ((4, four), (2, two)) if key)
+            origins = {'lineup': '阵容主方案', 'target': '配装目标', 'subscription': '订阅默认'}
+            return label, f'{origins[source]}\n{selected_effects(four, two, names)}'.strip()
         for members in self.team_members:
             lineup, candidates = team_slots([profiles[i] for i in members], lambda name: game_data.agent_name_of(agent_id(name)) or name)
             lead = lineup[0]
             title = lead.get('nativeTeamName') or (lead.get('simultaneous') if len(members) == 3 else lead['name'])
-            cards.append(card(title, [game_data.agent_name_of(agent_id(profile_agent(p))) or profile_agent(p)
-                                      for p in lineup], candidates,
-                              lead.get('nativeLinkedSlots', False)))
+            view_saved = card(title, [game_data.agent_name_of(agent_id(profile_agent(p))) or profile_agent(p)
+                                      for p in lineup], candidates, lead.get('nativeLinkedSlots', False))
+            view_saved['equipment'] = [equipment(profile) for profile in lineup]
+            cards.append(view_saved)
         if self.team_draft is not None:
             selected = draft['row']
             if selected == len(cards):

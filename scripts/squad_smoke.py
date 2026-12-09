@@ -216,8 +216,8 @@ def smoke(host, temp):
     assert all([set(slot) for slot in p['nativeCandidates']] == expected_candidates for p in edited)
     lineup_plans = [dict(four='SwingJazz', two='WoodpeckerElectro', reserve=False)]
     buttons = board.cards[row].findChildren(QAbstractButton)
-    gear = next(button for button in buttons if button.accessibleName() == '配装角色的配装')
-    gear.click()
+    summary = next(button for button in buttons if button.accessibleName().startswith('配装角色的主选套装'))
+    summary.click()
     assert widget.team_set_edit[0][2]['profiles'][widget.team_set_edit[1]]['name'] == lead_name
     assert widget.team_views.currentWidget() is widget.team_set_editor
     from drive_disc_manager.team_set_editor import WEngineChoiceEditor
@@ -233,6 +233,11 @@ def smoke(host, temp):
     with patch.object(widget.team_set_editor.primary, 'value', return_value=lineup_plans[0]):
         widget.team_set_editor.saved.emit()
     assert lead_plans() == lineup_plans
+    summary = next(button for button in board.cards[row].findChildren(QAbstractButton)
+                   if button.accessibleName().startswith('配装角色的主选套装'))
+    assert '4件' in summary.text() and '2件' in summary.text()
+    assert '四件套' in summary.toolTip() and '能量自动回复' in summary.toolTip()
+    assert '暴击率' in summary.toolTip()
     widget.teams.selectRow(team_names().index(lead_name))
     widget.edit_team_button.click()
     for slot, name in enumerate(['配装角色', '队友甲', '队友乙']):

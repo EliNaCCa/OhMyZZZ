@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentToggleToolButton, TransparentToolButton, isDarkTheme, themeColor
+from qfluentwidgets import CardWidget, FluentIcon, StrongBodyLabel, TransparentPushButton, TransparentToggleToolButton, TransparentToolButton, isDarkTheme, themeColor
 
 # A slot shows its active member and at most three more candidates; older saves may hold more.
 SLOT_LIMIT = 4
@@ -433,6 +433,7 @@ class TeamCard(ActionCard):
         slots = [list(members) for members in card.get('slots', ())][:3]
         slots += [[] for _ in range(3 - len(slots))]
         self.slots = []
+        equipment = card.get('equipment', ())
         for index, members in enumerate(slots):
             tile = SlotTile(index, members, self, host=self if move is not None else None)
             tile.clicked.connect(lambda _checked=False, slot=index: choose(slot))
@@ -448,7 +449,20 @@ class TeamCard(ActionCard):
                 button.setAccessibleName(action)
                 button.clicked.connect(lambda _checked=False, slot=index: equip(slot))
                 cell.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
-            row.addLayout(cell, 1)
+            column = QVBoxLayout()
+            column.setSpacing(0)
+            column.addLayout(cell)
+            if index < len(equipment) and equip is not None:
+                label, tip = equipment[index]
+                summary = TransparentPushButton('', self)
+                summary.setFixedHeight(34)
+                summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                summary.setToolTip(tip)
+                summary.setAccessibleName(f'{members[0][0]}的主选套装 · {label or "待选"}')
+                summary.clicked.connect(lambda _checked=False, slot=index: equip(slot))
+                summary.setText(label or '选择主选套装')
+                column.addWidget(summary)
+            row.addLayout(column, 1)
             self.slots.append(tile)
         self.layer = DragLayer(self)
         names = [tile.text() for tile in self.slots]
@@ -457,7 +471,7 @@ class TeamCard(ActionCard):
         if self.badge.status:
             description += ' · ' + self.badge.accessibleDescription()
         self.setAccessibleDescription(description)
-        self.setFixedHeight(142)
+        self.setFixedHeight(178)
 
     def accepts(self, source_slot, source_index, target_slot, target_index):
         """Whether the member at `source_index` of `source_slot` can go to `target_index` of `target_slot`."""

@@ -6,6 +6,7 @@ from qfluentwidgets import BodyLabel, CheckBox, PrimaryPushButton, PushButton, S
 
 from .set_rule_editor import SetRuleEditor
 from .store import equipment_key, equipment_keys
+from .suit_effects import plan_tooltip, selected_effects, suit_tooltip
 
 
 class SuitChoiceEditor(SetRuleEditor):
@@ -13,7 +14,11 @@ class SuitChoiceEditor(SetRuleEditor):
 
     def __init__(self, parent, title, names, recommended, selected):
         super().__init__(parent, title, 'only', names, recommended, selected)
-        self.layout().itemAt(0).widget().setText('勾选一个套装。已选套装与规则推荐排在前面。')
+        self.layout().itemAt(0).widget().setText('勾选一个套装。已选套装与规则推荐排在前面。悬停查看两件套和四件套效果。')
+        for index in range(self.sets.count()):
+            item = self.sets.item(index)
+            key = item.data(Qt.ItemDataRole.UserRole)
+            item.setToolTip(suit_tooltip(key, names.get(key, key)))
         self.sets.itemChanged.connect(self.keep_one)
 
     def keep_one(self, changed):
@@ -65,7 +70,7 @@ class SuitPlanChoiceEditor(QDialog):
                 label += '（订阅套装推荐）'
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, len(self.pairs) - 1)
-            item.setToolTip(' + '.join(pair))
+            item.setToolTip(plan_tooltip(pair[0], pair[1], names))
             item.setCheckState(Qt.CheckState.Checked if pair in selected_pairs else Qt.CheckState.Unchecked)
             self.plans.addItem(item)
         self.search.textChanged.connect(self.filter)
@@ -144,24 +149,32 @@ class TeamSetRow(QWidget):
         self.primary = primary
         self.four = plan.get('four', '')
         self.two = plan.get('two', '')
-        box = QHBoxLayout(self)
+        box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(2)
+        controls = QHBoxLayout()
+        box.addLayout(controls)
         self.title = StrongBodyLabel()
-        box.addWidget(self.title)
+        controls.addWidget(self.title)
         self.four_button = PushButton()
         self.two_button = PushButton()
         self.four_button.clicked.connect(lambda: self.choose('four'))
         self.two_button.clicked.connect(lambda: self.choose('two'))
-        box.addWidget(self.four_button, 1)
-        box.addWidget(self.two_button, 1)
+        controls.addWidget(self.four_button, 1)
+        controls.addWidget(self.two_button, 1)
         self.reserve = CheckBox('专门留盘')
         self.reserve.setChecked(primary or bool(plan.get('reserve', False)))
         self.reserve.setDisabled(primary)
-        box.addWidget(self.reserve)
+        controls.addWidget(self.reserve)
         self.remove_button = PushButton('删除')
         self.remove_button.clicked.connect(lambda: editor.remove_alternative(self))
         self.remove_button.setVisible(not primary)
-        box.addWidget(self.remove_button)
+        controls.addWidget(self.remove_button)
+        self.effects = BodyLabel()
+        self.effects.setTextFormat(Qt.TextFormat.PlainText)
+        self.effects.setWordWrap(True)
+        self.effects.setAccessibleName('已选套装效果')
+        box.addWidget(self.effects)
         self.show_plan()
 
     def show_plan(self):
@@ -170,8 +183,13 @@ class TeamSetRow(QWidget):
         two = names.get(self.two, self.two) if self.two else '沿用原配置 / 请选择'
         self.four_button.setText('四件套 · ' + four)
         self.two_button.setText('两件套 · ' + two)
-        self.four_button.setToolTip(self.four)
-        self.two_button.setToolTip(self.two)
+        self.four_button.setToolTip(suit_tooltip(self.four, four) if self.four else four)
+        self.two_button.setToolTip(suit_tooltip(self.two, two) if self.two else two)
+        effects = selected_effects(self.four, self.two, names)
+        self.effects.setText(effects)
+        self.effects.setVisible(bool(effects))
+        self.effects.setToolTip(plan_tooltip(self.four, self.two, names))
+        self.effects.setAccessibleDescription(effects)
 
     def choose(self, kind):
         current = getattr(self, kind)
@@ -275,7 +293,7 @@ class TeamSetEditor(QWidget):
         from .optimizer import STATS
         from .stat_reading import MAIN_STAT_NAMES
         from .subscriptions import SLOT_MAIN
-        from .team_sets import inherits_set_plan, recommended_plan, recommended_plans, recommended_suits
+        from .team_sets import primary_set_plan, recommended_plans, recommended_suits
         from .wengines import engine_choices
 
         self.clear()
@@ -305,22 +323,16 @@ class TeamSetEditor(QWidget):
             combo.setAccessibleDescription(restriction)
             combo.setCurrentIndex(combo.findData(preferences.get(slot, '')))
         plans = item.get('discSetPlans') or []
-        if plans:
-            primary = plans[0]
-        else:
-            primary = dict(four=self.canonical(request.get('required4Set')),
-                           two=self.canonical(request.get('required2Set')), reserve=True)
-            if inherits_set_plan(item):
-                recommendation = recommended_plan(item, fields, overrides, names)
-                if recommendation:
-                    primary = recommendation
-                    self.heading.setText(self.heading.text() + ' · 订阅推荐')
-        self.primary = TeamSetRow(self, primary, primary=True)
-        self.inherited_plan = None if plans else self.primary.value()
+        primary, plan_source = primary_set_plan(item, fields, overrides, names)
+        if plan_source == 'subscription':
+            self.heading.setText(self.heading.text() + ' · 订阅推荐')
+        self.primary = TeamSetRow(self, primary or {}, primary=True)
+        self.inherited_plan = None if plan_source == 'lineup' else self.primary.value()
         self.primary.title.setText('主方案')
         self.rows_layout.addWidget(self.primary)
-        for plan in plans[1:]:
-            self.add_alternative(plan)
+        if plan_source == 'lineup':
+            for plan in plans[1:]:
+                self.add_alternative(plan)
         self.renumber()
 
     def show_engines(self):
