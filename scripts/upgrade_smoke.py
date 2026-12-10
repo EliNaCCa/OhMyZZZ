@@ -82,12 +82,26 @@ with TemporaryDirectory() as tmp:
         except ValueError as exc: assert '+6' in str(exc)
         else: raise AssertionError('accepted a second tier')
         ui.confirm.assert_not_called()
-        ui.preview.return_value=(0,3); ui.read_after.side_effect=ValueError('interrupted')
+        ui.preview.return_value=(0,2)
+        try: run_trials(app,None,report,snap,cfg,{})
+        except ValueError as exc: assert '+2' in str(exc)
+        else: raise AssertionError('accepted a preview with no new substat tier')
+        ui.confirm.assert_not_called()
+        ui.preview.return_value=(0,4); ui.read_after.side_effect=ValueError('interrupted')
         try: run_trials(app,None,report,snap,cfg,{})
         except ValueError as exc: assert 'interrupted' in str(exc)
         else: raise AssertionError('unexpected success')
-        pending=read(root/RECEIPT); assert pending['status']=='pending'
+        pending=read(root/RECEIPT); assert pending['status']=='pending' and pending['target']==4
+        assert ui.confirm.call_args.args == (0,4)
         good=piece('1',3,dict(base,crit_dmg_=1)); bad=piece('1',3,dict(base,def_=1))
+        raised=piece('1',4,dict(base,crit_dmg_=1))
+        try: recover(root,pending,stock([good,spare]))
+        except ValueError: pass
+        else: raise AssertionError('accepted a result different from the submitted preview')
+        note = recover(root,pending,stock([raised,spare]))
+        assert '+0 → +4' in note and '建议再试到 +6' in note
+        assert read(root/RECEIPT)['after']['level'] == 4
+        pending = dict(pending, target=3)
         note = recover(root,pending,stock([good,spare]))
         assert '新增暴击伤害 4.8%' in note and '建议再试到 +6' in note
         # A character likes both crit stats; the player's only active use counts crit rate alone.
@@ -160,6 +174,7 @@ with TemporaryDirectory() as tmp:
         assert trial_ui.confirm.call_count == 1
         print('PASS old +3 in warehouse, unchanged level, different fourth stat, exact copy count and bound UID')
         assert ui.confirm.call_count==1
+        ui.preview.return_value = (0,3)
         ui.read_after.side_effect=None;ui.read_after.return_value=bad
         marker.detail.return_value=(fingerprint(bad),'unlocked','unmarked',False)
         def mark(mode,detail,row):
@@ -329,7 +344,7 @@ with TemporaryDirectory() as tmp:
         after = dict(piece('31', 3, {'def':1, 'def_':1, 'anomProf':1, stat:1}), setKey=fresh['setKey'])
         trial_row = plan(stock([fresh, expert]), just_trials, rules, {})['discs'][0]
         assert eligible(trial_row) and trial_row['upgrade']['target'] == 3
-        receipt = dict(before=fresh, row=trial_row, limits=just_trials, names={}, label='拂晓生花 4号盘', previousMatches=[])
+        receipt = dict(before=fresh, target=3, row=trial_row, limits=just_trials, names={}, label='拂晓生花 4号盘', previousMatches=[])
         finalize(root, receipt, after)
         result = read(root/RECEIPT)
         replanned = plan(stock([after,expert]), just_trials, rules, {})['discs'][0]

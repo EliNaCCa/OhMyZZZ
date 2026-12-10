@@ -21,16 +21,15 @@ def rolls(d):
 
 
 def advanced(before, after):
-    level = before['level']
-    target = (level // 3 + 1) * 3
-    if (before['rarity'] != 'S' or not same_family(after, before) or target > 15 or after['level'] != target
+    level, result = before['level'], after['level']
+    if (before['rarity'] != 'S' or not same_family(after, before) or result > 15 or result // 3 != level // 3 + 1
             or not checked_values(after, 1) or not checked_values(before, 1)):
         return False
     old, new = rolls(before), rolls(after)
     if (len(new) != 4 or not old.keys() <= new.keys() or not development(level, old)
             or any(new[k] < old[k] for k in old) or sum(new.values()) != sum(old.values()) + 1):
         return False
-    return after['observedValues']['main'][after['mainStatKey']] == exported_s_main(after['mainStatKey'], target)
+    return after['observedValues']['main'][after['mainStatKey']] == exported_s_main(after['mainStatKey'], result)
 
 
 def eligible(row):
@@ -72,7 +71,8 @@ def peers_digest(discs, omit, names, reverse):
 
 def finalize(root, receipt, after, *, copy_verified=False):
     before = receipt['before']
-    if not advanced(before, after) or not bag_disc(after) or after['lockState'] != before['lockState']:
+    if (after['level'] != receipt['target'] or not advanced(before, after)
+            or not bag_disc(after) or after['lockState'] != before['lockState']):
         raise ValueError('还没核对到这张盘强化后的词条')
     old_fp, new_fp = fingerprint(before), fingerprint(after)
     names = receipt['names']
@@ -172,7 +172,7 @@ def recover(root, receipt, snapshot):
         fresh = set(snapshot['audit']['verifiedUids'])
         pool = [d for d in pool if d.get('exportUid') in fresh]
     prior_lines = set(receipt.get('previousLines', ()))
-    after = [d for d in pool if advanced(before, d) and (uid or
+    after = [d for d in pool if d['level'] == receipt['target'] and advanced(before, d) and (uid or
              (fingerprint(d) not in receipt['previousMatches'] and digest(attribute_key(d, 1, names, reverse)) not in prior_lines))]
     same = [d for d in pool if fingerprint(d) == fingerprint(before) and d.get('observedValues') == before['observedValues']]
     if not uid and not same and not after and receipt.get('otherPeers') and not snapshot['audit'].get('incremental'):
@@ -180,7 +180,8 @@ def recover(root, receipt, snapshot):
         # Removing the actual result must leave exactly the original same-family discs.
         tried = set()
         for disc in pool:
-            if not advanced(before, disc) or not bag_disc(disc) or disc['lockState'] != before['lockState']:
+            if (disc['level'] != receipt['target'] or not advanced(before, disc) or not bag_disc(disc)
+                    or disc['lockState'] != before['lockState']):
                 continue
             key = attribute_key(disc, 1, names, reverse)
             if key in tried:
@@ -210,14 +211,14 @@ def execute(root, ui, row, before, snapshot, cfg, names, batch=None, *, run_star
         raise ValueError('这张盘的状态已变化，请重新整理')
     ui.prepare(before, target)
     current, goal = ui.preview()
-    if (current, goal) != (before['level'], target):
-        raise ValueError(f'本次只试到 +{target}，游戏预览为 +{goal}')
+    if current != before['level'] or not target <= goal <= min(target + 2, 15):
+        raise ValueError(f'本次只试一档（+{target}），游戏预览为 +{goal}')
     label = f"{names.get(row['set'], row['set'])} {row['slot']}号盘"
     reverse = equipment_keys(names)
     target_disc = next(d for d in snapshot['discs'] if d['id'] == row['id'])
     family = attribute_key(before, 1, names, reverse)[:3]
-    lines = [attribute_key(d, 1, names, reverse) for d in snapshot['discs'] if d['level'] == target]
-    receipt = dict(status='pending', before=before, target=target, uid=row.get('exportUid'), batch=batch, managedBefore=row.get('managedSpareLock', False),
+    lines = [attribute_key(d, 1, names, reverse) for d in snapshot['discs'] if d['level'] == goal]
+    receipt = dict(status='pending', before=before, target=goal, uid=row.get('exportUid'), batch=batch, managedBefore=row.get('managedSpareLock', False),
                    row=row, label=label, limits={k:cfg[k] for k in ('reserve','reserve_rules','protect15','protectNaturalCrit')}, names=names,
                    otherPeers=peers_digest(snapshot['discs'], target_disc, names, reverse),
                    previousLines=sorted({digest(k) for k in lines if k[:3] == family and k[4] == before['rarity']}),
@@ -364,7 +365,7 @@ def read_at_position(scanner, total, guard, position):
 def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None, network_plan=None):
     from .potential import benchmarks
     from .store import snapshot_path
-    from .upgrade_ui import MaterialStepUnavailable, UpgradeUI
+    from .upgrade_ui import UpgradeUI
 
     if report.get('networkPreview') or report.get('issues') or digest(snapshot) != report['inventory']:
         raise ValueError('试强化需要本次游戏库存')
@@ -395,7 +396,6 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         excluded = {e['fp'] for e in batch['entries']}
     touched = Counter()
     notes = []
-    deferred = set()
     continuing = None
     run_started_ns = time_ns()
     reverse = equipment_keys(names)
@@ -413,7 +413,7 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         counts = Counter(r['fp'] for r in rows.values())
         candidates = []
         for ident, row in rows.items():
-            if ident in deferred or row['fp'] in excluded or counts[row['fp']] != 1 or not eligible(row):
+            if row['fp'] in excluded or counts[row['fp']] != 1 or not eligible(row):
                 continue
             if owned_stock:
                 if peers is not None:
@@ -453,15 +453,7 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         ident = picked['id']
         view = dict(snapshot, discs=list(discs.values()))
         ui = UpgradeUI(scanner, guard, len(discs), names)
-        try:
-            execute(app.root, ui, picked, before, view, cfg, names, batch_id, run_started_ns=run_started_ns)
-        except MaterialStepUnavailable:
-            after_preview = ui.read_after()
-            if fingerprint(after_preview) != picked['fp'] or not bag_disc(after_preview) or after_preview['lockState'] != before['lockState']:
-                raise ValueError('退出镀剂预览后盘面已变化')
-            deferred.add(ident)
-            continuing = None
-            continue
+        execute(app.root, ui, picked, before, view, cfg, names, batch_id, run_started_ns=run_started_ns)
         receipt = read(app.root/RECEIPT)
         if cfg['applyMarkers'] and receipt.get('outgrown'):
             mark_outgrown(app, scanner, dict(report, discs=list(rows.values())), rows[ident], receipt, guard, batch_id)
@@ -477,11 +469,9 @@ def run_trials(app, scanner, report, snapshot, cfg, names, *, guard_export=None,
         touched[ident] += 1
         continuing = ident if receipt.get('nextUpgrade') else None
         notes.append(receipt['note'])
-    result = (f'已试强化 {len(touched)} 张盘，共 {len(notes)} 档 · ' + notes[-1] if len(notes) > 1
-              else notes[0] if notes else '没有适合试强化的盘')
-    if deferred:
-        result += f' · {len(deferred)} 张盘的现有镀剂无法恰好到下一档，暂缓强化'
-    return result
+    if len(notes) > 1:
+        return f'已试强化 {len(touched)} 张盘，共 {len(notes)} 档 · ' + notes[-1]
+    return notes[0] if notes else '没有适合试强化的盘'
 
 
 def mark_outgrown(app, scanner, report, row, receipt, guard, batch_id):
