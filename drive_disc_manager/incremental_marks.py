@@ -103,6 +103,8 @@ def checkpoint(root, exported, planned, view, report, marker):
 
 def needs_first_read(disc, row, native):
     from .salvage_audit import GRADE_FILTERS
+    if row.get('frozenFifteen'):
+        return False  # Round-start +15 discs are read-only here: no mark, lock or upgrade, so no live read.
     if native and (native.dismantle_abandon or disc['rarity'] in GRADE_FILTERS.get(native.dismantle_level, {'S', 'A', 'B'})):
         return True
     if row.get('review') or row.get('ambiguous'):
