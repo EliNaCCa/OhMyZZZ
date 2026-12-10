@@ -98,9 +98,19 @@ def stage_reading(ocr, shot):
 
 def picker_values(ocr, shot, parser):
     """The material picker shows one main stat and a 2×2 grid of substats."""
-    from .stat_reading import compact, label_maps, read_row
+    from .stat_reading import label_maps
     main_labels, sub_labels = label_maps(parser)
-    words = tokens(ocr, shot[320:515, 870:1700])
+    panel = shot[320:515, 870:1700]
+    values = _picker_values(tokens(ocr, panel), main_labels, sub_labels)
+    if values is not None:
+        return values
+    import cv2
+    enlarged = cv2.resize(panel, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    return _picker_values([(text, x / 2, y / 2) for text, x, y in tokens(ocr, enlarged)], main_labels, sub_labels)
+
+
+def _picker_values(words, main_labels, sub_labels):
+    from .stat_reading import compact, read_row
 
     def cell(left, top, labels, *, main=False):
         entries = sorted((x, compact(t)) for t, x, y in words if left <= x < left+410 and top <= y < top+44)
