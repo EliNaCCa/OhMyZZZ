@@ -274,7 +274,11 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
         ensure_areas(scanner)
         if enter_warehouse(scanner, guard) != total:
             raise InventoryUnavailable('仓库盘数有变化，请刷新国服仓库导出')
-    inspect(dirty, record_first_order=first_pass)
+    from .disc_order import FILE as ORDER_FILE
+    numbered = read(app.root/ORDER_FILE, {})
+    # A first pass records warehouse order only while the order file does not already cover this inventory.
+    covered = (len(numbered.get('live', {})) == total and bool(numbered.get('bound')) and not numbered.get('order'))
+    inspect(dirty, record_first_order=first_pass and not covered)
     if needs_review(prior_batch) and prior_batch.get('firstUidObservation'):
         reconcile(app.root, decision_view())
         if needs_review(read(app.root/'dismantle-result.json')):

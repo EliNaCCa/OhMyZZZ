@@ -55,13 +55,15 @@ with TemporaryDirectory() as tmp:
         assert {r['exportUid'] for r in marker.phase_targets('lock').values()} == {'101'}
         return {}
 
-    with ExitStack() as stack:
-        for target, value in [('scanner_ocr.adapter.scanner_status',(True,'')), ('scanner_data.prepare',None),
-                              ('task_order.following_native',None), ('dismantle.following_native',None)]:
-            stack.enter_context(patch('drive_disc_manager.'+target, return_value=value))
-        stack.enter_context(patch('drive_disc_manager.equip_targets.warehouse_observations', pages))
-        stack.enter_context(patch.object(Marker, 'run', mark))
-        note = ManagerApp.manage_inventory(app)
+    def run(observations):
+        with ExitStack() as stack:
+            for target, value in [('scanner_ocr.adapter.scanner_status',(True,'')), ('scanner_data.prepare',None),
+                                  ('task_order.following_native',None), ('dismantle.following_native',None)]:
+                stack.enter_context(patch('drive_disc_manager.'+target, return_value=value))
+            stack.enter_context(patch('drive_disc_manager.equip_targets.warehouse_observations', observations))
+            stack.enter_context(patch.object(Marker, 'run', mark))
+            return ManagerApp.manage_inventory(app)
+    note = run(pages)
     assert looked == [102,101,103] and '首次整理完成' in note, note
     facts = read(root/delta.FILE)['facts']
     assert set(facts) == {'101','102','103'} and facts['102']['disc']['markState'] == 'unknown'
@@ -84,6 +86,37 @@ with TemporaryDirectory() as tmp:
     assert {uid:i['number'] for uid,i in state['live'].items()} == {'103':1,'102':2,'8':3}
     # 101 keeps the place it had (3) in the removed list, under both names the window reads.
     assert [(r['uid'],r['number'],r['lastRank']) for r in state['removed']] == [('101',3,3)]
+    # An interrupted first pass already bound the whole warehouse order. Repeating it must not read every S disc
+    # again. With nothing pending this run reads nothing at all; this is what kept real runs in whole-warehouse OCR.
+    save(root/delta.FILE, {})
+    bound = read(root/disc_order.FILE)
+    bound['bound'] = '全仓扫描的 3 张都和网络库存对上了'
+    bound['order'] = ''  # Bound without a conflict: the earlier fixture's pages deliberately ran in another order.
+    save(root/disc_order.FILE, bound)
+    current = preview(root, refresh=False, triage_only=True)
+    save(root/'cn-preview.json', current)
+    assert not delta.worklist(read(root/'cn-inventory.json'), current, {}, {}, None, first_pass=True)[1]
+    order_requests = []
+    real_find = delta.find_readings
+    def watching(*args, **kwargs):
+        order_requests.append(kwargs.get('record_first_order', False))
+        return real_find(*args, **kwargs)
+    def no_reads(scanner, total, guard, *, by_acquisition):
+        return
+        yield
+    def run_without_marks():
+        with ExitStack() as stack:
+            for target, value in [('scanner_ocr.adapter.scanner_status',(True,'')), ('scanner_data.prepare',None),
+                                  ('task_order.following_native',None), ('dismantle.following_native',None)]:
+                stack.enter_context(patch('drive_disc_manager.'+target, return_value=value))
+            stack.enter_context(patch('drive_disc_manager.equip_targets.warehouse_observations', no_reads))
+            stack.enter_context(patch('drive_disc_manager.warehouse.enter_warehouse', return_value=3))
+            stack.enter_context(patch('drive_disc_manager.incremental_marks.find_readings', watching))
+            stack.enter_context(patch('drive_disc_manager.incremental_marks.checkpoint', lambda *a, **k: None))
+            stack.enter_context(patch('drive_disc_manager.live.Marker.run', lambda marker: {}))
+            return ManagerApp.manage_inventory(app)
+    note = run_without_marks()
+    assert order_requests == [False] and '首次整理完成' in note, (order_requests, note)
     anchors = disc_order.PageRanks(5)
     for page,offset,uid in [(0,0,'a'),(0,1,'b'),(0,2,'c'),(1,0,'c'),(1,1,'d'),(2,0,'x')]:
         anchors.see({'orderedCell':(page,offset)},uid)

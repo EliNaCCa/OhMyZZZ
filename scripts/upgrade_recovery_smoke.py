@@ -121,7 +121,7 @@ def smoke(directory, *, incremental, unchanged=False):
         marker.assert_called_once(); spend.assert_not_called()
     receipt = read(root/RECEIPT)
     assert receipt['status'] == ('unchanged' if unchanged else 'verified'), receipt
-    expected = '仍是原等级' if unchanged else ('新增防御力 4.8%' if incremental else '新增暴击伤害 4.8%')
+    expected = '仍是原等级' if unchanged else ('新增防御力百分比 4.8%' if incremental else '新增暴击伤害 4.8%')
     assert expected in msg, msg
     if incremental:
         assert '11' in seen
