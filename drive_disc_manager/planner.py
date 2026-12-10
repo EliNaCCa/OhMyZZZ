@@ -62,6 +62,39 @@ def main_damage_roles(profiles, catalog, wiki):
     return sole - shared
 
 
+def card_stock_members(profiles, catalog, wiki):
+    """Catalog keys that can appear in a saved card, or None without cards."""
+    from itertools import product
+    from .roster import agent_id
+    from .team_sets import _catalog_actors
+
+    cards = defaultdict(list)
+    for profile in profiles:
+        if team := profile.get('nativeTeamId'):
+            cards[team].append(profile)
+    if not cards:
+        return None
+    actors = _catalog_actors(catalog, wiki)
+
+    def key(name):
+        ident = agent_id(name)
+        return actors[ident]['key'] if ident in actors else ident
+
+    members = set()
+    for card in cards.values():
+        candidates = next((p['nativeCandidates'] for p in card if p.get('nativeCandidates')), ())
+        if len(candidates) == 3:
+            first, second, third = ([key(name) for name in slot] for slot in candidates)
+            pairs = zip(second, third) if any(p.get('nativeLinkedSlots') for p in card) else product(second, third)
+            lineups = ((lead, *pair) for lead, pair in product(first, pairs))
+        else:
+            lineups = [tuple(key(p['request'].get('characterName', '')) for p in card)]
+        for lineup in lineups:
+            if len(lineup) == 3 and all(lineup) and len(set(lineup)) == 3:
+                members.update(lineup)
+    return members
+
+
 def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, matrix, local_matrix):
     identity = 'matrix/'+row['set']+'/'+row['slot']
     override_key = local_matrix.get(identity, identity)
@@ -158,8 +191,13 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         catalog = [dict(item, selected=True, owned=True) if item['key'] in targets and not item['excluded']
                    else item for item in catalog]
     if cfg.get('includeOwned', True):
-        main_cs = main_damage_roles(cfg['profiles'] if reserve_profiles is None else reserve_profiles, catalog, wiki or {})
+        stock_profiles = cfg['profiles'] if reserve_profiles is None else reserve_profiles
+        main_cs = main_damage_roles(stock_profiles, catalog, wiki or {})
         catalog = [dict(item, mainC=True) if item['key'] in main_cs else item for item in catalog]
+        members = card_stock_members(stock_profiles, catalog, wiki or {})
+        if members is not None:
+            catalog = [dict(item, selected=item['key'] in members and not item['excluded'],
+                            owned=item['owned'] or item['key'] in members) for item in catalog]
     by_set, unresolved, excluded = compile_roster(catalog, fields, cfg['overrides'], reverse,
                                                   set_targets=targets, pen_targets=pen_targets)
     stock = cfg.get('includeOwned', True)

@@ -72,6 +72,18 @@ with TemporaryDirectory() as temp:
     reserving = by_id(plan(z, cfg, rules, {}, known_owned=owned, reserve_profiles=[dedicated]))
     assert set(reserving['7']['ownedUses']) == {'alpha'} and reserving['7']['upgrade']['target'] == 3
     assert reserving['5']['ownedUses'] == borrowing['5']['ownedUses']
+    # The daily path sees the saved card through reserve_profiles, even with no allocation profiles.
+    card = dict(dedicated, nativeTeamId='card', nativeCandidates=[['Alpha'], ['Robin'], ['Candidate']],
+                nativeVariants={'old': dict(roster=['Alpha', 'Robin', 'Bravo'], members={'Bravo': profile})})
+    card_rules = dict(rules, fields={**fields, 'build/Candidate/sets4':['Common'],
+                                   'build/Candidate/slot4':['ATK%'], 'build/Candidate/subs':['CR, CD']})
+    scoped = by_id(plan(z, cfg, card_rules, {}, known_owned=owned, reserve_profiles=[card]))
+    assert set(scoped['5']['ownedUses']) == {'alpha', 'candidate'}
+    assert scoped['5']['upgrade']['target'] == 3 and set(scoped['7']['ownedUses']) == {'alpha'}
+    linked = dict(card, nativeLinkedSlots=True,
+                  nativeCandidates=[['Alpha'], ['Robin', 'Bravo'], ['Candidate', 'Alpha']])
+    scoped = by_id(plan(z, cfg, card_rules, {}, known_owned=owned, reserve_profiles=[linked]))
+    assert set(scoped['5']['ownedUses']) == {'alpha', 'candidate'}
     impact = quota_impact(remote, {'set':'Spare'}, dict(cfg, reserve=1), {})
     assert impact['before'] == 1 and impact['after'] == 0
     samples = [sample(d) for d in z['discs']]
