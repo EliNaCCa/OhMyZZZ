@@ -156,6 +156,26 @@ with TemporaryDirectory() as tmp:
     assert numbers(root) == {'502': 1, '501': 2} and state['removed'] == [], (numbers(root), state['removed'])
     print('PASS an export file with other discs: numbered afresh, no leftovers from the previous one')
 
+with TemporaryDirectory() as tmp:
+    from drive_disc_manager.cn_export import FILE as EXPORT, refresh
+
+    root = Path(tmp)/'1'
+    source = root/'export.json'
+    rows = [dict(disc(row), location='', lock=True, trash=False) for row in FARMED[:2]]
+    save(source, dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=rows))
+    refresh(root, lambda: None, path=source)
+    snapshot = read(root/EXPORT)
+    order = disc_order.sync(root, snapshot)
+    save(root/disc_order.FILE, dict(order, bound='抽查的盘面都和网络库存对上了'))
+    save(root/disc_order.SCAN, scan_of(FARMED))
+    assert refresh(root, lambda: None) == '驱动盘没有变化'
+    assert disc_order.trusted_ranks(root, snapshot) == {'310': 1, '309': 2}
+    save(source, dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=rows[:1]))
+    refresh(root, lambda: None)
+    updated = read(root/EXPORT)
+    assert disc_order.trusted_ranks(root, updated) is None and numbers(root) == {'310': 1}
+    print('PASS unchanged export retains verified ranks with an obsolete scan; a different export needs new evidence')
+
 # Direct inspection uses the trusted UID rank even when two discs have identical attributes.
 from types import SimpleNamespace
 from drive_disc_manager import incremental_marks as delta

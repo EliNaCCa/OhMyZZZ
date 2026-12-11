@@ -258,11 +258,12 @@ def refresh(root, check_account, path=None, *, showcase_uid='', wiki=None, game_
             and previous.get('verifiedLogin') == snapshot.get('verifiedLogin')
             and previous.get('ocrNewUids') == snapshot.get('ocrNewUids')
             and previous.get('gameDataUpdated') == snapshot.get('gameDataUpdated')):
-        from .disc_order import bind_scan, sync
+        from .disc_order import bind_scan, snapshot_ranks, sync
         from .store import config, equipment_names
-        sync(root, previous)
+        order = sync(root, previous)
         if game_count is None:
-            bind_scan(root, previous, equipment_names(wiki or {}) | config(root).get('aliases', {}))
+            if snapshot_ranks(order, previous) is None:
+                bind_scan(root, previous, equipment_names(wiki or {}) | config(root).get('aliases', {}))
             (root / FOLDER_FILE).unlink(missing_ok=True)
             audit_export(root, previous, started)
         return '驱动盘没有变化'

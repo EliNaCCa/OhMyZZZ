@@ -32,6 +32,8 @@ def sync(root, snapshot):
     if state.get('stamp') == snapshot['exportWrittenNs'] and state.get('exportStamp') == stamp and \
             set(state['live']) == items and all('number' in item for item in state['live'].values()):
         return state
+    state.pop('bound', None)
+    state.pop('order', None)
     renumber(state, snapshot)
     state.update(stamp=snapshot['exportWrittenNs'], exportStamp=stamp)
     save(path, state)
