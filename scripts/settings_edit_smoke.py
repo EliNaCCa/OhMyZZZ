@@ -478,6 +478,7 @@ def check_cross_screen(example):
     scanner = SimpleNamespace(ctx=SimpleNamespace(ocr=None), drive_disk_scanner=grid,
                               screenshot=lambda: SimpleNamespace(shape=(1080, 1920, 3)))
     position, selected, reads, advance = 0, 0, [], 18
+    recenter, failures = False, 0
     def scroll(delta, _center):
         nonlocal position
         position = 0 if delta < 0 else position + advance
@@ -486,6 +487,13 @@ def check_cross_screen(example):
         selected = position + (point.y-275)//174*9 + (point.x-167)//135
         return True
     def read_card(*_, **_options):
+        nonlocal position, failures
+        from drive_disc_manager.disc_probe import SelectionUnconfirmed
+        if recenter and ((selected == 45 and position == 36 and failures == 0) or failures == 1):
+            failures += 1
+            if failures == 1:
+                position = 27
+            raise SelectionUnconfirmed('synthetic edge-card recenter')
         reads.append(selected)
         return discs[selected]
     grid.ctx.controller.scroll.side_effect = scroll
@@ -494,6 +502,7 @@ def check_cross_screen(example):
           patch('drive_disc_manager.recent_discs.newest_first', return_value=True),
           patch('drive_disc_manager.recent_discs.warehouse_header', return_value=('驱动仓库', total)),
           patch('drive_disc_manager.recent_discs.scroll_thumb', side_effect=lambda _: (1, 4+position, 5, 22)),
+          patch('drive_disc_manager.recent_discs.viewport_stamp', side_effect=lambda *_, **__: position),
           patch('drive_disc_manager.recent_discs.read_selected', side_effect=read_card),
           patch('drive_disc_manager.recent_discs.sleep')):
         for count, turns in ((27, 0), (36, 1), (37, 1), (65, 3)):
@@ -501,6 +510,13 @@ def check_cross_screen(example):
             ordered = list(reversed(discs))
             assert verify_new_discs(scanner, lambda: None, ordered[:-count], ordered, {}) == [d['id'] for d in discs[:count]]
             assert reads[-1] == count-1 and set(reads) == set(range(count)) and position == turns*18
+        # At 45 -> 46 the native edge selection recenters one row. Re-anchor the fresh viewport and keep
+        # the 45 already proved cards; two failed selections on that fresh viewport would stop instead.
+        position, recenter, failures = 0, True, 0
+        reads.clear()
+        assert read_front_row(scanner, total, lambda:None, 54, exact=True) == discs[:54]
+        assert failures == 2 and position == 27 and reads[-1] == 53
+        recenter = False
         # A daily pass reads through the known old prefix, even when it begins on page two.
         old = dict(warehouseCount=total-38, discs=[dict(discs[38], fingerprint='old-a'),
                                                   dict(discs[39], fingerprint='old-b'), discs[40]])

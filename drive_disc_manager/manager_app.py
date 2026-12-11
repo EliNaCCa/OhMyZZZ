@@ -119,6 +119,9 @@ class ManagerApp(ZApplication):
                 from .cn_reader import current_status, saved
                 candidate, reason = current_status(self.root)
                 inventory = read(self.root/'cn-inventory.json', {})
+                if inventory:
+                    from .incremental_marks import activate_weekly
+                    activate_weekly(self.root, inventory, pinned, wiki_path())
                 saved_login = inventory.get('verifiedLogin')
                 if candidate is not None or saved_login:
                     from time import time
@@ -149,10 +152,14 @@ class ManagerApp(ZApplication):
                                   and this_week and not already_counted)
                     ocr_only = not (cfg['applyMarkers'] or cfg['autoUpgrade'])
                     if not weekly and not ocr_only and saved_login:
-                        from .incremental_marks import FILE as CHECKPOINT, already_processed
-                        from .upgrade import pending_trial
-                        baseline = read(self.root/CHECKPOINT, {})
-                        ocr_only = already_processed(self.root, baseline, inventory) and not pending_trial(self.root)
+                        from .incremental_marks import daily_ranked
+                        from .task_order import following_native, skip_following_native
+                        try:
+                            return daily_ranked(self, inventory, pinned, wiki_path())
+                        except Exception:
+                            if following_native(self.ctx, self.account, self.group) and not skip_following_native(self.group):
+                                self.ctx.run_context.stop_running()
+                            raise
                     if not weekly and ocr_only:
                         count, report = daily_read_preview(self, pinned)
                         status = (reason or '等待本周登录库存，请先打开读取器再登录') if due else '日常增量读取'
@@ -186,7 +193,12 @@ class ManagerApp(ZApplication):
                 wiki = wiki_path()
                 dictionary = read(wiki, {})
                 names = equipment_names(dictionary) | cfg.get('aliases', {})
+                previous_cn = read(self.root/'cn-inventory.json', {})
                 def verify_increment(before, after):
+                    from .incremental_marks import weekly_binding
+                    bound = weekly_binding(self, scanner, pinned, wiki, previous_cn, after, path, guard_current, names)
+                    if bound is not None:
+                        return bound
                     try:
                         return verify_new_discs(scanner, guard_current, before, after, names)
                     except ValueError as exc:
@@ -202,6 +214,8 @@ class ManagerApp(ZApplication):
                     from .full_review import scan_conflict
                     total = scan_conflict(self.root, scanner, guard_current, reason=str(exc))
                     return self.round_fail(f'{exc} · 已完成全仓复核 {total} 张，保留上次国服库存')
+                from .incremental_marks import activate_weekly
+                rebound = activate_weekly(self.root, read(self.root/'cn-inventory.json'), pinned, wiki)
                 if interactive or not (cfg['applyMarkers'] or cfg['autoUpgrade']):
                     preview(self.root, wiki, snapshot=pinned, triage_only=True, daily=True)
                 from .frequency import record_calibration
@@ -209,6 +223,9 @@ class ManagerApp(ZApplication):
                                    self.ctx.game_account_config.game_refresh_hour_offset)
                 if interactive or not (cfg['applyMarkers'] or cfg['autoUpgrade']):
                     return self.round_success(f'本轮库存 {count} 张 · 预览已保存')
+                if rebound:
+                    from .incremental_marks import daily_ranked
+                    return daily_ranked(self, read(self.root/'cn-inventory.json'), pinned, wiki)
             if self.group == MANUAL_GROUP:
                 from .store import digest
                 if digest(cfg) != request['configuration'] or request['rules'] != pinned[1].get('version'):

@@ -249,3 +249,99 @@ with TemporaryDirectory() as tmp:
         delta.daily(*args)
         assert levels == [0,3], levels
 print('PASS upgrade-only run resumes at the verified tier and leaves marker-only targets alone')
+
+with TemporaryDirectory() as tmp:
+    from drive_disc_manager.disc_order import trusted_ranks
+    from drive_disc_manager.single_pass import _daily_parent, _guard, _open_round, _settle_daily_tokens, run_ranked
+    root = Path(tmp)/'1'
+    app, scanner, raw, plan, pinned, wiki, _ = fixture(root)
+    raw['verifiedLogin'] = dict(account='1', login='fixture')
+    save(root/'cn-inventory.json', raw)
+    plan['inventory'] = digest(raw)
+    ranks = trusted_ranks(root, raw)
+    parent, folder, _ = _open_round(root, {}, raw, plan, pinned[1], None)
+    rows = {r['id']:r for r in plan['discs']}
+    done = dict(raw['discs'][-1], exportUid='106', lockState='locked', lock=True, ownerState='bag')
+    save(folder/'uid-106.json', dict(uid='106', rank=ranks['106'], updatedNs=parent['startedNs'], stage='done',
+                                   disc=done, row=dict(rows['106'], scannedLock='locked')))
+    deferred = dict(uid='105', rank=ranks['105'], updatedNs=parent['startedNs'], stage='deferred')
+    save(folder/'uid-105.json', deferred)
+    view, _, carry = _daily_parent(root, raw, ranks, parent)
+    assert view['discs'][-1]['lockState'] == 'locked' and carry == dict(done=['106'], unfinished=['105'])
+    local = 'ocr-fixture-1'
+    fresh = dict(raw['discs'][0], id=local, ocrLocal=True, markState='unmarked', trash=False)
+    combined = dict(view, discs=[*view['discs'], fresh], ocrBaseInventory=digest(raw))
+    shifted = {uid:n+1 for uid,n in ranks.items()} | {local:1}
+    before = dict(raw['discs'][4], exportUid='105', ownerState='bag', lockState='unlocked')
+    token = dict(status='pending', uid='105', before=before, exportFile=parent['file'], exportWrittenNs=parent['stamp'],
+                 target=3, submittedNs=parent['startedNs']+1, label='测试盘')
+    save(root/'upgrade-result.json', token)
+    seen = []
+    @contextmanager
+    def shifted_reader(scanner, total, guard, names):
+        assert total == len(shifted)
+        def locate(uid, n, expected, **kw):
+            assert n == shifted[uid] and uid == expected['id']
+            seen.append(uid)
+            return dict(expected, exportUid=uid, lockState='unlocked', ownerState='bag'), None
+        locate.timing = {}
+        yield locate
+    guard = _guard(app, raw, *pinned[:2], daily=True)
+    with patch('drive_disc_manager.uid_reposition.uid_reader', shifted_reader):
+        try:
+            _settle_daily_tokens(root, scanner, raw, parent, ranks, shifted, view, {}, guard)
+        except ValueError as exc:
+            assert '定位实物' in str(exc)
+        else:
+            raise AssertionError('unbound pending spend settled')
+        assert not seen and read(root/'upgrade-result.json') == token
+        save(folder/'uid-105.json', dict(deferred, disc=before, row=rows['105']))
+        assert _settle_daily_tokens(root, scanner, raw, parent, ranks, shifted, view, {}, guard)
+        assert seen == ['105'] and read(root/'upgrade-result.json')['status'] == 'unchanged'
+    new_rows = [dict(r, scannedLock='locked') if r['id']=='106' else dict(r) for r in plan['discs']]
+    new_rows.append(dict(rows['105'], id=local, exportUid=local, localUid=local, ocrLocal=True,
+                         fp=fingerprint(fresh), observedValues=fresh['observedValues']))
+    new_plan = dict(plan, discs=new_rows, inventory=digest(combined), ocrBaseInventory=digest(raw), ocrLocalCount=1)
+    with (patch('drive_disc_manager.uid_reposition.uid_reader', shifted_reader),
+          patch('drive_disc_manager.current_actions.CurrentActions.apply', lambda _, uid, disc: disc),
+          patch('drive_disc_manager.task_order.marker_conflict', return_value='')):
+        run_ranked(app, scanner, raw, new_plan, pinned, wiki, None, parent, shifted, working=combined, carry=carry)
+    child = read(root/delta.FILE)
+    new_folder = root/'mark-actions'/str(child['startedNs'])
+    assert seen == ['105',local,'105'] and child['parentStartedNs'] == parent['startedNs']
+    assert read(new_folder/f'uid-{local}.json')['ocrLocal'] and read(new_folder/'uid-105.json')['rank'] == shifted['105']
+    assert read(folder/'uid-105.json')['rank'] == ranks['105'] and read(root/'cn-inventory.json') == raw
+    save(root/'daily-stock.json', {'changed':True})
+    try:
+        guard()
+    except ValueError as exc:
+        assert '变化' in str(exc)
+    else:
+        raise AssertionError('changed OCR stock did not revoke the guard')
+    from drive_disc_manager.cn_export import file_stamp
+    weekly_path = root/'new-login.json'
+    save(weekly_path, {})
+    after = [*raw['discs'], dict(raw['discs'][0], id='107')]
+    def next_week(discs):
+        return delta.weekly_binding(app, scanner, pinned, wiki, raw, discs, weekly_path, lambda:None, {})
+    with patch('drive_disc_manager.recent_discs.read_front_row', return_value=list(reversed(after))[:4]):
+        try:
+            next_week([*after, dict(after[-1], id='108')])
+        except ValueError as exc:
+            assert '唯一对应' in str(exc)
+        else:
+            raise AssertionError('ambiguous local ID migrated')
+        assert next_week(after) == ['107']
+    assert read(new_folder/'weekly-binding.json')['mapping'] == {local:'107'}
+    weekly = dict(raw, discs=after, exportFile=str(weekly_path.resolve()), exportStamp=list(file_stamp(weekly_path.stat())),
+                  exportWrittenNs=weekly_path.stat().st_mtime_ns, verifiedLogin=dict(account='1',login='new-week'))
+    save(root/'cn-inventory.json', weekly)
+    save(root/'markers.json', {'mark-key':dict(uid=local, state='manual-keep')})
+    def weekly_plan(_, _wiki, *, snapshot, triage_only, working_inventory, fifteen_at_start):
+        return dict(plan, inventory=digest(working_inventory), discs=[*plan['discs'], dict(rows['101'], id='107', exportUid='107')])
+    with patch('drive_disc_manager.service.preview', weekly_plan):
+        assert delta.activate_weekly(root, weekly, pinned, wiki) and not delta.activate_weekly(root, weekly, pinned, wiki)
+    assert read(root/'markers.json')['mark-key'] == dict(uid='107', state='manual-keep', ocrOrigin=local)
+    assert read(new_folder/f'uid-{local}.json')['uid'] == local and trusted_ranks(root, weekly)['107'] == 1
+    print('PASS weekly login binds a local receipt and its marker to a unique real disc and rejects ambiguous twins')
+print('PASS shifted daily ranks preserve completed and deferred UID evidence, reconcile old spend before new actions, and keep local receipts distinct')

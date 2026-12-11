@@ -331,6 +331,242 @@ def find_uid_readings(exported, names, wanted, ranks, read_position, repeat, pro
     return found
 
 
+def _native_departures(app, pinned, wiki, cn, cn_ranks, base, previous, old_ranks):
+    """Close an exact native batch after the surviving warehouse positions confirm its result."""
+    from time import time
+    from one_dragon.utils import os_utils
+    from .salvage_audit import native_run, needs_review, observe_native, record, uid_item
+    root = app.root
+    preview = read(root/'dismantle-preview.json', {})
+    result = read(root/'dismantle-result.json', {})
+    if (preview.get('ocrBaseInventory') != previous['ocrBaseInventory'] or not preview.get('nativeAllowed')
+            or preview.get('operationInventory') != base.get('inventory')):
+        if needs_review(result):
+            raise ValueError('请先核对上次拆解结果')
+        return set()
+    native = native_run(Path(os_utils.get_work_dir()), app.account)
+    observe_native(root, app.account, native, time())
+    result = read(root/'dismantle-result.json', {})
+    if result.get('batch') != preview.get('batch'):
+        if needs_review(result):
+            raise ValueError('上次拆解与当前批次不符')
+        return set()
+    if result.get('ocrDeparturesVerified') and result.get('status') == 'reconciled':
+        from .daily_stock import current
+        batches = (current(root, cn) or {}).get('dismantles', ())
+        if not any(b.get('batch') == result['batch'] and set(b['scope']) == set(result['nativeScopeUids'])
+                   and b['previousRanks'] == digest(old_ranks) and b['previousInventory'] == digest(previous) for b in batches):
+            raise ValueError('拆解结果缺少本轮存活位置的回执')
+        return set(result['nativeScopeUids'])
+    entries = result.get('entries', [])
+    scope = {e['uid'] for e in entries}
+    excluded = set(base['protected']) | set(base['review'])
+    for key in ('protectedUids', 'reviewUids', 'unfinishedUids', 'deferredUids'):
+        excluded.update(result.get(key, ()))
+    if (not native or native.get('status') != 1 or native != result.get('independentNative')
+            or result.get('status') not in ('pending', 'native_completed') or scope & excluded
+            or result.get('account') != app.account or result.get('nativeDay') != native.get('day')
+            or result.get('marksVerified') is not True or result.get('nativeAllowed') is not True
+            or any(result.get(k) for k in ('handoffBlocked', 'uninspectedUids', 'unreadMarks', 'unresolvedGrades',
+                                          'protectedDismantleAtRisk', 'nativeSkipped'))
+            or not scope or len(scope) != len(entries) or sorted(scope) != sorted(result.get('nativeScopeUids', []))
+            or result.get('beforeTotal') != len(old_ranks) or not scope <= old_ranks.keys()
+            or result.get('beforeUids') != {d['id']:uid_item(d) for d in previous['discs']}
+            or any(preview.get(k) != result.get(k) for k in ('nativeDay','account','marksVerified','nativeAllowed',
+                   'ocrBaseInventory','operationInventory','entries','nativeScopeUids','beforeUids','configuration'))):
+        raise ValueError('本轮拆解范围、原生成功记录或执行前库存未能核实')
+    from .recent_discs import collect_dismantle
+    proof = collect_dismantle(app, pinned, wiki, cn, cn_ranks, previous, old_ranks, scope, result['batch'])
+    result = dict(result, status='reconciled', ocrDeparturesVerified=True, observedAt=time(),
+                  afterTotal=len(old_ranks)-len(scope), afterInventory=digest(proof[0]),
+                  observations={'已不在库存':len(scope)}, entries=[dict(e, after='已不在库存') for e in entries],
+                  resolution='已按原生拆解清单和存活盘位核对')
+    record(root, result)
+    return scope
+
+
+def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
+    """Bind local receipts to the new login while the prior CN and its ranks are still available."""
+    from collections import Counter
+    from .cn_export import file_stamp
+    from .disc_order import trusted_ranks
+    from .recent_discs import collect_daily_working, read_front_row
+    from .single_pass import _daily_parent, _settle_daily_tokens
+    from .upgrade import pending_trial, same_reading
+    root = app.root
+    base = read(root/FILE, {})
+    if base.get('version') != 2:
+        if pending_trial(root) or any(e.get('state') in ('pending', 'released') for e in read(root/'markers.json', {}).values()):
+            raise ValueError('周校准前需先核对上次写入回执')
+        return None
+    cn_ranks = trusted_ranks(root, cn)
+    if cn_ranks is None and not base.get('ocrBaseInventory') and not pending_trial(root) and not any(
+            e.get('state') in ('pending', 'released') for e in read(root/'markers.json', {}).values()):
+        return None
+    if cn_ranks is None:
+        raise ValueError('周校准缺少上次已核实的国服顺序')
+    physical, ranks, carry = _daily_parent(root, cn, cn_ranks, base)
+    physical = dict(physical, ocrBaseInventory=digest(cn))
+    removed = _native_departures(app, pinned, wiki, cn, cn_ranks, base, physical, ranks)
+    if removed:
+        physical = dict(physical, discs=[d for d in physical['discs'] if d['id'] not in removed])
+    if pending_trial(root) or any(e.get('state') in ('pending','released') for e in read(root/'markers.json', {}).values()):
+        _, shifted = collect_daily_working(app, pinned, wiki, cn_ranks, previous=physical)
+        _settle_daily_tokens(root, scanner, cn, base, ranks, shifted, physical, names, guard)
+        physical, ranks, carry = _daily_parent(root, cn, cn_ranks, base)
+    old = {d['id']:d for d in physical['discs'] if d['id'] not in removed}
+    actual = list(reversed(after))  # The normalizer sorts real UIDs oldest first.
+    actual_ids = [d['id'] for d in actual]
+    actual_set = set(actual_ids)
+    cn_ids = {d['id'] for d in cn['discs']}
+    additions = [d for d in actual if d['id'] not in cn_ids]
+    if actual[:len(additions)] != additions or not actual_set.intersection(cn_ids):
+        raise ValueError('周校准的新增编号或旧盘顺序不符')
+    reverse = equipment_keys(names)
+    def key(d):
+        return attribute_key(d, 1, names, reverse), digest(d.get('observedValues'))
+    multiplicity = Counter(key(d) for d in additions)
+    by_line = {key(d):d['id'] for d in additions}
+    mapped = {}
+    for uid, disc in old.items():
+        if disc.get('ocrLocal'):
+            line = key(disc)
+            if multiplicity[line] != 1 or by_line[line] in mapped.values():
+                raise ValueError(f'本地盘 {uid} 与新登录编号无法唯一对应，请核对周校准')
+            mapped[uid] = by_line[line]
+    old_order = [mapped.get(uid, uid) for uid in sorted(old, key=ranks.__getitem__)
+                 if uid in mapped or uid in actual_set]
+    if not old_order or actual_ids[-len(old_order):] != old_order:
+        raise ValueError('周校准无法按已核实的旧盘位置回接本地编号')
+    confirm = min(len(actual), len(additions) + 3)
+    samples = read_front_row(scanner, len(actual), guard, confirm, exact=True, require_controls=True)
+    if len(samples) != confirm or any(not same_reading(d, sample, names, reverse) for d,sample in zip(actual, samples)):
+        raise ValueError('周校准新增盘或相邻旧盘的实物读取与登录库存不符')
+    unfinished = set(carry['unfinished']) - removed
+    if any(mapped.get(uid, uid) not in actual_set for uid in unfinished):
+        raise ValueError('上轮未完成的实物未在本次登录库存中找到，请先核对回执')
+    def translate(uids):
+        return sorted(mapped.get(uid, uid) for uid in uids if uid not in removed and mapped.get(uid, uid) in actual_set)
+    # A carried completion is an actual post-action reading. A login may omit its controls or show a change.
+    # In either case retain the receipt and visit the translated ID before counting it as complete again.
+    current = {d['id']:d for d in actual}
+    keep_done, recheck = [], []
+    for uid in carry['done']:
+        real = mapped.get(uid, uid)
+        if uid not in old or real not in current:
+            continue
+        before, fresh = old[uid], current[real]
+        same = (same_reading(before, fresh, names, reverse) and fresh.get('lockState') in ('locked','unlocked')
+                and fresh.get('markState') in ('marked','unmarked') and fresh.get('ownerState') in ('bag','worn')
+                and all(fresh.get(k) == before.get(k) for k in ('lockState','markState','ownerState','location')))
+        (keep_done if same else recheck).append(real)
+    frozen = translate(base['protected'])
+    if pinned[0].get('protect15'):
+        known = set(old_order)
+        frozen.extend(d['id'] for d in actual if d['id'] not in known and d['level'] == 15)
+    proof = dict(account=root.name, parent=digest(base), targetFile=str(path.resolve()), stamp=list(file_stamp(path.stat())),
+                 discs=digest(after), prefix=actual_ids[:confirm], mapping=mapped, protected=sorted(frozen),
+                 review=translate(base['review']), carry=dict(done=sorted(keep_done),
+                 unfinished=sorted(set(translate(carry['unfinished'])) | set(recheck))))
+    guard()
+    save(root/'mark-actions'/str(base['startedNs'])/'weekly-binding.json', proof)
+    return [d['id'] for d in additions]
+
+
+def activate_weekly(root, cn, pinned, wiki):
+    """Publish the new checkpoint last, so restarting anywhere reuses the same verified UID translation."""
+    from .disc_order import FILE as ORDER, remember_ranks
+    from .service import preview
+    from .single_pass import _open_round, _same_export
+    base = read(root/FILE, {})
+    if base.get('version') != 2 or _same_export(base, cn):
+        return False
+    directory = root/'mark-actions'/str(base['startedNs'])
+    proof = read(directory/'weekly-binding.json', {})
+    if not proof and not base.get('ocrBaseInventory'):
+        return False
+    if (proof.get('account') != root.name or proof.get('parent') != digest(base) or proof.get('discs') != digest(cn['discs'])
+            or proof.get('targetFile') != cn['exportFile'] or proof.get('stamp') != list(cn['exportStamp'])):
+        raise ValueError('新登录缺少上轮本地编号的实物对应回执')
+    check_file(cn)
+    ranks = {d['id']:n for n,d in enumerate(reversed(cn['discs']), 1)}
+    order = remember_ranks(root, cn, {uid:i for i,uid in enumerate(proof['prefix'], 1)})
+    if order.get('order') or any(order['live'][uid]['number'] != rank for uid,rank in ranks.items()):
+        raise ValueError('周校准实物顺序与新登录编号顺序不符')
+    save(root/ORDER, dict(order, bound='新增前缀和旧盘锚点都和网络库存对上了，已回接原有实物顺序'))
+    mapping = proof['mapping']
+    history = read(root/'markers.json', {})
+    if any(e.get('uid') in mapping for e in history.values()):
+        if not (directory/'weekly-marker-history.json').exists():
+            save(directory/'weekly-marker-history.json', history)
+        save(root/'markers.json', {k:dict(e, uid=mapping[e['uid']], ocrOrigin=e['uid']) if e.get('uid') in mapping else e
+                                   for k,e in history.items()})
+    working = dict(cn, ocrBaseInventory=digest(cn))
+    frozen = set(proof['protected']) if base['stage'] == 'active' else None
+    plan = preview(root, wiki, snapshot=pinned, triage_only=True, working_inventory=working, fifteen_at_start=frozen)
+    if plan.get('issues'):
+        raise ValueError('周校准的配装计划待复核 · '+' / '.join(plan['issues']))
+    translated = dict(base, protected=proof['protected'], review=proof['review'])
+    _open_round(root, translated, working, plan, pinned[1], None, daily_ranks=ranks, carry=proof['carry'])
+    return True
+
+
+def daily_ranked(app, cn, pinned, wiki):
+    """Collect today's prefix and execute a plan over its confirmed positions and old physical receipts."""
+    from .disc_order import trusted_ranks
+    from .recent_discs import collect_daily_working
+    from .scanner_data import open_scanner
+    from .service import lineup_report_current, preview
+    from .single_pass import _daily_parent, _guard, _settle_daily_tokens, run_ranked
+    from .store import equipment_names
+    root = app.root
+    cfg, rules, _ = pinned
+    cn_ranks = trusted_ranks(root, cn)
+    if not cn_ranks:
+        raise ValueError('本次国服基准缺少已核实的获得顺序')
+    guard_base = _guard(app, cn, cfg, rules)
+    guard_base()
+    base = read(root/FILE, {})
+    physical, old_ranks, carry = _daily_parent(root, cn, cn_ranks, base)
+    physical = dict(physical, ocrBaseInventory=digest(cn))
+    removed = _native_departures(app, pinned, wiki, cn, cn_ranks, base, physical, old_ranks)
+    surviving = old_ranks
+    if removed:
+        physical = dict(physical, discs=[d for d in physical['discs'] if d['id'] not in removed])
+        surviving = {uid:n for n, uid in enumerate((uid for uid in sorted(old_ranks, key=old_ranks.__getitem__)
+                                                   if uid not in removed), 1)}
+        carry = {key:[uid for uid in values if uid not in removed] for key,values in carry.items()}
+    working, ranks = collect_daily_working(app, pinned, wiki, cn_ranks, previous=physical)
+    guard_base()
+    guard = _guard(app, cn, cfg, rules, daily=True)
+    guard()
+    gain = len(ranks) - len(surviving)
+    if gain < 0 or any(ranks.get(uid) != rank + gain for uid, rank in surviving.items()):
+        raise ValueError('增量工作库存与旧断点的实物位置不一致')
+    scanner = open_scanner(app.ctx, app.account, app.group)
+    names = equipment_names(read(wiki, {})) | cfg.get('aliases', {})
+    if _settle_daily_tokens(root, scanner, cn, base, old_ranks, ranks, physical, names, guard):
+        # Settlement changes the physical evidence. Rebuild from disk on the next invocation before allowing clicks.
+        raise ValueError('已复读并核对上次操作回执，请按已核实盘面继续整理')
+    directory = root/'mark-actions'/str(base['startedNs']) if base else None
+    if base.get('ocrBaseInventory') and base['stage'] == 'active' and not gain and not removed:
+        plan = read(directory/'plan.json')
+        if base['configuration'] == digest(cfg) and base['rulesDigest'] == digest(rules) and lineup_report_current(plan, cfg):
+            initial = read(directory/'working-inventory.json')
+            guard()
+            return run_ranked(app, scanner, cn, plan, pinned, wiki, None, base, ranks, working=initial)
+    prior = {d['id']:d for d in physical['discs']}
+    working = dict(working, discs=[prior.get(d['id'], d) for d in working['discs']])
+    frozen = set(base['protected']) if base.get('stage') == 'active' else None
+    if frozen is not None and cfg.get('protect15'):
+        frozen.update(d['id'] for d in working['discs'] if d['id'] not in prior and d['level'] == 15)
+    plan = preview(root, wiki, snapshot=pinned, triage_only=True, working_inventory=working, fifteen_at_start=frozen)
+    if plan.get('issues'):
+        raise ValueError('配装待复核 · '+' / '.join(plan['issues']))
+    guard()
+    return run_ranked(app, scanner, cn, plan, pinned, wiki, None, base, ranks, working=working, carry=carry)
+
+
 def daily(app, scanner, exported, planned, pinned, wiki, field):
     from .dismantle import handoff, note_existing_marks
     from .equip_targets import equip_cn_targets, warehouse_observations

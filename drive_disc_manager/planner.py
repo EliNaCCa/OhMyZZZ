@@ -335,6 +335,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     for d in ds:
         fp = fingerprint(d)
         daily = d.get('dailyOcr') is True
+        local = d.get('ocrLocal') is True
         piece = d['id'] if stats_only and not daily else fp
         why = list(used_by[piece])
         values = checked_values(d, base)
@@ -343,7 +344,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         # One record per physical disc, under the spelling of any reader and, with an export UID, any fingerprint.
         entry = marker_for(history, disc_keys, uid, by_uid)
         states = set(entry.get('conflict') or (entry.get('state'),))
-        has_spare_receipt = (counts[fp] == 1 and d.get('lockState') == 'locked' and d.get('lock') is True
+        has_spare_receipt = ((counts[fp] == 1 or local) and d.get('lockState') == 'locked' and d.get('lock') is True
                              and owns_spare(entry, values, uid=uid))
         # The CN export can establish a lock's origin for ranking. Only game
         # controls can authorize its release, through a separate inspection plan.
@@ -365,10 +366,17 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         if daily:
             row['dailyOcr'] = True
             row['explanation'].append('增量 OCR 待网络校准 · 仅参与整理预览')
+        if local:
+            # The shared execution machinery keys rows by exportUid; keep the OCR-only domain explicit so
+            # receipts never present this persistent local identity as a network UID.
+            row['ocrLocal'] = True
+            row['localUid'] = d['id']
+            row['explanation'].append('增量 OCR 本地编号 · 待网络校准')
         row['pinKeys'] = disc_keys
         if (stats_only or z.get('source') == 'OhMyZZZ CN') and not daily:
             row['exportUid'] = d['id']
-            row['pinKeys'].insert(0, 'cn-uid/' + d['id'])
+            if not local:
+                row['pinKeys'].insert(0, 'cn-uid/' + d['id'])
         if stats_only:
             row['buildId'] = d['id'] if daily and counts[fp] > 1 else piece
             if d.get('location'):
@@ -413,7 +421,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             row['review'].append('现场弃置状态待核')
         if not stats_only and d.get('lockState')=='unknown':
             row['review'].append('现场锁定状态待核')
-        row['ambiguous'] = counts[fp] > 1
+        row['ambiguous'] = counts[fp] > 1 and not local
         if row['ambiguous'] and 'scanCell' in d:
             row['explanation'].append(f'本轮有 {counts[fp]} 张同属性实物盘，整组跳过换装和标记')
         if d.get('setKey')=='Unknown':

@@ -180,6 +180,8 @@ def _closing_receipt(app, handoff, final_discs, unfinished_uids, protected_uids,
                                       for uid in sorted(review_uids)}, reviewStateAfter=after_review)
     if deferred_uids:
         receipt['deferredUids'] = sorted(deferred_uids)
+    if snapshot.get('ocrBaseInventory'):
+        receipt['ocrBaseInventory'] = snapshot['ocrBaseInventory']
     return receipt
 
 
@@ -203,6 +205,24 @@ def _skip_empty(app, receipt):
     return True
 
 
+def _daily_scope_reason(receipt):
+    if not receipt.get('ocrBaseInventory'):
+        return ''
+    if (receipt.get('uninspectedUids') or receipt.get('unreadMarks') or receipt.get('unresolvedGrades')
+            or len(receipt['nativeScopeUids']) > 300):
+        return '日常增量库存的拆解范围未逐张核实或超过单批上限'
+    return ''
+
+
+def _skip_blocked(app, receipt, reason, excluded):
+    receipt.update(nativeAllowed=False, handoffBlocked=True, marksVerified=True, nativeSkipped=True,
+                   nativeBlockReason=reason)
+    _manual_selection(receipt, excluded)
+    save(app.root/'dismantle-preview.json', receipt)
+    if not skip_following_native(app.group):
+        raise ProtectedDismantle('无法只跳过本次内置拆解：' + reason, receipt=receipt)
+
+
 def finalize_single_pass(app, handoff, final_discs, *, unfinished_uids=(), protected_uids=(), review_uids=(),
                          failure=None):
     """Close the per-disc round, always stopping the host before an unsafe native run.
@@ -224,6 +244,11 @@ def finalize_single_pass(app, handoff, final_discs, *, unfinished_uids=(), prote
                 '；' + block_reason if block_reason else '')
         if failure is not None:
             block_reason = '逐盘处理失败：' + str(failure) + ('；' + block_reason if block_reason else '')
+        if receipt.get('ocrBaseInventory') and not failure and not unfinished_uids:
+            reason = block_reason or _daily_scope_reason(receipt)
+            if reason:
+                _skip_blocked(app, receipt, reason, protected_uids | review_uids)
+                return None
         if block_reason:
             receipt.update(nativeAllowed=False, handoffBlocked=True, marksVerified=False, nativeBlockReason=block_reason)
             _manual_selection(receipt, protected_uids | review_uids | unfinished_uids)
@@ -258,7 +283,7 @@ def finish_deferred(app, handoff, final_discs, *, deferred_uids, protected_uids,
     try:
         protected_uids, review_uids, deferred_uids = set(protected_uids), set(review_uids), set(deferred_uids)
         receipt = _closing_receipt(app, handoff, final_discs, set(), protected_uids, review_uids, deferred_uids)
-        reason = native_block_reason(receipt)
+        reason = native_block_reason(receipt) or _daily_scope_reason(receipt)
         if not reason:
             if _skip_empty(app, receipt):
                 return 'empty', ''
@@ -266,12 +291,7 @@ def finish_deferred(app, handoff, final_discs, *, deferred_uids, protected_uids,
             save(app.root/'dismantle-preview.json', receipt)
             return 'handoff', ''
         reason = '缺料延后时' + reason
-        receipt.update(nativeAllowed=False, handoffBlocked=True, marksVerified=True, nativeSkipped=True,
-                       nativeBlockReason=reason)
-        _manual_selection(receipt, protected_uids | review_uids | deferred_uids)
-        save(app.root/'dismantle-preview.json', receipt)
-        if not skip_following_native(app.group):
-            raise ProtectedDismantle('无法只跳过本次内置拆解：' + reason, receipt=receipt)
+        _skip_blocked(app, receipt, reason, protected_uids | review_uids | deferred_uids)
         return 'skipped', reason
     except BaseException as exc:
         _block_host(app, handoff, str(exc))

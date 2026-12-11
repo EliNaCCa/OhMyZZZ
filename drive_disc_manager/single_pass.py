@@ -82,9 +82,12 @@ def _stamp(path):
     return stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def _guard(app, exported, cfg, rules):
+def _guard(app, exported, cfg, rules, *, daily=False):
     from .incremental_marks import check_file
     paths = [app.root/name for name in ('config.json', 'rules.json', 'cn-inventory.json', 'cn-disc-order.json')]
+    if daily:
+        from .daily_stock import FILE
+        paths.append(app.root/FILE)
     stamps = [_stamp(path) for path in paths]
     if (app.root.name != str(app.account) or exported.get('verifiedLogin', {}).get('account', app.root.name) != app.root.name
             or config(app.root) != cfg or read(paths[1], {}) != rules or read(paths[2]) != exported):
@@ -104,17 +107,17 @@ def _guard(app, exported, cfg, rules):
     return guard
 
 
-def _open_round(root, baseline, exported, planned, rules, field):
+def _open_round(root, baseline, exported, planned, rules, field, *, daily_ranks=None, carry=None):
     previous = baseline.get('version') == 2 and baseline.get('account') == root.name
     same = previous and _same_export(baseline, exported)
     inputs = dict(inventory=planned['inventory'], configuration=planned['configuration'], rulesDigest=digest(rules),
                   field=field, lineupAlgorithm=planned.get('lineupAlgorithm'))
-    if same and all(baseline.get(key) == value for key, value in inputs.items()):
+    if same and carry is None and all(baseline.get(key) == value for key, value in inputs.items()):
         if baseline['stage'] == 'done':
             raise InventoryUnavailable('国服仓库导出还没有更新')
         directory = root/'mark-actions'/str(baseline['startedNs'])
         return baseline, directory, read(directory/'plan.json')
-    if same and any(read(path).get('disc') is not None
+    if same and daily_ranks is None and any(read(path).get('disc') is not None
                     for path in (root/'mark-actions'/str(baseline['startedNs'])).glob('uid-*.json')):
         # A new plan against a pre-click export cannot account for a different tier, lock or mark.
         raise ValueError('本轮已有实物回执，请先用 replan_round.py 按已核实盘面重算，再续跑')
@@ -130,13 +133,119 @@ def _open_round(root, baseline, exported, planned, rules, field):
     if planned.get('deferredResume') is not None:
         record['deferredResume'] = planned['deferredResume']
     directory = root/'mark-actions'/str(record['startedNs'])
+    if daily_ranks is not None:
+        record.update(ocrBaseInventory=exported['ocrBaseInventory'], rankDigest=digest(daily_ranks))
+        save(directory/'working-inventory.json', exported)
+        save(directory/'ranks.json', daily_ranks)
+        if carry is not None:
+            record['parentStartedNs'] = baseline['startedNs']
+            save(directory/'parent-checkpoint.json', read(root/CHECKPOINT))
+            save(directory/'carry.json', carry)
     # Publish the resume pointer only after its immutable full-warehouse plan exists.
     save(directory/'plan.json', planned)
     save(root/CHECKPOINT, record)
     return record, directory, planned
 
 
-def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, ranks):
+def _daily_parent(root, cn, cn_ranks, base):
+    """Replay the last round at its own original ranks, before applying today's prefix."""
+    from .round_revision import load_manifest, physical_view, receipts
+    if not base:
+        return cn, cn_ranks, None
+    if base.get('version') != 2 or base.get('account') != root.name or not _same_export(base, cn):
+        raise ValueError('增量整理的旧断点与当前国服基准不符，请先核对上次操作')
+    directory = root/'mark-actions'/str(base['startedNs'])
+    initial, ranks = cn, cn_ranks
+    done, unfinished = set(), set()
+    if base.get('revision'):
+        manifest = load_manifest(directory)
+        if manifest['revision'] != base['revision'] or manifest['rawInventory'] != digest(cn):
+            raise ValueError('换版轮次与增量基准不符')
+        initial = read(directory/'working-inventory.json')
+        done.update(read(directory/'queue.json')['carriedDone'])
+    elif base.get('ocrBaseInventory'):
+        initial, ranks = read(directory/'working-inventory.json'), read(directory/'ranks.json')
+        if base['ocrBaseInventory'] != digest(cn) or digest(ranks) != base['rankDigest']:
+            raise ValueError('断点工作库存与已核实的增量位置不符')
+        inherited = read(directory/'carry.json', {})
+        done.update(inherited.get('done', ()))
+        unfinished.update(inherited.get('unfinished', ()))
+    old_plan = read(directory/'plan.json')
+    if (base.get('stage') not in ('active', 'done') or digest(initial) != base['inventory']
+            or old_plan['inventory'] != base['inventory'] or {r['exportUid'] for r in old_plan['discs']} != ranks.keys()):
+        raise ValueError('旧断点缺少绑定的原始库存或计划')
+    selected = [read(p) for p in directory.glob('uid-*.json')]
+    if any(r.get('revision') != base.get('revision') for r in selected):
+        raise ValueError('旧轮次实物回执的版本不符')
+    history = read(root/'markers.json', {})
+    settled = {key:v for key,v in history.items() if v.get('state') not in ('pending','released')}
+    physical, finished = physical_view(initial, ranks, base, selected,
+                                       receipts(root, base['startedNs'], recovering=True), settled)
+    visited = {r['uid'] for r in selected}
+    done = (done - visited) | finished
+    unfinished = (unfinished | visited) - done
+    return physical, ranks, dict(done=sorted(done), unfinished=sorted(unfinished))
+
+
+def _settle_daily_tokens(root, scanner, cn, base, old_ranks, ranks, physical, names, guard):
+    """Observe submitted operations at shifted ranks before publishing a new plan or spending."""
+    from .uid_reposition import uid_reader
+    from .upgrade import advanced, finalize, pending_trial, same_reading
+    trial = pending_trial(root)
+    history = read(root/'markers.json', {})
+    if not trial and not any(e.get('state') in ('pending','released') for e in history.values()):
+        return False
+    if base.get('stage') != 'active' or not _same_export(base, cn):
+        raise ValueError('未决操作缺少原活动轮次，已保留回执')
+    directory = root/'mark-actions'/str(base['startedNs'])
+    rows = {r['exportUid']:r for r in read(directory/'plan.json')['discs']}
+    pending_marks = _pending_marks(history, rows)
+    discs = {d['id']:d for d in physical['discs']}
+    wanted = set(pending_marks)
+    if trial:
+        uid = trial.get('uid')
+        if (uid not in old_ranks or trial.get('exportFile') != base['file'] or trial.get('exportWrittenNs') != base['stamp']
+                or trial.get('submittedNs', 0) < base['startedNs'] or trial.get('lineupInventory', base['inventory']) != base['inventory']
+                or trial['before'].get('exportUid') != uid or not same_reading(trial['before'], discs[uid], names)):
+            raise ValueError('未决强化与上轮盘面或库存不符')
+        wanted.add(uid)
+    with uid_reader(scanner, len(ranks), guard, names) as locate:
+        for uid in sorted(wanted, key=ranks.__getitem__):
+            receipt = read(directory/f'uid-{uid}.json', {})
+            if (receipt.get('uid') != uid or receipt.get('rank') != old_ranks[uid] or not receipt.get('disc')
+                    or uid in base['protected'] or receipt.get('revision') != base.get('revision')):
+                raise ValueError('未决操作缺少同轮已定位实物回执')
+            pending = trial if trial and trial['uid'] == uid else None
+            marker = pending_marks.get(uid)
+            if marker and marker.get('inventory') != base['inventory']:
+                raise ValueError('未决标记未绑定上轮计划')
+            disc, _ = locate(uid, ranks[uid], discs[uid], pending_trial=pending, allow_control_change=bool(marker))
+            guard()
+            if pending:
+                if read(root/RECEIPT) != pending:
+                    raise ValueError('强化回执已变化')
+                if same_reading(pending['before'], disc, names):
+                    save(root/RECEIPT, dict(pending, status='unchanged', note='增量续跑前复读，仍为原等级'))
+                elif disc['level'] == pending['target'] and advanced(pending['before'], disc):
+                    finalize(root, pending, disc, copy_verified=True)
+                else:
+                    raise ValueError('上次扣料结果尚未确认')
+            if marker:
+                from .store import fingerprint
+                fp = fingerprint(disc)
+                history = read(root/'markers.json', {})
+                if history.get(fp) != marker or marker.get('uid') != uid or marker.get('values') != disc['observedValues']:
+                    raise ValueError('上次标记与实物不符')
+                base['review'] = sorted(set(base['review']) | {uid})
+                save(root/CHECKPOINT, base)
+                history[fp] = dict(state='already-discarded' if disc['trash'] else 'manual-keep', uid=uid,
+                                   action='observed', time=time_ns()/1e9, result=dict(lock=disc['lockState'], mark=disc['markState']),
+                                   values=disc['observedValues'], previous=marker)
+                save(root/'markers.json', history)
+    return True
+
+
+def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, ranks, *, working=None, carry=None):
     from .current_actions import CurrentActions, work_needed
     from .dismantle import _merged_final_snapshot, start_single_pass, finalize_single_pass
     from .marks import reconcile_scan
@@ -146,15 +255,20 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
 
     root = app.root
     cfg, rules, _ = pinned
-    guard = _guard(app, exported, cfg, rules)
+    guard = _guard(app, exported, cfg, rules, daily=working is not None)
     guard()
     ids = set(ranks)
     same_export = _same_export(baseline, exported)
+    if working is not None:
+        if (working.get('ocrBaseInventory') != digest(exported) or planned.get('ocrBaseInventory') != working.get('ocrBaseInventory')
+                or field or working.get('dailyOcrCount') or any(d.get('dailyOcr') for d in working['discs'])):
+            raise ValueError('增量整理未绑定本账号网络基准')
+        exported = working
     active_round = (baseline.get('version') == 2 and baseline.get('account') == root.name
                     and baseline.get('stage') == 'active')
-    if baseline.get('revision') and baseline.get('stage') == 'done' and same_export:
+    if working is None and baseline.get('revision') and baseline.get('stage') == 'done' and same_export:
         raise InventoryUnavailable('本次换版计划已完成，请先刷新国服库存')
-    revised = baseline.get('revision') and baseline.get('stage') == 'active'
+    revised = working is None and baseline.get('revision') and baseline.get('stage') == 'active'
     refreshed = False
     if active_round and not same_export and (revised or baseline.get('lineupAlgorithm') != planned.get('lineupAlgorithm')):
         previous = read(root/PROGRESS, {})
@@ -219,11 +333,12 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
         from .service import lineup_report_current
         if not lineup_report_current(planned, cfg):
             raise ValueError('三队计划使用旧版算法，请按当前规则重算')
-        if active_round and not refreshed and baseline.get('lineupAlgorithm') != planned.get('lineupAlgorithm'):
+        if working is None and active_round and not refreshed and baseline.get('lineupAlgorithm') != planned.get('lineupAlgorithm'):
             from .round_revision import reconcile_before_revision
             reconcile_before_revision(root, scanner, exported, ranks, baseline, wiki, guard)
             raise ValueError('旧轮次回执已核对，请用 replan_round.py 生成并启用新计划')
-        record, directory, report = _open_round(root, baseline, exported, planned, rules, field)
+        record, directory, report = _open_round(root, baseline, exported, planned, rules, field,
+                                                daily_ranks=ranks if working is not None else None, carry=carry)
     frozen, review = set(record['protected']), set(record['review'])
     rows = {r['exportUid']:r for r in report['discs']}
     lower_grades = {disc['id'] for disc in exported['discs'] if disc['rarity'] in ('A', 'B')}
@@ -243,12 +358,16 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
     if pending and pending.get('uid') not in ids:
         raise ValueError('上次试强化尚无本账号可核对的实物编号')
     final = {uid:expected[uid] for uid in read(directory/'queue.json')['carriedDone']} if revised else {}
+    inherited = read(directory/'carry.json', {}) if record.get('ocrBaseInventory') else {}
+    final.update((uid, expected[uid]) for uid in inherited.get('done', ()))
     restored = {}
 
     def persist(uid, stage, disc=None, row=None, **fields):
         receipt = dict(uid=uid, rank=ranks[uid], stage=stage, updatedNs=time_ns(), **fields)
         if revised:
             receipt['revision'] = record['revision']
+        if expected[uid].get('ocrLocal'):
+            receipt['ocrLocal'] = True
         if disc is not None:
             receipt.update(disc=disc, row=row)
         save(directory/f'uid-{uid}.json', receipt)
@@ -304,6 +423,8 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
 
     # A later finished tier may have changed a previously completed peer's keep/discard decision.
     waiting = {uid for uid in ids if needed(uid)} | set(old_marks)
+    if inherited:
+        waiting.update(uid for uid in inherited['unfinished'] if uid not in restored)
     waiting.update(uid for uid, r in restored.items() if r['stage'] != 'done')
     if pending:
         waiting.add(pending['uid'])
@@ -375,6 +496,8 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
                                     trash=state['mark']=='marked', markState=state['mark'])
                 started = perf_counter()
                 disc, _ = locate(uid, ranks[uid], previous, pending_trial=pending, allow_control_change=uid in old_marks)
+                if previous.get('ocrLocal'):
+                    disc['ocrLocal'] = True
                 # Wall seconds per stage, so a live run shows where each UID's time went.
                 timing = dict(locate.timing)
                 guard()

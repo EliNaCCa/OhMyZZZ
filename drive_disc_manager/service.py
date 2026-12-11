@@ -215,8 +215,9 @@ def round_fifteen(report):
 
 def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=False, verified_game=False,
             cn_plan=None, field=None, game_discards=(), expected_inventory=None, triage_only=False, network_plan=None,
-            daily=False, mys_targets=False, fifteen_at_start=None, lineup_stock=None):
-    if daily and (verified_game or cn_plan is not None or network_plan is not None or field or game_discards):
+            daily=False, mys_targets=False, fifteen_at_start=None, lineup_stock=None, working_inventory=None):
+    if daily and (verified_game or cn_plan is not None or network_plan is not None or field or game_discards
+                  or working_inventory is not None):
         raise ValueError('增量 OCR 预览不能用于游戏操作')
     if any(item is not None and item.get('dailyOcrCount') for item in (cn_plan, network_plan)):
         raise ValueError('增量 OCR 待网络校准，不能用于游戏操作')
@@ -225,9 +226,17 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
     inputs = dict(cfg, inventorySource='ocr') if verified_game else cfg
     canonical = read(snapshot_path(root, inputs))
     canonical_inventory = digest(canonical)
-    if expected_inventory is not None and canonical_inventory != expected_inventory:
+    if working_inventory is not None:
+        if (inputs.get('inventorySource') != 'cn_export' or not isinstance(working_inventory, dict)
+                or working_inventory.get('ocrBaseInventory') != canonical_inventory):
+            raise ValueError('增量工作库存与当前国服基准不符')
+        if (working_inventory.get('dailyOcrCount')
+                or any(d.get('dailyOcr') for d in working_inventory.get('discs', []))):
+            raise ValueError('未经锚点确认的增量 OCR 只能用于整理预览')
+    planned_inventory = digest(working_inventory) if working_inventory is not None else canonical_inventory
+    if expected_inventory is not None and planned_inventory != expected_inventory:
         raise ValueError('国服库存已更新，请重新整理')
-    z = canonical
+    z = working_inventory if working_inventory is not None else canonical
     if daily and not verified_game and inputs.get('inventorySource') == 'cn_export':
         z = daily_preview_inventory(root, canonical)
     dictionary = read(wiki) if wiki and Path(wiki).is_file() else {}
@@ -319,7 +328,7 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
                     # A missing team simulation must never turn into actionable single-disc scores.
                     lineup_stock = dict(inventory=digest(z), config=digest(cfg['profiles']), rules=digest(rules),
                                         error=f'三队留盘模拟失败 · {exc}')
-        if cn_plan is not None:
+        if cn_plan is not None and fifteen_at_start is None:
             fifteen_at_start = round_fifteen(cn_plan)
         report = plan(z,inspection_cfg,rules,names,candidates,
                       wiki=dictionary, known_owned=known_agents(root), history=history, comparison=comparison,
@@ -328,6 +337,9 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
                       game_discards=game_discards, kept_builds=kept_builds if triage_only else None,
                       lineup_stock=lineup_stock)
     report['configuration'] = digest(cfg)
+    if working_inventory is not None:
+        report['ocrBaseInventory'] = canonical_inventory
+        report['ocrLocalCount'] = sum(d.get('ocrLocal') is True for d in z['discs'])
     if cn_plan is not None:
         from .inventory_comparison import execution_plan
         from .loadout import fielded_profiles

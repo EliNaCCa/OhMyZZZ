@@ -41,7 +41,7 @@ def leave_disc_detail(scanner, guard):
 
 
 def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, confirm=True, resume=None,
-                   progress=None, reference=None):
+                   progress=None, reference=None, require_controls=None):
     """Read the newest `count` discs by place, newest first; exact allows any count up to the whole warehouse.
 
     Three rows are read per screen and the list advances two, so each screen's first row must match discs
@@ -56,6 +56,9 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
     anything else raises ResumeMismatch. Scroll counts alone never place the saved screen.
     A reference is an independently verified, acquisition-ordered inventory. With one, each new
     position must match that inventory, so the overlap need not be read again on every screen.
+    A selection-border failure discards only the current screen's partial readings and re-anchors one fresh
+    viewport. This covers the native grid recentering an edge card without turning 45 good cards into a resume
+    token; a repeated failure stops the read.
     """
     from one_dragon.base.geometry.point import Point
     from .warehouse_seats import COLUMNS, ROWS, SCREEN
@@ -110,7 +113,7 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
         return shot
 
     def read_card(grid, shot, point, center, col):
-        options = {'require_controls': False} if exact else {}
+        options = {'require_controls':not exact if require_controls is None else require_controls}
         for attempt in range(2):
             if not grid.click(center):
                 raise ValueError('没能选中当前盘位')
@@ -187,11 +190,13 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
             if len(discs) < total:
                 grid.scroll(advance)
                 sleep(.55)
+        restarted = False
         while len(discs) < limit:
+            screen_start, screen_count = start, len(discs)
             shot = frame()
             current_thumb = scroll_thumb(shot) if total > SCREEN else None
             if total > SCREEN and (current_thumb is None or (not discs and current_thumb[1] > 7)
-                                   or (thumb is not None and current_thumb[1] <= thumb[1])):
+                                   or (thumb is not None and not restarted and current_thumb[1] <= thumb[1])):
                 raise ValueError(f'仓库滚动位置未确认，已核对 {len(discs)} 张')
             thumb = current_thumb
             points = grid.detect(shot)
@@ -203,6 +208,7 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
             starts = [0] if first_screen else [i for i in range(start+COLUMNS, start+advance*COLUMNS+1, COLUMNS)
                                                if i+skip < len(discs) + (reference is not None) and i <= last_start]
             seen = []
+            restart = False
             for row in range(skip//COLUMNS, min(len(rows), ROWS)):
                 line = rows[row]
                 for col, point in enumerate(line[:COLUMNS]):
@@ -214,6 +220,13 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                     center = Point(167 + 135*col, 275 + 174*row if first_screen else point.y - 44)
                     try:
                         disc = read_card(grid, shot, point, center, col)
+                    except SelectionUnconfirmed as exc:
+                        start = screen_start
+                        del discs[screen_count:]
+                        if restarted:
+                            raise ValueError(f'已核对 {len(discs)} 张 · 当前盘选中框连续未读清') from exc
+                        restarted = restart = True
+                        break
                     except ValueError as exc:
                         raise ValueError(f'已核对 {len(discs)} 张 · {exc}') from exc
                     if not checked_values(disc, 1):
@@ -240,12 +253,17 @@ def read_front_row(scanner, total, guard, count, *, previous=None, exact=False, 
                             if progress:
                                 progress(discs, start, thumb)
                             return discs
+                if restart:
+                    break
                 if skip+len(seen) != (row+1)*COLUMNS or (row == ROWS-2 and start < last_start):
                     break
+            if restart:
+                continue
             if len(starts) != 1 or skip+len(seen) != (SCREEN-COLUMNS if start < last_start else SCREEN):
                 raise ValueError(f'仓库盘位未读齐，已核对 {len(discs)} 张')
             if progress:
                 progress(discs, start, thumb)
+            restarted = False
             grid.scroll(advance)
             sleep(.55)
         return discs
@@ -277,7 +295,7 @@ def verify_new_discs(scanner, guard, previous, current, names):
     return [disc['id'] for disc in reversed(wanted)]
 
 
-def daily_read(app, pinned, wiki):
+def _daily_read(app, pinned, wiki, previous=None):
     from .daily_stock import plan, record as keep_new
     from .scanner_data import open_scanner
     from .scanner_ocr.adapter import scanner_status
@@ -300,26 +318,103 @@ def daily_read(app, pinned, wiki):
     leave_disc_detail(scanner, guard)
     total = enter_warehouse(scanner, guard)
     cfg = pinned[0]
-    stock = plan(app.root, cfg, total)
-    if stock:
-        # One read covers the growth since the verified CN inventory and the known discs right behind it.
-        observed = read_front_row(scanner, total, guard, stock['count'], exact=True)
+    stock = plan(app.root, cfg, total, previous=previous)
+    observed = None
+    if stock and not stock.get('error'):
+        # Read the middle rows on scrolled pages so selecting a clipped edge card cannot move the list.
+        observed = read_front_row(scanner, total, guard, stock['count'], exact=True, confirm=False, require_controls=True)
         discs = observed[:max(stock['gain'], min(3, total))]
     else:
-        previous = read(app.root/'recent-discs.json', {})
-        if previous.get('status') != 'verified' or str(previous.get('account')) != str(app.account):
-            previous = {'warehouseCount': read(app.root/'scan-observations.json', {}).get('total')}
-        discs = read_front_row(scanner, total, guard, 3, previous=previous)
+        recent = read(app.root/'recent-discs.json', {})
+        if recent.get('status') != 'verified' or str(recent.get('account')) != str(app.account):
+            recent = {'warehouseCount':read(app.root/'scan-observations.json', {}).get('total')}
+        discs = read_front_row(scanner, total, guard, 3, previous=recent)
     guard()
     dictionary = read(wiki, {})
     if stock:
-        keep_new(app.root, stock, observed, equipment_names(dictionary) | cfg.get('aliases', {}), time())
-    record = dict(account=app.account, started=started, finished=time(), status='verified',
+        keep_new(app.root, stock, observed or [], equipment_names(dictionary) | cfg.get('aliases', {}), time())
+    recent = dict(account=app.account, started=started, finished=time(), status='verified',
                   warehouseCount=total, discs=discs, rules=pinned[1].get('version'))
-    record['rows'] = describe(app.root, record, dictionary, pinned=pinned)
+    recent['rows'] = describe(app.root, recent, dictionary, pinned=pinned)
     guard()
-    save(app.root/'recent-discs.json', record)
-    return len(discs)
+    save(app.root/'recent-discs.json', recent)
+    return len(discs), stock
+
+
+def daily_read(app, pinned, wiki):
+    """Keep the original latest-disc / preview-only caller contract."""
+    return _daily_read(app, pinned, wiki)[0]
+
+
+def collect_daily_working(app, pinned, wiki, cn_ranks, previous=None):
+    """Read the live prefix and anchors, then return an executable whole snapshot and its ranks.
+
+    previous may refresh any local anchors from valid old-round receipts. Zero growth is a real anchor check;
+    a shrink, equal-count displacement, unknown controls or stale proof raises instead of returning the CN base.
+    """
+    from .daily_stock import current, working_inventory
+    from .store import read
+
+    _, stock = _daily_read(app, pinned, wiki, previous=previous)
+    result = working_inventory(app.root, stock['cn'], cn_ranks) if stock else None
+    if result is None:
+        cn = stock['cn'] if stock else read(app.root/'cn-inventory.json', {})
+        state = current(app.root, cn)
+        reason = state.get('stalled') if state else None
+        raise ValueError(reason or '本次新旧库存合计、可信顺序或三个旧盘锚点未完成核对')
+    return result
+
+
+def collect_dismantle(app, pinned, wiki, cn, cn_ranks, previous, previous_ranks, selected_uids, batch):
+    """Verify one native batch's surviving anchors at their compressed ranks, then return the rebased working.
+
+    The durable batch receipt makes a crash/retry idempotent. No missing-total inference is persisted without
+    the requested two-sided physical readings; any failed first proof stalls this CN generation's daily stock.
+    """
+    from .daily_stock import current, plan_dismantle, record_dismantle, working_inventory
+    from .scanner_data import open_scanner
+    from .scanner_ocr.adapter import scanner_status
+    from .store import equipment_names, read
+    from .uid_reposition import uid_reader
+    from .warehouse import enter_warehouse
+
+    ctx = app.ctx
+    def guard():
+        if ctx.current_instance_idx != app.account or not ctx.run_context.is_context_running:
+            raise ValueError('任务已停止或账号已切换')
+        if not ctx.controller.game_win.is_win_active:
+            raise ValueError('游戏窗口已失去焦点')
+
+    guard()
+    ready, reason = scanner_status(ctx, app.account)
+    if not ready:
+        raise ValueError(reason)
+    scanner = open_scanner(ctx, app.account, app.group)
+    leave_disc_detail(scanner, guard)
+    total = enter_warehouse(scanner, guard)
+    proof = plan_dismantle(app.root, cn, cn_ranks, previous, previous_ranks, selected_uids, total, batch)
+    names = equipment_names(read(wiki, {})) | pinned[0].get('aliases', {})
+    if proof.get('error'):
+        record_dismantle(app.root, proof, {}, names, time())
+        raise ValueError(proof['error'])
+    if not proof.get('already'):
+        observed = {}
+        try:
+            with uid_reader(scanner, total, guard, names) as locate:
+                for anchor in proof['anchors']:
+                    _, sample = locate(anchor['uid'], anchor['rank'], anchor['disc'])
+                    observed[anchor['uid']] = dict(rank=anchor['rank'], disc=sample)
+            guard()
+        except Exception:
+            record_dismantle(app.root, proof, observed, names, time())
+            raise
+        if not record_dismantle(app.root, proof, observed, names, time()):
+            state = current(app.root, cn)
+            raise ValueError((state or {}).get('stalled') or '拆解存活锚点未通过')
+    result = working_inventory(app.root, cn, cn_ranks)
+    if result is None:
+        raise ValueError('拆解后的库存、批号或排名尚未完成核实')
+    return result
 
 
 def describe(root, record, wiki, *, pinned=None):

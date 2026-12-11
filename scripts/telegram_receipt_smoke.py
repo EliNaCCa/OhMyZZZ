@@ -120,10 +120,13 @@ with TemporaryDirectory() as tmp:
     }
     for number in range(100):
         uid = str(200 + number)
+        if number == 1:
+            uid = 'ocr-proven-generation-17'
         marked_disc = dict(disc(uid, marked=True), rarity='A' if number == 0 else 'S')
-        marked_row = row(uid, decision='已弃置', marked=True)
+        local = number == 1
+        marked_row = dict(row(uid, decision='已弃置', marked=True), ocrLocal=local)
         rows[uid] = marked_row
-        plan['discs'].append(row(uid, decision='弃置候选'))
+        plan['discs'].append(dict(row(uid, decision='弃置候选'), ocrLocal=local))
         save(round_dir/f'uid-{uid}.json', dict(uid=uid, rank=10 + number, stage='done',
                                                updatedNs=INVOKED + 10_000 + number, disc=marked_disc, row=marked_row))
         markers[uid] = dict(uid=uid, state='marked', action='mark', result=dict(mark='marked'), inventory=INVENTORY,
@@ -142,7 +145,8 @@ with TemporaryDirectory() as tmp:
     assert (receipt.upgraded_discs, receipt.upgraded_tiers, receipt.newly_marked, receipt.deferred) == (2, 3, 101, 1)
     assert '实际强化 2 张 · 新标弃置 101 张' in text
     assert '逐档' not in text and '备盘' not in text and '升满上界' not in text
-    assert all(f'UID {number} ·' in text for number in range(201, 300))
+    assert all(f'UID {number} ·' in text for number in range(202, 300))
+    assert '本周增量盘 17 ·' in text and 'ocr-proven-generation-17' not in text
     assert all(f'UID {uid} ·' not in text for uid in (104, 105, 106, 200))
     first_line = next(line for line in text.splitlines() if line.startswith('UID 101 ·'))
     assert '4号位 +6' in first_line and 'atk_ 46%' in first_line and 'crit_ 7.2%' in first_line

@@ -400,7 +400,8 @@ def build_round_receipt(root: Path | str, invoked_ns: int) -> RoundReceipt | Non
         lock = (final or {}).get('lockState', control.get('lock'))
         status = {'marked': '已标弃置', 'unmarked': '未标弃置'}.get(mark, '弃置状态待核')
         status += ' · ' + {'locked': '已锁', 'unlocked': '未锁'}.get(lock, '锁定状态待核')
-        lines.append(f'UID {uid} · {suit} {slot}号位 +{level} · 主 {main} · 副 {substats} · {status}')
+        identity = f"本周增量盘 {uid.rsplit('-', 1)[-1]}" if row.get('ocrLocal') else f'UID {uid}'
+        lines.append(f'{identity} · {suit} {slot}号位 +{level} · 主 {main} · 副 {substats} · {status}')
     header = [f'金盘 实际强化 {upgraded} 张 · 新标弃置 {marked} 张']
     if deferred:
         header.append(f'待升 {deferred} 张 · {shortage}')

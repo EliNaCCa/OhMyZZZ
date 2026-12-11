@@ -1,4 +1,4 @@
-"""Provisional CN rows rank in previews without acquiring game-action identities."""
+"""Daily overlays stay preview-only; attested OCR rows keep distinct local execution identities."""
 import argparse
 import sys
 from pathlib import Path
@@ -64,6 +64,36 @@ def smoke():
     assert {row['buildId'] for row in new_rows} == {'ocr-new/0', 'ocr-new/1'}
     assert all('exportUid' not in row for row in new_rows)
 
+    # An attested working inventory is different from the display overlay: equal OCR panels still have
+    # independent persistent local identities and can participate in the ordinary UID execution plan.
+    first = dict(temporary, id='ocr-abc123-1', ocrLocal=True)
+    first.pop('dailyOcr')
+    second = dict(first, id='ocr-abc123-2')
+    working = inventory([*canonical['discs'], first, second])
+    working['ocrBaseInventory'] = digest(canonical)
+    def local_candidates(_url, _profile, pool, _current):
+        assert {'ocr-abc123-1', 'ocr-abc123-2'} <= {row['id'] for row in pool}
+        return [dict(ids=[str(slot) for slot in range(1, 6)]+['ocr-abc123-2'], outputScore=100, critRate=100)]
+    executable = plan(working, cfg, {}, {'SwingJazz':'摇摆爵士'}, local_candidates)
+    assert not executable['issues'] and executable['inventory'] == digest(working)
+    assert executable['assignments']['冰队']['ids'][-1] == 'ocr-abc123-2'
+    local_rows = {row['id']:row for row in executable['discs'] if row.get('ocrLocal')}
+    assert local_rows.keys() == {'ocr-abc123-1', 'ocr-abc123-2'}
+    for uid, row in local_rows.items():
+        assert row['exportUid'] == row['localUid'] == uid and row['buildId'] == uid
+        assert not row['ambiguous'] and not row.get('dailyOcr')
+        assert not any(key.startswith('cn-uid/') for key in row['pinKeys'])
+        assert row['explanation'][0] == '增量 OCR 本地编号 · 待网络校准'
+
+    # The old control snapshot, not the levels in a later working inventory, defines read-only +15 discs.
+    round_levels = dict(working, discs=[dict(d, level=15) if d['id'] in {'1', '2', 'ocr-abc123-1'} else d
+                                       for d in working['discs']])
+    round_rows = {row['id']:row for row in plan(
+        round_levels, dict(cfg, profiles=[], protect15=True), {}, {'SwingJazz':'摇摆爵士'},
+        fifteen_at_start={'1', 'ocr-abc123-1'})['discs']}
+    assert round_rows['1'].get('frozenFifteen') and round_rows['ocr-abc123-1'].get('frozenFifteen')
+    assert not round_rows['2'].get('frozenFifteen')  # Reached +15 during this round.
+
     display_only = plan(combined, dict(cfg, profiles=[], autoUpgrade=True), {}, {'SwingJazz':'摇摆爵士'})
     provisional = display_only['discs'][-1]
     assert all(key not in provisional for key in ('checkForDiscard', 'upgrade', 'upgradeFloor', 'spendingFloors', 'outgrown'))
@@ -103,6 +133,37 @@ def smoke():
             unchanged = preview(root, refresh=False, daily=True)
         assert 'previewInventory' not in unchanged and 'dailyOcrCount' not in unchanged
         assert not unchanged['warnings'] and len(unchanged['discs']) == 6
+
+        with patch('drive_disc_manager.service.daily_preview_inventory', side_effect=AssertionError('preview overlay')):
+            worked = preview(root, refresh=False, working_inventory=round_levels,
+                             expected_inventory=digest(round_levels),
+                             fifteen_at_start={'1', 'ocr-abc123-1'})
+        assert worked['inventory'] == digest(round_levels) != digest(canonical)
+        assert worked['ocrBaseInventory'] == digest(canonical) and worked['ocrLocalCount'] == 2
+        assert 'dailyOcrCount' not in worked and 'previewInventory' not in worked and not worked['warnings']
+        worked_rows = {row['id']:row for row in worked['discs']}
+        assert worked_rows['ocr-abc123-1']['exportUid'] == 'ocr-abc123-1'
+        assert worked_rows['ocr-abc123-2']['exportUid'] == 'ocr-abc123-2'
+        assert worked_rows['1'].get('frozenFifteen') and worked_rows['ocr-abc123-1'].get('frozenFifteen')
+        assert not worked_rows['2'].get('frozenFifteen')
+        assert (root/'cn-inventory.json').read_bytes() == before
+
+        for invalid, message in (
+                (dict(working, ocrBaseInventory=digest({})), '与当前国服基准不符'),
+                (dict(combined, ocrBaseInventory=digest(canonical)), '只能用于整理预览')):
+            try:
+                preview(root, refresh=False, working_inventory=invalid)
+            except ValueError as error:
+                assert message in str(error)
+            else:
+                raise AssertionError('an unattested or foreign working inventory was accepted')
+        try:
+            preview(root, refresh=False, daily=True, working_inventory=working)
+        except ValueError as error:
+            assert '不能用于游戏操作' in str(error)
+        else:
+            raise AssertionError('the preview-only entry accepted an execution inventory')
+        assert (root/'cn-inventory.json').read_bytes() == before
     return combined, cfg
 
 
@@ -148,21 +209,20 @@ def ui_smoke(home, combined):
             status = ManagerApp.manage_inventory(manager)
         assert not status.startswith('FAIL'), status
         assert '已读最近 3 张盘 · 增量 OCR 待网络校准 1 张' in status
-        # A second day on the same weekly export should count as a successful OCR run even with automation on.
+        # Once writes are enabled, the same weekly baseline feeds the ranked daily workflow.
         from drive_disc_manager.incremental_marks import FILE as CHECKPOINT
         save(root/'config.json', dict(cfg, applyMarkers=True, autoUpgrade=True))
         save(root/CHECKPOINT, dict(version=1, account='1', file=canonical['exportFile'], facts={'1': {}}, finished=2))
         with (patch('drive_disc_manager.reader_region.align_source'),
               patch('drive_disc_manager.cn_reader.current_status', return_value=(None, '等待本周登录库存')),
-              patch('drive_disc_manager.recent_discs.daily_read', return_value=3) as daily_read,
-              patch('drive_disc_manager.cn_export.refresh', side_effect=ValueError('需走库存核对'))):
-            assert ManagerApp.manage_inventory(manager) == status
-            daily_read.assert_called_once()
-            with patch('drive_disc_manager.upgrade.pending_trial', return_value={'uid': '1'}):
-                assert ManagerApp.manage_inventory(manager) == 'FAIL 需走库存核对'
+              patch('drive_disc_manager.recent_discs.daily_read', side_effect=AssertionError('只读预览不能代替整理')),
+              patch('drive_disc_manager.incremental_marks.daily_ranked', return_value='增量整理完成') as ranked,
+              patch('drive_disc_manager.cn_export.refresh', side_effect=AssertionError('日常整理不刷新网络库存'))):
+            assert ManagerApp.manage_inventory(manager) == '增量整理完成'
+            assert ranked.call_args.args[:2] == (manager, canonical)
             (root/CHECKPOINT).unlink()
-            assert ManagerApp.manage_inventory(manager) == 'FAIL 需走库存核对'
-        daily_report = read(root/'cn-preview.json')
+            assert ManagerApp.manage_inventory(manager) == '增量整理完成'
+        daily_report = preview(root, refresh=False, daily=True)
         assert daily_report['dailyOcrCount'] == 1 and len(daily_report['discs']) == 7
         widget = ManagerInterface(ctx)
         widget.on_interface_shown()

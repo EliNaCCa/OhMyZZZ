@@ -66,7 +66,7 @@ def physical_view(exported, ranks, base, selected, spends, history):
     known = {}
     for r in selected:
         uid = r['uid']
-        if uid in rank_receipts or uid not in physical or r['rank'] != ranks[uid] or r['stage'] not in ('selected','tier','done','interrupted'):
+        if uid in rank_receipts or uid not in physical or r['rank'] != ranks[uid] or r['stage'] not in ('selected','tier','done','interrupted','deferred'):
             raise ValueError('UID 回执与当前账号获得顺序或处理阶段不符')
         rank_receipts[uid] = r
         d = physical[uid]

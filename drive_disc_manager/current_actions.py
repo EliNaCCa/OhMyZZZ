@@ -92,6 +92,8 @@ class CurrentActions:
         self.timing[key] = round(self.timing.get(key, 0) + perf_counter() - start, 3)
 
     def _store(self, uid, disc):
+        if self.rows[uid].get('ocrLocal'):
+            disc['ocrLocal'] = True
         self.snapshot['discs'][self.indices[uid]] = disc
 
     def _rerank(self, row):
@@ -191,6 +193,8 @@ class CurrentActions:
                 (disc['ownerState'], bool(disc.get('location'))) not in (('bag', False), ('worn', True))):
             raise ValueError('这张盘的锁定、弃置或穿戴状态未读清')
         fp = fingerprint(disc)
+        if self.marker.history.get(fp, {}).get('uid') not in (None, uid):
+            raise ValueError('同盘面标记回执属于另一张实物，已保留旧回执，请复核')
         row.update(fp=fp, exportUid=uid, observedValues=disc['observedValues'], location=disc.get('location', ''),
                    ownerState=disc['ownerState'], marked=mark == 'marked', scannedLock=lock)
         if row.get('checkForDiscard') and not row['review']:
@@ -229,8 +233,10 @@ class CurrentActions:
         self.timing = {}
         row = self.rows[uid]
         if disc.get('exportUid') != uid or disc.get('id') != uid:
-            raise ValueError('当前盘缺少已核对的国服编号')
+            raise ValueError('当前盘缺少已核对的实物编号')
         expected = self.snapshot['discs'][self.indices[uid]]
+        if bool(expected.get('ocrLocal')) != bool(row.get('ocrLocal')):
+            raise ValueError('本地增量编号与计划来源不符')
         receipt = read(self.root/RECEIPT, {})
         recovered = self._recover(uid, row, disc, expected, receipt)
         unchanged = receipt.get('status') == 'pending' and read(self.root/RECEIPT).get('status') == 'unchanged'
