@@ -54,6 +54,44 @@ def main_stat_miss(row, fields, overrides):
     return ''
 
 
+def opening_explanation(row, *, needs_comparison=False):
+    """Format the shared +0 evidence without deriving a score from a developed disc."""
+    from .game_data import stat_label
+    notes = []
+    opening = list(row.get('openingUses', ()))
+    if row['level'] == 0 and row.get('ownedUses'):
+        # Quotas can leave no trial floor at all. The owned uses still have opening evidence to show.
+        from .owned_stock import use_opening
+        for role in row['ownedUses'].values():
+            evidence = use_opening(row, role)
+            if not any(use.get('label') == evidence['label']
+                       and use.get('weightSource') == evidence['weightSource'] for use in opening):
+                opening.append(evidence)
+    for field, prefix in (('openingUses', ''), ('futureOpeningUses', '未来用途 · ')):
+        for use in opening if field == 'openingUses' else row.get(field, ()):
+            # Receipts may carry this evidence forward to a developed disc. A fresh reading at +3
+            # has no such evidence, so its current rolls must never be presented as its opening.
+            if use.get('level') != 0 or not use.get('initialRolls'):
+                continue
+            stats = '、'.join(
+                f"{stat_label(item['stat'])} {item['score']/10:.1f} 分"
+                f"（{item['rolls']} 档 × {item['weight']/10:.1f}）"
+                for item in use['statScores']) or '无已出现词条'
+            priority = '、'.join(stat_label(stat) for stat in use['priorityHits']) or '无'
+            outcome = '达到起手门槛' if use['passes'] else '未达起手门槛'
+            if needs_comparison and use['passes']:
+                outcome += '，尚需与同类成品比较'
+            notes.append(
+                f"起手权重 · {prefix}{use['label']}｜{stats}"
+                f"｜总分 {use['score']/10:.1f} / 门槛 {use['requiredScore']/10:.1f} 分"
+                f"｜有效 {use['hits']} / {use['requiredHits']} 条"
+                f"｜首要命中 {priority}（首要线 {use['priorityWeight']/10:.1f} 分/档）"
+                f"｜权重来源 {use.get('weightSource') or '未记录'}｜{outcome}")
+    if not notes and row['level'] > 0 and row.get('ownedUses'):
+        notes.append(f"起手权重 · 缺少可追溯 +0 盘面，当前 +{row['level']} 分数不作为起手分")
+    return notes
+
+
 def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
     """Explain the last verified observation without fabricating an inventory or allocation."""
     from .optimizer import STATS
@@ -69,7 +107,7 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
     reverse = equipment_keys(names)
     values = disc['observedValues']
     reasons = []
-    if disc['lockState'] == 'locked':
+    if disc['lockState'] == 'locked' and not cfg.get('includeOwned', True):
         reasons.append('读取时游戏内已锁定')
     if not cfg.get('includeOwned', True) and cfg['protect15'] and disc['level'] == 15:
         reasons.append('满级盘（+15）')
@@ -93,11 +131,10 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
         reasons.append('手动保护')
     if 'ownerState' in disc:
         row.update(ownerState=disc['ownerState'], location=disc.get('location', ''))
-    if row['marked']:
+    stock = cfg.get('includeOwned', True)
+    if row['marked'] and not stock:
         row['reasons'] = ['读取时游戏已标记弃置']
     else:
-        if disc.get('ownerState') == 'worn' and disc.get('location'):
-            reasons.append('已装备 · '+disc['location'])
         if disc.get('ownerState') == 'unknown':
             row['review'].append('穿戴者头像待复核')
         if disc['rarity'] == 'S' and len(rolls) == len(values['subs']):
@@ -117,13 +154,19 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
                                                                  set_targets=targets, pen_targets=pen_targets),
                      matrix=matrix_keys(fields), local_matrix=matrix_keys(cfg['overrides']))
         if cfg.get('includeOwned', True):
-            from .owned_stock import BLANKET, apply_stock, describe_stock
+            from .owned_stock import BLANKET, apply_stock, describe_stock, future_crit_protected
             from .potential import group_key
             from .reserve_policy import normalized_rule
             all_sets, _, _ = compile_roster([dict(item, selected=True) for item in catalog], fields,
                                             cfg['overrides'], reverse, set_targets=targets, pen_targets=pen_targets)
             describe_stock(row, [item for item in catalog if item['selected'] and item['owned'] and not item['excluded']], all_sets)
+            if row['level'] == 0 and row['ownedUses']:
+                from .owned_stock import use_opening
+                row['openingUses'] = [use_opening(row, use) for use in row['ownedUses'].values()]
             row['reasons'] = [r for r in row['reasons'] if r not in BLANKET]
+            if future_crit_protected(row, cfg):
+                row['reasons'].append('四词条双暴胚子')
+                row['probeAdvice'] = '保留在 +0'
             if not row['review'] and not row['reasons'] and row.get('development'):
                 if not row['ownedUses']:
                     row['probeAdvice'] = ('+0 候选胚子，等全仓比较' if row.get('embryoScore', 0) >= 2 else '当前代理人用不上')
@@ -142,6 +185,9 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
                     limits = dict(cfg, reserve_rules=[normalized_rule(r, reverse) for r in cfg['reserve_rules']])
                     apply_stock([trial, *candidates], limits)
                     row['explanation'] = trial['explanation']
+                    for key in ('openingUses', 'futureOpeningUses'):
+                        if key in trial:
+                            row[key] = trial[key]
                     if trial.get('upgrade'):
                         row['trialUse'] = trial['upgrade']
                         row['probeAdvice'] = f"可试到 +{trial['upgrade']['target']}"
@@ -173,15 +219,25 @@ def probe_trace(record, cfg, rules, wiki, known_owned, *, comparison=None):
                 if miss:
                     row['probeAdvice'] = '不建议试强化'
                     row['explanation'].append(miss)
-    if row['marked']:
+    if row['marked'] and not stock:
         row['probeAdvice'] = '已弃置'
-    elif disc.get('location'):
-        row['probeAdvice'] = '已装备'
-    elif disc['lockState'] == 'locked':
+    elif disc.get('location') and row.get('probeAdvice') == '建议弃置':
+        row['probeAdvice'] = '建议弃置 · 需卸下后拆解'
+    elif disc['lockState'] == 'locked' and not stock:
         row['probeAdvice'] = '已锁定'
     elif '手动保护' in row['reasons']:
         row['probeAdvice'] = '手动保留'
     elif row['review']:
         row['probeAdvice'] = '待核对'
+    if stock and row['marked']:
+        row['explanation'].append('读取时游戏已标记弃置，按全仓排名核对是否需要取消弃置')
+    opening = row.get('trialUse', {}).get('opening')
+    if row['level'] == 0 and opening and not row.get('openingUses'):
+        purpose = row['trialUse']['purpose']
+        source = next((use.get('weightSource') for use in row.get('ownedUses', {}).values()
+                       if use['label'] == purpose), '备用规则')
+        row['openingUses'] = [dict(opening, label=purpose, weightSource=source)]
+    row['explanation'].extend(note for note in opening_explanation(row, needs_comparison=comparison is None)
+                              if note not in row['explanation'])
     return row, dict(rules=rules.get('version'), traceRules=rule_book([row], rules, cfg['overrides'],
                                                                      current_conflicts(rules,cfg['overrides'])))

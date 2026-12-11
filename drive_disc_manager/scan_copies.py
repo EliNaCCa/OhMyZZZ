@@ -54,6 +54,25 @@ def scroll_thumb(image):
     return thumbs[0] if len(thumbs) == 1 else None
 
 
+def settle_scroll(grid, guard):
+    """A frame whose scrollbar and detected card points have both stopped moving."""
+    from time import sleep
+
+    previous = None
+    for _ in range(24):
+        guard()
+        image = grid.screenshot()
+        if image is not None:
+            thumb = scroll_thumb(image)
+            points = grid.detect(image)
+            signature = thumb, tuple(sorted((point.x, point.y) for point in points))
+            if thumb is not None and points and signature == previous:
+                return image, thumb, points
+            previous = signature
+        sleep(.25)
+    return None
+
+
 def viewport_stamp(image, selected_col, thumb=None):
     """Match scroll position and neighboring cards when comparing rows in one column."""
     import cv2

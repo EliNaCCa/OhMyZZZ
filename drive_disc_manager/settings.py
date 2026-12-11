@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QWidget,
     QTableWidgetItem,QFileDialog,QInputDialog,QMessageBox,QAbstractItemView,QStackedWidget)
 from .store import account_folder, read,save,config,import_inventory,digest,equipment_names,equipment_keys,snapshot_path,preview_path
 from .store import is_pinned, known_agents, toggle_pin
-from .service import daily_preview_inventory, preview
+from .service import daily_preview_inventory, lineup_report_current, preview
 from .subscriptions import sync, current_conflicts, can_merge, effective, field_tabs, resolve_conflict, save_config, save_config_draft, save_field_override
 from qfluentwidgets import (PushButton, PrimaryPushButton, DropDownPushButton, RoundMenu,
                             TableWidget, CheckBox, ComboBox, SpinBox, LineEdit, PlainTextEdit, ScrollArea, BodyLabel, StrongBodyLabel, SubtitleLabel, FluentIcon)
@@ -292,7 +292,7 @@ class ManagerInterface(BaseInterface):
             ('applyMarkers', FluentIcon.FILTER, '自动标记驱动盘', '要留的锁定，要拆的标记为弃置。'),
             ('autoUpgrade', FluentIcon.UP, '试强化潜力盘', '每升 3 级比较一次，还能超过同类成品就继续升。'),
             ('protect15', FluentIcon.ACCEPT, '保留满级盘（+15）', None),
-            ('protectNaturalCrit', FluentIcon.TILES, '保留四词条双暴胚子', '掉落时就有四条副属性，同时带暴击率和暴击伤害。强化后也保留。'),
+            ('protectNaturalCrit', FluentIcon.TILES, '保留四词条双暴胚子', '按配队整理时，额外保留暂时用不上、天然四词条且带双暴的 +0 胚子，不占普通胚子名额。'),
             ('rotateSpareLocks', FluentIcon.SYNC, '优先留更好的备用盘', '同类盘按你的备用规则比较。先锁新盘，再解开旧备用盘。你手动锁的盘会保留。'),
         ]:
             toggle = SwitchSettingCard(icon=icon, title=title)
@@ -830,8 +830,11 @@ class ManagerInterface(BaseInterface):
                     changed_inputs.append('游戏扫描记录')
             if self.report.get('managerVersion') != PLUGIN_VERSION:
                 changed_inputs.append('插件版本')
-            if self.cfg.get('includeOwned') and self.report.get('stockRevision') != 1:
+            from .owned_stock import STOCK_REVISION
+            if self.cfg.get('includeOwned') and self.report.get('stockRevision') != STOCK_REVISION:
                 changed_inputs.append('驱动盘留盘规则')
+            if not lineup_report_current(self.report, self.cfg):
+                changed_inputs.append('同场留盘算法或核心出场偏好')
             if self.report.get('assignments') and not self.report.get('fullCritPriority'):
                 changed_inputs.append('配装排序')
             if self.report.get('configuration') != self.config_hash:
@@ -860,8 +863,7 @@ class ManagerInterface(BaseInterface):
         for key,toggle in self.flags.items(): toggle.setValue(bool(self.cfg.get(key)), emit_signal=False)
         self.rina_priority.setChecked(self.cfg['rinaPenPriority'])
         self.flags['autoFullReview'].setVisible(cn_export)
-        for key in ('protect15', 'protectNaturalCrit'):
-            self.flags[key].setVisible(not self.cfg.get('includeOwned', True))
+        self.flags['protect15'].setVisible(not self.cfg.get('includeOwned', True))
         self.auto_sync.setChecked(self.cfg['auto_sync'])
         from datetime import datetime
         updated = self.rules.get('updated')
@@ -1100,7 +1102,7 @@ class ManagerInterface(BaseInterface):
             if all(agents) and len(set(agents)) == 3:
                 try:
                     predicted, _, lead_name = apply_native_team(profiles, draft['indices'], values,
-                        canonical=draft['canonical'], history=self.cfg.get('teamLineupHistory'))
+                        canonical=draft['canonical'], history=self.cfg.get('teamLineupHistory'), ranks=draft['ranks'])
                 except ValueError:
                     pass  # The picker can contain an invalid lineup until the next edit.
                 else:
@@ -1366,8 +1368,8 @@ class ManagerInterface(BaseInterface):
         members = []
         for profile in lineup:
             name = canonical(profile_agent(profile))
-            members.append(dict(agent=name, mindscape=profile.get('mindscape', ranks.get(name, 0))))
-            ranks[name] = members[-1]['mindscape']
+            members.append(dict(agent=name, mindscape=ranks.get(name, profile.get('mindscape', 0))))
+            ranks.setdefault(name, members[-1]['mindscape'])
         members.extend(dict(agent='', mindscape=0) for _ in range(3 - len(members)))
         candidates.extend([] for _ in range(3 - len(candidates)))
         values = dict(name=lead.get('nativeTeamName') or group, simultaneous=group,
@@ -1444,7 +1446,8 @@ class ManagerInterface(BaseInterface):
 
     def save_native_team(self):
         draft = self.team_draft
-        self.save_team_values(draft['token'], draft['indices'], draft['canonical'], self.team_draft_values())
+        self.save_team_values(draft['token'], draft['indices'], draft['canonical'], self.team_draft_values(),
+                              ranks=draft['ranks'])
 
     def swap_card_slot(self, row, slot):
         draft = self.card_draft(row)
@@ -1546,12 +1549,12 @@ class ManagerInterface(BaseInterface):
         else:
             self.render_team_cards(row, keep_picker=True)
 
-    def save_team_values(self, token, indices, canonical, values):
+    def save_team_values(self, token, indices, canonical, values, *, ranks=None):
         from .native_team import apply_native_team
         from .roster import scanner_agent_key
         wiki = read(wiki_path(), {})
         profiles, removed, selected = apply_native_team(
-            token[2]['profiles'], indices, values, canonical=canonical,
+            token[2]['profiles'], indices, values, canonical=canonical, ranks=ranks,
             agent_key=lambda name: scanner_agent_key(wiki, name), history=token[2].get('teamLineupHistory'))
         field = token[2].get('fieldProfile', '')
         self.save_team_config(token, dict(token[2], profiles=profiles, fieldProfile='' if field in removed else field), selected)
@@ -1571,9 +1574,19 @@ class ManagerInterface(BaseInterface):
     def squad_text(self, profile):
         if 'mindscape' not in profile and not profile.get('squad'):
             return ''
+        from .mys_roster import cached_roster, mindscape
+        from .team_core import canonical_agent
+
+        account = {canonical_agent(row['name']) or row['name']: row for row in cached_roster(self.root)}
         lead = self.agent_labels.get(profile.get('agentKey')) or profile['request']['characterName']
         members = [dict(agent=lead, mindscape=profile.get('mindscape')), *profile.get('squad', [])]
-        return ' / '.join(m['agent'] if m.get('mindscape') is None else f"{m['agent']} {m['mindscape']}影" for m in members)
+        labels = []
+        for member in members:
+            name = member['agent']
+            row = account.get(canonical_agent(name) or name)
+            value = mindscape(row) if row is not None else member.get('mindscape')
+            labels.append(name if value is None else f'{name} {value}影')
+        return ' / '.join(labels)
 
     def edit_squad(self):
         index = self.teams.currentRow()

@@ -11,7 +11,7 @@ from one_dragon.utils import cv2_utils
 from .warehouse import enter_warehouse, warehouse_header
 from .store import digest, fingerprint, read, save, config, saved_keys
 from .marks import mark_action, marker_for, marker_record, owns_spare, refile
-from .scan_marks import mark_hint, observed_header, parse_disc_panel, read_controls
+from .scan_marks import MarkReader, mark_hint, observed_header, parse_disc_panel, read_controls, reread
 from .stat_reading import measure
 from .task_order import marker_conflict
 
@@ -23,7 +23,12 @@ def hints(ocr, screen):
 class Marker:
     batch = None
     scope = None
+    uid_ranks = None
     newly_marked = None
+    # Inside settle_selected only: the selected disc's latest verified (fp, lock, mark, worn), read after the
+    # last GUI input. Consumed by the next check; every click clears it until its own result is read back.
+    _settling = False
+    _fresh = None
 
     def __init__(self, app, scanner, report, *, readings=()):
         if report.get('networkPreview'):
@@ -77,7 +82,7 @@ class Marker:
         for text,matches in (self.app.ctx.ocr.run_ocr(part) or {}).items():
             for m in matches:
                 items.append(dict(text=text,confidence=m.confidence,position=(m.x,m.y,m.x+m.w,m.y+m.h)))
-        if not items or any(i['confidence']<0.85 for i in items):
+        if not items:
             return None
         texts = ''.join(item['text'] for item in items).replace(' ','')
         slot, level, rank = observed_header(items)
@@ -93,7 +98,14 @@ class Marker:
         if self.scope is not None and self.rows[fp].get('exportUid') not in self.scope:
             return None
         expected = self.rows[fp].get('observedValues')
-        if not expected or measure(items, disc, self.parser) != expected:
+        values = measure(items, disc, self.parser)
+        if values is None or any(item['confidence'] < 0.85 for item in items):
+            reader = MarkReader(self.parser, self.app.ctx.ocr, screen[985:1070,1050:1920])
+            verified = reread(reader, self.app.ctx.ocr, part, disc)
+            if verified is None:
+                return None
+            values = verified['observedValues']
+        if not expected or values != expected:
             return None
         open_icon = cv2.cvtColor(screen[806:854,1508:1552],cv2.COLOR_RGB2GRAY)
         mark, lock = read_controls(self.app.ctx.ocr, screen[985:1070,1050:1920])
@@ -108,8 +120,8 @@ class Marker:
             return None
         return fp, lock, mark, state == 'worn'
 
-    def remember(self,fp,state,intended=None,spare=False):
-        entry = dict(state=state,intended=intended,inventory=self.report['inventory'],time=time.time())
+    def remember(self,fp,state,intended=None,spare=False,**receipt):
+        entry = dict(state=state,intended=intended,inventory=self.report['inventory'],time=time.time(),**receipt)
         if self.rows[fp].get('exportUid'):
             entry['uid'] = self.rows[fp]['exportUid']
         if self.batch:
@@ -122,25 +134,56 @@ class Marker:
         # The disc's record under an older spelling becomes this one; records that disagree stay for review.
         refile(self.history, () if 'conflict' in current else held, fp, entry)
         save(self.root/'markers.json',self.history)
+        if spare and state == 'locked':
+            # The trial loop uses this same in-memory report after Marker.run returns.
+            self.rows[fp].update(managedSpareLock=True, scannedLock='locked')
 
-    def change(self, mode, detail, state, spare=False):
+    def _unchanged(self, detail):
+        fresh, self._fresh = self._fresh, None
+        return fresh == detail or self.detail() == detail
+
+    def change(self, mode, detail, state, spare=False, **receipt):
         fp, lock, mark, equipped = detail
-        if self.detail() != detail:
+        if not self._unchanged(detail):
             raise ValueError('点击前实物或状态已变化，请重新扫描')
         if digest(config(self.root)) != self.report['configuration']:
             raise ValueError('配置已变化，需重新预览')
-        self.remember(fp, 'pending', mode)
-        self.app.ctx.controller.click(Point(1447,833) if mode == 'mark' else Point(1530,830))
+        self.remember(fp, 'pending', mode, before=dict(lock=lock, mark=mark),
+                      finalState=state, finalSpare=spare, operation=receipt)
+        self.guard()
+        self.app.ctx.controller.click(Point(1447,833) if mode in ('mark', 'unmark') else Point(1530,830))
         time.sleep(.55)
-        expected_lock = {'lock':'locked', 'release':'unlocked', 'mark':lock}[mode]
-        expected_mark = 'marked' if mode == 'mark' else mark
-        if self.detail() != (fp, expected_lock, expected_mark, equipped):
+        expected_lock = {'lock':'locked', 'release':'unlocked', 'mark':lock, 'unmark':lock}[mode]
+        expected_mark = {'mark':'marked', 'unmark':'unmarked'}.get(mode, mark)
+        expected = fp, expected_lock, expected_mark, equipped
+        for attempt in range(3):
+            observed = self.detail()
+            if observed == expected:
+                break
+            if observed is not None and (observed[0] != fp or observed[3] != equipped):
+                raise ValueError('点击后选中盘或穿戴者已变化，先对账')
+            if attempt < 2:
+                time.sleep(.25)
+        else:
             raise ValueError('操作结果未能复读，先对账')
         self.observed[fp] = expected_mark
+        if self._settling:
+            self._fresh = expected
         self.confirmed_locks[fp] = expected_lock == 'locked'
-        self.remember(fp, state, spare=spare)
+        self.rows[fp]['marked'] = expected_mark == 'marked'
+        self.remember(fp, state, spare=spare, action=mode,
+                      result=dict(lock=expected_lock, mark=expected_mark), **receipt)
         if mode == 'mark' and self.newly_marked is not None:
             self.newly_marked.append({key:self.rows[fp][key] for key in ('set', 'slot', 'main', 'level')})
+
+    def quality_stock(self):
+        return bool(getattr(self, 'report', {}).get('ownedStock'))
+
+    def operation_receipt(self, row):
+        receipt = dict(decision=row['decision'], reasons=list(row['reasons']))
+        if row.get('_restored'):
+            receipt['restoredFrom'] = 'marked'
+        return receipt
 
     def handle_disc(self, mode, detail, row):
         if row.get('frozenFifteen'):
@@ -156,6 +199,13 @@ class Marker:
             raise ValueError('上次确认附近中断，需要现场对账')
         action = mark_action(mark, history, mode == 'mark')
         if action == 'already-discarded':
+            restore = (mode == 'lock' and self.quality_stock() and row.get('markConflict') and
+                       row.get('marked') and row['decision'] == '保留' and not row['review'] and not row.get('ambiguous'))
+            if restore:
+                if row.get('scannedLock') != lock:
+                    raise ValueError('扫描后保留盘的锁定状态已变化，请重新计算')
+                self.change('unmark', detail, 'restored', restoredFrom='marked', **self.operation_receipt(row))
+                return self.handle_disc('lock', (fp, lock, 'unmarked', equipped), dict(row, _restored=True))
             if history not in ('marked','already-discarded'):
                 self.remember(fp, 'already-discarded')
             if mode == 'lock':
@@ -165,14 +215,27 @@ class Marker:
             return False
         if action == 'manual-keep' and history != 'manual-keep':
             self.remember(fp, 'manual-keep')
+        receipt = self.operation_receipt(row)
         if mode == 'lock':
+            managed = owns_spare(entry, row['observedValues'], uid=row.get('exportUid'))
+            trial = self.quality_stock() and bool(row.get('upgrade'))
+            if trial and lock == 'locked' and row.get('scannedLock') != 'locked' and not managed:
+                raise ValueError('扫描后试强化盘被锁定，请重新计算')
             if lock == 'locked' or row.get('manualUnlock'):
+                if (trial and lock == 'locked' and not managed and not row.get('manualUnlock') and
+                        history != 'manual-unlock' and not equipped and action != 'manual-keep'):
+                    # An old game lock no longer substitutes for quality. Adopt the verified lock
+                    # for this trial so the upgrade flow may later retire it by the same rules.
+                    self.remember(fp, 'locked', spare=True, action='verify-lock',
+                                  result=dict(lock=lock, mark=mark), **receipt)
                 return True
             if row.get('scannedLock') == 'locked':
                 self.remember(fp, 'manual-unlock')
                 raise ValueError('扫描后发现保留盘被解锁，请重新计算')
             spare = bool(row['reasons']) and all(r.startswith('备用 · ') for r in row['reasons'])
             if row.get('ownedUses') and '试强化' in row['reasons'] and not row.get('baseReasons'):
+                spare = True
+            if trial:
                 spare = True
             if self.cfg.get('autoUpgrade'):
                 from .upgrade import eligible
@@ -181,23 +244,106 @@ class Marker:
                 held_at_three = 'upgradeFloor' in row and '+3 胚子留作备用' in row['reasons']
                 spare = spare or eligible(row) or held_at_three
             self.change(mode, detail, 'manual-keep' if action == 'manual-keep' else 'locked',
-                        spare=spare and not equipped and action != 'manual-keep' and row.get('scannedLock') == 'unlocked')
+                        spare=spare and not equipped and action != 'manual-keep' and row.get('scannedLock') == 'unlocked',
+                        **receipt)
         elif mode == 'release':
-            if (not (self.cfg.get('rotateSpareLocks') or (self.cfg.get('autoUpgrade') and row.get('outgrown'))) or not row.get('managedSpareLock') or
-                    row['decision'] != '弃置候选' or row['review'] or row['reasons'] or
-                    not owns_spare(entry, row['observedValues'], uid=row.get('exportUid')) or equipped or action == 'manual-keep'):
+            quality_release = (self.quality_stock() and row.get('scannedLock') == 'locked' and
+                               row['decision'] == '弃置候选' and not row.get('marked') and
+                               not row['review'] and not row['reasons'] and not row.get('manualUnlock') and
+                               not row.get('manualKeep') and history != 'manual-unlock' and
+                               action != 'manual-keep')
+            legacy_release = ((self.cfg.get('rotateSpareLocks') or (self.cfg.get('autoUpgrade') and row.get('outgrown'))) and
+                              row.get('managedSpareLock') and row['decision'] == '弃置候选' and
+                              not row['review'] and not row['reasons'] and
+                              owns_spare(entry, row['observedValues'], uid=row.get('exportUid')) and
+                              action != 'manual-keep')
+            if not (quality_release or legacy_release):
                 raise ValueError('换代条件已变化，请重新扫描')
             if lock != 'locked':
                 self.remember(fp, 'manual-unlock')
-                raise ValueError('发现旧备用锁已被手动解除，请重新计算')
-            self.change(mode, detail, 'released')
+                raise ValueError('发现旧锁已被手动解除，请重新计算')
+            self.change(mode, detail, 'released', **receipt)
             self.released.add(fp)
-        elif action != 'manual-keep' and lock == 'unlocked' and not equipped and history != 'manual-unlock':
-            if row.get('managedSpareLock') and not (fp in self.released and history == 'released' and
-                                                    entry.get('inventory') == self.report['inventory']):
-                raise ValueError('旧备用锁缺少本轮解除记录')
-            self.change(mode, detail, 'marked')
+        elif mode == 'mark' and lock == 'locked':
+            raise ValueError('扫描后待弃置盘被锁定，请重新计算')
+        elif action != 'manual-keep' and lock == 'unlocked' and history != 'manual-unlock':
+            needs_release = row.get('managedSpareLock') or (self.quality_stock() and row.get('scannedLock') == 'locked')
+            if needs_release and not (fp in self.released and history == 'released' and
+                                      entry.get('inventory') == self.report['inventory']):
+                raise ValueError('旧锁缺少本轮解除记录')
+            if needs_release:
+                receipt['releasedFrom'] = 'locked'
+            self.change(mode, detail, 'marked', **receipt)
         return True
+
+    def recover_selected(self, row, disc, entry):
+        """Reconcile an interrupted toggle at its verified UID before sending any more input."""
+        fp, mode = row['fp'], entry.get('intended')
+        prior = entry.get('before')
+        lock, mark = disc['lockState'], disc['markState']
+        if (not prior or entry.get('uid') != disc['exportUid'] or entry.get('values') != disc['observedValues'] or
+                entry.get('inventory') != self.report['inventory'] or mode not in ('lock', 'release', 'mark', 'unmark') or
+                self.detail() != (fp, lock, mark, disc['ownerState'] == 'worn')):
+            raise ValueError('中断前的标记操作还没有核对到实物')
+        intended = dict(lock={'lock': 'locked', 'release': 'unlocked'}.get(mode, prior['lock']),
+                        mark={'mark': 'marked', 'unmark': 'unmarked'}.get(mode, prior['mark']))
+        actual = dict(lock=lock, mark=mark)
+        if actual == intended:
+            self.remember(fp, entry['finalState'], spare=entry['finalSpare'], action=mode,
+                          result=actual, **entry['operation'])
+            if mode == 'release':
+                self.released.add(fp)
+        elif actual == prior:
+            self.remember(fp, 'unchanged', action=mode, result=actual)
+        else:
+            raise ValueError('中断操作后的锁定与弃置状态待核对')
+
+    def settle_selected(self, row, disc):
+        """Settle reversible controls without changing the current warehouse selection."""
+        fp = row['fp']
+        lock, mark = disc['lockState'], disc['markState']
+        worn = disc['ownerState'] == 'worn'
+        detail = (fp, lock, mark, worn)
+        if self.detail() != detail:
+            raise ValueError('当前盘面或控件未与定位时的读数对上，请重新定位这张盘')
+        self._settling, self._fresh = True, detail
+        try:
+            return self._settle(row, disc, fp, lock, mark, worn, detail)
+        finally:
+            self._settling, self._fresh = False, None
+
+    def _settle(self, row, disc, fp, lock, mark, worn, detail):
+        entry = marker_for(self.history, saved_keys(row), row.get('exportUid'))
+        if row.get('frozenFifteen') or row['review'] or row['ambiguous']:
+            return disc
+        if row.get('manualUnlock') or row.get('manualKeep') or entry.get('state') in ('manual-unlock', 'manual-keep'):
+            return disc
+        if mark == 'unmarked' and entry.get('state') in ('marked', 'already-discarded'):
+            self.remember(fp, 'manual-keep')
+            row.update(manualKeep=True, decision='保留', upgrade=None)
+            return disc
+        if row['decision'] == '保留':
+            if not self.handle_disc('lock', detail, row):
+                raise ValueError('当前盘的锁定或弃置控件未能确认')
+            lock, mark = 'locked', 'unmarked'
+        elif row['decision'] in ('弃置候选', '已弃置'):
+            if mark == 'unmarked' and lock == 'locked':
+                if not self.handle_disc('release', detail, row):
+                    raise ValueError('当前盘的旧锁未能确认')
+                detail = (fp, 'unlocked', mark, worn)
+            if not self.handle_disc('mark', detail, row):
+                raise ValueError('当前盘的弃置控件未能确认')
+            lock, mark = detail[1], 'marked'
+        else:
+            return disc
+        if not self._unchanged((fp, lock, mark, worn)):
+            raise ValueError('这张盘的最终锁定或弃置状态待核对')
+        self.confirmed_locks[fp] = lock == 'locked'
+        self.observed[fp] = mark
+        row.update(scannedLock=lock, marked=mark == 'marked')
+        if row['marked']:
+            row.update(decision='已弃置', managedSpareLock=False, needsUnequip=worn)
+        return dict(disc, lockState=lock, lock=lock == 'locked', markState=mark, trash=row['marked'])
 
     def phase_targets(self, mode):
         todo = {}
@@ -207,8 +353,13 @@ class Marker:
             if row['review'] or row.get('ambiguous') or self.seen_counts[fp]!=1: continue
             if mode=='lock' and row['decision']=='保留': todo[fp]=row
             if mode=='mark' and row['decision']=='弃置候选': todo[fp]=row
-            if (mode=='release' and row['decision']=='弃置候选' and row.get('managedSpareLock')
-                    and (self.cfg.get('rotateSpareLocks') or row.get('outgrown'))): todo[fp]=row
+            quality_release = (self.quality_stock() and row.get('scannedLock') == 'locked' and
+                               not row.get('marked') and not row.get('manualUnlock') and not row.get('manualKeep') and
+                               not row['reasons'])
+            legacy_release = (row.get('managedSpareLock') and
+                              (self.cfg.get('rotateSpareLocks') or row.get('outgrown')))
+            if mode=='release' and row['decision']=='弃置候选' and (quality_release or legacy_release):
+                todo[fp]=row
         return todo
 
     def next_page(self):
@@ -319,6 +470,26 @@ class Marker:
             if not self.next_page():
                 return
 
+    def visit_uid_ranks(self, mode, todo):
+        """Operate ranked targets directly; never turn a failed jump into a warehouse traversal."""
+        from .upgrade import read_at_position
+        total = len(self.report['discs'])
+        for fp, row in sorted(todo.items(), key=lambda item:self.uid_ranks.get(item[1].get('exportUid'), 0)):
+            number = self.uid_ranks.get(row.get('exportUid'))
+            if type(number) is not int:
+                continue
+            if read_at_position(self.scanner, total, self.guard, number) is None:
+                continue
+            detail = self.detail()
+            if not detail or detail[0] != fp:
+                continue
+            self.observed[fp] = detail[2]
+            if self.handle_disc(mode, detail, row):
+                del todo[fp]
+        if todo:
+            action = {'lock':'锁定', 'release':'解除旧备用锁', 'mark':'弃置标记'}[mode]
+            raise ValueError(f'按 UID 顺序号定位或复读失败，{action}尚有 {len(todo)} 张未核实，未进行全仓顺扫')
+
     def rewind(self):
         from .scan_copies import scroll_thumb
         before = scroll_thumb(self.frame())
@@ -342,7 +513,7 @@ class Marker:
             raise ValueError('上次确认附近中断，需要现场对账')
         phases = ['lock', 'mark']
         if self.phase_targets('release'):
-            if any(row['review'] and row['reasons'] for row in self.rows.values()):
+            if not self.quality_stock() and any(row['review'] and row['reasons'] for row in self.rows.values()):
                 raise ValueError('有待复核的保留盘，本轮暂缓备用换代')
             phases.insert(1, 'release')
         for phase in phases:
@@ -368,6 +539,9 @@ class Marker:
                 self.rewind()
             from .scanner_ocr.adapter import guarded
             with guarded(self.scanner, self.guard):
+                if self.uid_ranks is not None:
+                    self.visit_uid_ranks(phase, todo)
+                    continue
                 if any(self.positions.get(fp) for fp in todo):
                     self.visit_positions(phase, todo)
                     if todo:

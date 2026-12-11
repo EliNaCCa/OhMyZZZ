@@ -398,6 +398,8 @@ def explain(row, by_set, unresolved, excluded):
             outcome = '主属性符合' if row['main'] in stats else ('主属性待核' if uncertain else '主属性不符')
             rules.append((field, label, outcome))
         if fixed or matched:
+            row.setdefault('roleWeights', {})[label] = dict(scoring['weights'])
+            row.setdefault('roleWeightSources', {})[label] = scoring['source']
             if 'ownedUses' in row and item['owned'] and not item.get('excluded'):
                 row['ownedUses'][item['key']] = dict(label=label, stats=sorted(scoring['weights']),
                                                     weights=dict(scoring['weights']), weightSource=scoring['source'],

@@ -1,6 +1,8 @@
 """Rank spare discs after the planner has identified gear and rule coverage."""
 from collections import defaultdict
 
+from .disc_scoring import opening_evidence
+
 
 DEFAULT_STATS = ('crit_', 'crit_dmg_', 'atk_')
 PURPOSE_STATS = {'偏暴击': ('crit_',), '偏暴伤': ('crit_dmg_',)}
@@ -66,7 +68,7 @@ def usable_stats(row, stats):
 
 
 def upgrade_advice(row, limits, floor=()):
-    """Rate one S disc's next three-level step from its own stats and matching uses."""
+    """Rate one S disc's next step; the manual/legacy entry uses the same +0 weighted gate."""
     growth = row.get('development')
     if (not growth or row['level'] >= 15 or row['marked'] or row['review']
             or not row['recommendations']):
@@ -77,18 +79,32 @@ def upgrade_advice(row, limits, floor=()):
         if any(use['label'] == purpose and tuple(use['stats']) == keys and
                max_useful_rolls(row['level'], row['rolls'], keys) < use['minimum'] for use in floor):
             continue
-        targets.append((purpose, sum(row['rolls'].get(k, 0) for k in keys), keys))
+        role_weights = row.get('roleWeights', {}).get(purpose)
+        weights = {stat:role_weights.get(stat, 0) for stat in keys} if role_weights is not None else dict.fromkeys(keys, 10)
+        evidence = opening_evidence(row['rolls'], row['main'], row['slot'], weights) if row['level'] == 0 else None
+        if evidence is not None and not evidence['passes']:
+            continue
+        targets.append((purpose, sum(row['rolls'].get(k, 0) for k in keys), keys, evidence))
     if not targets:
         return None
-    use, good, keys = max(targets, key=lambda item: item[1])
+    use, good, keys, evidence = max(targets, key=lambda item: item[1])
     # Reveal a fourth line on a promising three-liner. On developed pieces require
     # more useful rolls before spending materials on the next tier.
     minimum = (1 if len(row['rolls']) == 3 else 2) + row['level'] // 6
     if good < minimum:
         return None
     target = 3 * (row['level'] // 3 + 1)
-    return dict(target=target, purpose=use, rolls=good, stats=list(keys),
-                reason=f'{use}有效副词条 {good} 档，建议试到 +{target}')
+    reason = f'{use}有效副词条 {good} 档，建议试到 +{target}'
+    if evidence is not None:
+        reason = (f"{use}起手 {evidence['score']/10:.1f}/{evidence['requiredScore']/10:.1f} 分、"
+                  f"有效 {evidence['hits']}/{evidence['requiredHits']} 条，优先命中 "
+                  f"{'、'.join(evidence['priorityHits']) or '无'}；{reason}")
+    advice = dict(target=target, purpose=use, rolls=good, stats=list(keys), reason=reason,
+                  weightSource=row.get('roleWeightSources', {}).get(use) or '玩家备用用途（等权）')
+    opening = evidence or (row.get('upgrade') or {}).get('opening')
+    if opening is not None:
+        advice['opening'] = opening
+    return advice
 
 
 def rule_selectors(rule):
@@ -262,7 +278,7 @@ def quota_impact(report, scope, cfg, reverse):
     scope = rule_selectors(scope)
     def matches(row):
         return all(row[k] == v for k,v in scope.items())
-    rows = [row for row in report['discs'] if not row['marked'] and (report.get('ownedStock') or matches(row))]
+    rows = report['discs'] if report.get('ownedStock') else [row for row in report['discs'] if not row['marked'] and matches(row)]
     if any('keptBeforeReserves' not in row for row in rows):
         return None
     prepared = []
@@ -276,6 +292,8 @@ def quota_impact(report, scope, cfg, reverse):
             updated.pop(previous, None)
         prepared.append(updated)
     coverage = plan_reserves(prepared, cfg, reverse, stats_only=any('buildId' in row for row in rows))
+    from .planner import hold_fifteen
+    hold_fifteen(prepared, stock=report.get('ownedStock', False))
     rows = [row for row in rows if matches(row)]
     prepared = [row for row in prepared if matches(row)]
     coverage = [group for group in coverage if matches(group)]

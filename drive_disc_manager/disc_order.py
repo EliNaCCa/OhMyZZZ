@@ -194,6 +194,27 @@ class PageRanks:
         return known
 
 
+def snapshot_ranks(state, snapshot):
+    """UID -> current warehouse place, only for a successful binding of this exact export."""
+    ids = {d['id'] for d in snapshot['discs']}
+    live = state.get('live', {})
+    bound = state.get('bound', '')
+    if (not ids or set(live) != ids or state.get('source') != snapshot.get('exportFile')
+            or state.get('stamp') != snapshot.get('exportWrittenNs')
+            or ('exportStamp' in snapshot and state.get('exportStamp') != snapshot['exportStamp'])
+            or '都和网络库存对上了' not in bound or state.get('order')):
+        return None
+    ranks = {uid:item.get('number') for uid,item in live.items()}
+    if (any(type(number) is not int for number in ranks.values())
+            or set(ranks.values()) != set(range(1, len(ids)+1))):
+        return None
+    return ranks
+
+
+def trusted_ranks(root, snapshot):
+    return snapshot_ranks(read(root/FILE, {}), snapshot)
+
+
 def renumber(state, snapshot):
     """Give every disc in the warehouse its place as its order number: 1 is the newest, by game UID.
 

@@ -47,7 +47,7 @@ class SquadEditor(QWidget):
         self.account_rank = lambda name: ranks.get(canonical(name), 0)
         self.heading.setText(profile['name'] + ' · 队伍成员')
         self.lead.setText(current)
-        self.ranks[0].setValue(profile.get('mindscape', self.account_rank(current)))
+        self.ranks[0].setValue(self.account_rank(current) if current in ranks else profile.get('mindscape', 0))
         members = profile.get('squad', [])
         by_agent = {canonical(name): name for name in choices}
         # Keep saved names verbatim: window buffs refer to these labels.
@@ -60,7 +60,8 @@ class SquadEditor(QWidget):
             actor.addItem('空位')
             actor.addItems(names)
             actor.setCurrentIndex(max(0, actor.findText(member.get('agent', ''))))
-            self.ranks[index+1].setValue(member.get('mindscape', self.account_rank(actor.currentText())))
+            account = canonical(actor.currentText()) in ranks
+            self.ranks[index+1].setValue(self.account_rank(actor.currentText()) if account else member.get('mindscape', 0))
             self.ranks[index+1].setEnabled(actor.currentIndex() > 0)
 
     def values(self):

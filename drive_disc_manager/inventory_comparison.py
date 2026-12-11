@@ -39,6 +39,17 @@ def match_export(snapshot, report, exported, planned, names):
         measured = checked_values(disc, local_base)
         if measured and measured == checked_values(other, remote_base):
             matches[disc['id']] = peer
+    inspected_rows = {row['id']:row for row in report['discs']}
+    for ident, peer in matches.items():
+        live = inspected_rows[ident]
+        if (live.get('managedSpareLock') and live.get('scannedLock') == 'locked' and
+                peer.get('scannedLock') == 'locked'):
+            # Marker verified/adopted this old lock before the trial loop matched the UID plan.
+            peer['managedSpareLock'] = True
+        if live.get('markConflict') and live.get('marked') is False and peer.get('marked'):
+            # A verified restore is also a live fact; the old network mark must not veto its trial.
+            peer['marked'] = False
+            peer.pop('markConflict', None)
     return remote_rows, matches
 
 
@@ -81,7 +92,9 @@ def network_marking_plan(inspected, snapshot, planned, exported, names):
         if reason:
             row.update(decision='待复核', review=[reason])
             row.pop('upgrade', None)
+    from .planner import unequip_before_salvage
     return dict(inspected, discs=rows, counts=dict(Counter(r['decision'] for r in rows)),
+                unequipBeforeSalvage=unequip_before_salvage(rows),
                 issues=list(dict.fromkeys([*planned['issues'], *inspected['issues']])),
                 exportInventory=planned['inventory'])
 
@@ -152,7 +165,7 @@ def verify_cn_inventory(exported, game, readings, names):
 
 
 def fill_spare_gaps(planned, rows, cfg, names):
-    """An equipped or already discarded pick cannot fill an extra bag slot."""
+    """An already discarded or otherwise protected pick cannot fill an extra bag slot."""
     from .reserve_policy import SELECTORS, apply_reserves, normalized_rule
 
     def group(row):
@@ -207,7 +220,7 @@ def fill_spare_gaps(planned, rows, cfg, names):
 
 def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
     """Translate the UID plan for the game UI. Game observations can add protection."""
-    from .planner import hold_fifteen
+    from .planner import FROZEN15, hold_fifteen, unequip_before_salvage
     if (not planned.get('networkPreview') or planned['inventory'] != snapshot.get('exportInventory')
             or inspected['inventory'] != digest(snapshot) or inspected.get('networkPreview')
             or planned['rules'] != inspected['rules'] or planned['configuration'] != inspected['configuration']):
@@ -219,8 +232,12 @@ def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
     for uid, row in rows.items():
         wanted = targets[uid]
         if wanted.get('frozenFifteen'):
-            # Either reading of a disc that began the round at +15 keeps it out of every game action.
+            # The UID plan owns the round boundary. A fresh inspection sees only current levels.
             row['frozenFifteen'] = True
+        elif row.pop('frozenFifteen', False):
+            row['reasons'] = [reason for reason in row['reasons'] if reason not in (FROZEN15, '满级盘（+15）')]
+            if row['decision'] == '保留' and not row['reasons']:
+                row['decision'] = '待复核' if row['review'] else '弃置候选'
         if wanted['decision'] == '保留' and not row['marked']:
             reasons = [reason for reason in wanted['reasons'] if reason != '游戏内已锁定' or row.get('scannedLock') == 'locked']
             row['reasons'] = list(dict.fromkeys([*reasons, *row['reasons']]))
@@ -251,17 +268,20 @@ def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
     if planned.get('ownedStock'):
         from .owned_stock import apply_stock
         from .reserve_policy import normalized_rule
+        verified = set(snapshot['audit']['verifiedUids']) if snapshot['audit'].get('incremental') else None
         for uid, row in rows.items():
-            if row['marked']:
-                continue
             wanted = targets[uid]
-            if wanted['marked']:
+            if wanted['marked'] and not row['marked']:
                 row['review'].append('游戏与库存的弃置标记不同')
+            if 'lineupAssessed' in wanted:
+                row.update((key, value) for key, value in wanted.items() if key.startswith('lineup'))
             row['ownedUses'] = wanted.get('ownedUses', {})
             row['embryoScore'] = wanted.get('embryoScore', 0)
             row['baseReasons'] = list(dict.fromkeys([*row.get('baseReasons', ()),
                 *(r for r in wanted.get('baseReasons', ()) if r != '游戏内已锁定' or row['scannedLock'] == 'locked')]))
             row['review'] = list(dict.fromkeys([*row['review'], *wanted['review']]))
+            if verified is not None and uid not in verified and not row['observedValues'] and not wanted['review']:
+                row['rankFromExport'] = True
         reverse = equipment_keys(names)
         limits = dict(cfg, reserve_rules=[normalized_rule(rule, reverse) for rule in cfg['reserve_rules']])
         coverage = apply_stock(rows.values(), limits)
@@ -274,6 +294,8 @@ def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
                 row.pop('upgrade')
         inspected.update(ownedStock=True, assignments=assignments, traceTeams=planned['traceTeams'],
                          previewBindings=planned['previewBindings'], reserveCoverage=coverage,
+                         unequipBeforeSalvage=unequip_before_salvage(rows.values()),
+                         qualityCounts=dict(Counter(r['qualityDecision'] for r in rows.values())),
                          counts=dict(Counter(r['decision'] for r in rows.values())),
                          issues=list(dict.fromkeys([*planned['issues'], *inspected['issues']])))
         if planned.get('keptBuildDiscs'):
@@ -292,7 +314,9 @@ def execution_plan(planned, inspected, snapshot, *, cfg, names, fielded=()):
         if row.get('outgrown') and not targets[row['exportUid']].get('checkForDiscard'):
             row.update(decision='待复核', upgradeFloor=[])
     inspected.update(assignments=assignments, traceTeams=planned['traceTeams'], previewBindings=planned['previewBindings'],
-                     reserveCoverage=kept_coverage(coverage, rows.values()), counts=dict(Counter(r['decision'] for r in rows.values())),
+                     reserveCoverage=kept_coverage(coverage, rows.values()),
+                     unequipBeforeSalvage=unequip_before_salvage(rows.values()),
+                     counts=dict(Counter(r['decision'] for r in rows.values())),
                      issues=list(dict.fromkeys([*planned['issues'], *inspected['issues']])))
     if planned.get('keptBuildDiscs'):
         inspected['keptBuildDiscs'] = planned['keptBuildDiscs']

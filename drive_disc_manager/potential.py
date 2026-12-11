@@ -56,14 +56,16 @@ def benchmarks(rows, cfg):
 
 def saved_comparison(root, cfg, rules):
     from datetime import datetime
+    from .owned_stock import STOCK_REVISION
     from .store import digest, inventory, preview_path, read, snapshot_path
     source = snapshot_path(root, cfg)
     snapshot = read(source, {})
     report = read(preview_path(root, cfg), {})
+    from .service import lineup_report_current
     if (not snapshot or not report.get('generated') or report.get('issues') or
-            (cfg.get('includeOwned', True) and report.get('stockRevision') != 1) or
+            (cfg.get('includeOwned', True) and report.get('stockRevision') != STOCK_REVISION) or
             report.get('inventory') != digest(snapshot) or report.get('configuration') != digest(cfg) or
-            report.get('rules') != rules.get('version')):
+            report.get('rules') != rules.get('version') or not lineup_report_current(report, cfg)):
         return None
     try:
         inventory(snapshot, preview_only=True)
@@ -80,7 +82,7 @@ def saved_comparison(root, cfg, rules):
     groups = defaultdict(list)
     for row in rows:
         if report.get('ownedStock'):
-            if row['level'] == 15 and not row['review'] and not row['marked'] and row.get('development'):
+            if row['level'] == 15 and not row['review'] and row.get('development'):
                 groups[group_key(row)].append(row)
         elif comparable(row) and row['decision'] == '保留':
             groups[group_key(row)].append(row)

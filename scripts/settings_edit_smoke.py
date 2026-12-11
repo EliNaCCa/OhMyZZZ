@@ -34,6 +34,8 @@ def smoke(home, tmp):
     widget = ManagerInterface(context)
     widget.on_interface_shown()
     assert widget.auto_sync.isChecked() and '暂无记录' in widget.rule_stamp.text()
+    assert widget.cfg['includeOwned'] and not widget.flags['protectNaturalCrit'].isHidden()
+    assert widget.flags['protect15'].isHidden()
     started, proceed = Event(), Event()
 
     def source():

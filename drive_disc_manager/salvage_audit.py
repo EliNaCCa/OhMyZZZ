@@ -14,6 +14,35 @@ GRADE_SOURCES = {'内置低品级范围', '低品级可能入选', '按品级可
 class ProtectedDismantle(ValueError):
     """The native selector can include an item outside this round's scope."""
 
+    def __init__(self, message, *, receipt=None):
+        super().__init__(message)
+        self.receipt = receipt
+
+
+def native_block_reason(receipt):
+    risks = receipt.get('protectedDismantleAtRisk', ())
+    if not risks:
+        return ''
+    labels = {'frozenFifteen': '轮初满级盘（+15）', 'review': '待复核盘', 'unfinished': '未完成盘'}
+    counts = Counter(row['kind'] for row in risks)
+    detail = '、'.join(f'{counts[kind]} 张{labels[kind]}' for kind in labels if counts[kind])
+    uids = sorted({row['uid'] for row in risks})
+    return (f'原生拆解无法按 UID 排除：{detail}可能被选中（{",".join(uids)}）。'
+            '已阻止后续原生拆解；仅可按回执 entries 的 UID 人工逐张选择，不得使用全选已弃置或品级全选')
+
+
+def _native_scope(receipt, protected_uids, review_uids, unfinished_uids):
+    risks = receipt['protectedDismantleAtRisk']
+    excluded = set(protected_uids) | set(review_uids) | set(unfinished_uids)
+    receipt.update(protectedUids=sorted(protected_uids), reviewUids=sorted(review_uids),
+                   unfinishedUids=sorted(unfinished_uids), nativeAllowed=not risks,
+                   nativeScopeUids=[entry['uid'] for entry in receipt['entries'] if 'uid' in entry])
+    if risks:
+        receipt['nativeBlockReason'] = native_block_reason(receipt)
+        receipt['manualSelection'] = dict(
+            mode='按UID人工逐张选择', uids=receipt['nativeScopeUids'], excludedUids=sorted(excluded),
+            instruction='保持原生拆解停止；人工只选 uids 白名单，逐张核对当前位置，不得全选已弃置或按品级全选')
+
 
 
 def needs_review(receipt):
@@ -51,9 +80,36 @@ def uid_item(disc):
                 level=disc['level'], rarity=disc['rarity'], rolls={s['key']:s['upgrades'] for s in disc['substats']})
 
 
+def uid_control_state(disc):
+    return dict(mark=disc.get('markState', 'unknown'), lock=disc.get('lock'), wearer=disc.get('location') or '',
+                level=disc['level'], values=disc.get('observedValues'))
+
+
 def prepare_batch(z, report, observed, grade, *, include_marked=True, before_marking=False, existing_only=False,
                   confirmed_locks=None):
-    discs, counts = inventory(z)
+    return _prepare_batch(z, report, observed, grade, include_marked=include_marked, before_marking=before_marking,
+                          existing_only=existing_only, confirmed_locks=confirmed_locks)
+
+
+def prepare_single_pass_batch(z, report, observed, grade, *, protected_uids, review_uids, unfinished_uids=(),
+                              include_marked=True, before_marking=False, enforce_native=True):
+    return _prepare_batch(z, report, observed, grade, include_marked=include_marked, before_marking=before_marking,
+                          protected_uids=protected_uids, review_uids=review_uids, unfinished_uids=unfinished_uids,
+                          enforce_native=enforce_native, allow_network_preview=True)
+
+
+def _prepare_batch(z, report, observed, grade, *, include_marked=True, before_marking=False, existing_only=False,
+                   confirmed_locks=None, protected_uids=(), review_uids=(), unfinished_uids=(), enforce_native=True,
+                   allow_network_preview=False):
+    discs, counts = inventory(z, preview_only=allow_network_preview and z.get('networkPreview') is True)
+    protected_uids, review_uids, unfinished_uids = map(set, (protected_uids, review_uids, unfinished_uids))
+    by_uid = {disc['id']: disc for disc in discs}
+    excluded_uids = protected_uids | review_uids | unfinished_uids
+    unknown_uids = excluded_uids - by_uid.keys()
+    if unknown_uids:
+        raise ValueError('拆解保护集合包含库存外 UID：' + ','.join(sorted(unknown_uids)))
+    if any(by_uid[uid]['level'] != 15 for uid in protected_uids):
+        raise ValueError('轮初 +15 保护集合包含非满级盘，已停止拆解交接')
     # A read-only preview records even a player's explicit S-grade selection.
     # Marking retains its original narrower selection policy.
     ranks = {'S', 'A', 'B'} if existing_only and grade == 'S及以下' else GRADE_FILTERS.get(grade)
@@ -70,22 +126,34 @@ def prepare_batch(z, report, observed, grade, *, include_marked=True, before_mar
     if before_marking and include_marked:
         planned = {row['fp'] for row in report.get('discs', []) if row.get('decision') == '弃置候选'}
     candidates = {}
-    cn = (z.get('source') == 'OhMyZZZ CN' and bool(z.get('exportFile')) and
+    cn_source = z.get('source') in ('OhMyZZZ CN', 'zzz-drive-exporter')
+    cn = (cn_source and bool(z.get('exportFile')) and
           type(z.get('exportWrittenNs')) is int and 0 < z['exportWrittenNs'] <= time_ns())
-    if z.get('source') == 'OhMyZZZ CN' and not cn:
+    if cn_source and not cn:
         raise ValueError('请先刷新国服导出文件，再核对拆解清单')
-    delta = cn and z['audit'].get('incremental') is True
+    delta = cn and (z.get('audit') or {}).get('incremental') is True
     fresh = set(z['audit'].get('verifiedUids', ())) if delta else set()
     cached_unlocked = []
     # +15 discs from the round's start are read-only. Without plan rows, every +15 disc counts.
     rows = report.get('discs')
     frozen = ({row['fp'] for row in rows if row.get('frozenFifteen')} if rows is not None
               else {fingerprint(d) for d in discs if d['level'] == 15})
+    frozen.update(fingerprint(by_uid[uid]) for uid in protected_uids)
+    if rows and not (before_marking or existing_only):
+        for row in rows:
+            if row.get('frozenFifteen') or row.get('exportUid') in excluded_uids:
+                continue  # The UID selector check below accounts for marks, grade and unread controls.
+            if not (row.get('markConflict') or (row.get('marked') and row['decision'] == '待复核')):
+                continue
+            fp = row['fp']
+            restored = observed.get(fp) == 'unmarked' and (confirmed_locks or {}).get(fp) is True
+            if not restored and (include_marked or row.get('rarity') in ranks):
+                raise ProtectedDismantle('弃置盘的质量判定与现有标记冲突，尚未核实取消弃置并锁定，已停止拆解交接')
     at_risk = []
 
-    def risk(disc, why):
+    def risk(disc, why, kind='frozenFifteen'):
         at_risk.append(dict(fp=fingerprint(disc), uid=disc['id'], set=disc['setKey'], slot=disc['slotKey'],
-                            main=disc['mainStatKey'], level=disc['level'], why=why))
+                            main=disc['mainStatKey'], level=disc['level'], why=why, kind=kind))
     for disc in discs:
         fp = fingerprint(disc)
         cached = delta and disc['id'] not in fresh
@@ -93,9 +161,11 @@ def prepare_batch(z, report, observed, grade, *, include_marked=True, before_mar
             continue  # This run's CN export confirms that the native selector cannot take it.
         if cached and include_marked and disc['rarity'] not in ranks:
             # The host selects using its current marks. A later export establishes which UIDs left.
-            if fp in frozen:
-                risk(disc, '弃置标记未在本轮核实')
-            cached_unlocked.append(disc['id'])
+            kind = 'frozenFifteen' if fp in frozen else 'review' if disc['id'] in review_uids else 'unfinished'
+            if fp in frozen or disc['id'] in review_uids | unfinished_uids:
+                risk(disc, '弃置标记未在本轮核实', kind)
+            else:
+                cached_unlocked.append(disc['id'])
             continue
         mark = observed.get(fp, disc.get('markState')) if counts[fp]==1 else disc.get('markState')
         if not cached:
@@ -109,14 +179,16 @@ def prepare_batch(z, report, observed, grade, *, include_marked=True, before_mar
             if not (before_marking or existing_only):
                 raise ValueError('存在未读清的弃置标记，已停在可逆标记阶段')
             unread_marks += 1
-        rank = disc['rarity'] if delta else disc.get('observedGrade')
-        if fp in frozen:
+        rank = disc['rarity'] if delta or z.get('networkPreview') else disc.get('observedGrade')
+        if fp in frozen or disc['id'] in excluded_uids:
+            kind = 'frozenFifteen' if fp in frozen else 'review' if disc['id'] in review_uids else 'unfinished'
             if include_marked and mark != 'unmarked':
-                risk(disc, '已标记弃置' if mark == 'marked' else '弃置标记未读清')
+                risk(disc, '已标记弃置' if mark == 'marked' else '弃置标记未读清', kind)
             elif rank in ranks:
-                risk(disc, '品级在拆解范围内')
+                risk(disc, '品级在拆解范围内', kind)
             elif rank not in ('S', 'A', 'B'):
-                risk(disc, '品级未读清')
+                risk(disc, '品级未读清', kind)
+            continue  # Protected, review and unfinished UIDs never enter an executable or manual white list.
         if include_marked and mark == 'marked':
             source = '游戏原有弃置' if disc.get('markState') == 'marked' else '本轮观察到弃置'
         elif rank in ranks:
@@ -138,9 +210,13 @@ def prepare_batch(z, report, observed, grade, *, include_marked=True, before_mar
     receipt = dict(batch=uuid4().hex, started=time(), inventory=report['inventory'], rules=report.get('rules'),
                 configuration=report['configuration'], selector='全选已弃置' if include_marked else '仅按品级', nativeGrade=grade,
                 beforeTotal=len(discs), beforeCounts=dict(counts), entries=entries,
-                unresolvedGrades=unresolved_grades, status='not_submitted', frozenFifteenAtRisk=at_risk)
-    if at_risk and not existing_only:
-        raise ProtectedDismantle(f'有 {len(at_risk)} 张轮初满级盘（+15）可能被一条龙拆解选中，已停止拆解交接，请在游戏内锁定或关闭本轮拆解')
+                unresolvedGrades=unresolved_grades, status='not_submitted',
+                frozenFifteenAtRisk=[row for row in at_risk if row['kind'] == 'frozenFifteen'],
+                protectedDismantleAtRisk=at_risk)
+    receipt['reviewStateBefore'] = {uid:uid_control_state(by_uid[uid]) for uid in sorted(review_uids)}
+    _native_scope(receipt, protected_uids, review_uids, unfinished_uids)
+    if at_risk and not existing_only and enforce_native:
+        raise ProtectedDismantle(native_block_reason(receipt), receipt=receipt)
     if before_marking:
         receipt.update(markCandidates=candidates, unreadMarks=unread_marks)
     if existing_only:
@@ -310,15 +386,18 @@ def reconcile_uids(root, receipt, fresh):
     if receipt.get('firstUidObservation') and (not game or receipt['firstUidObservation'] != observation):
         return
     batch = {entry['uid'] for entry in receipt['entries']}
+    protected = set(receipt.get('protectedUids', ())) | set(receipt.get('reviewUids', ())) | set(receipt.get('unfinishedUids', ()))
     gone = old.keys() - current.keys()
     added = current.keys() - old.keys()
     uninspected = set(receipt.get('uninspectedUids', ()))
     issues = bool(gone - batch - uninspected or receipt.get('unreadMarks') or receipt.get('unresolvedGrades'))
+    issues |= bool((gone | batch) & protected)
     issues |= len(old) != receipt['beforeTotal'] or not batch <= old.keys() or len(batch) != len(receipt['entries'])
     changes = []
     for uid in sorted(gone - batch):
-        cached = uid in uninspected
-        changes.append(dict(old[uid], uid=uid, kind='missing', after='旧盘已离库' if cached else '清单外少盘', issue=not cached))
+        cached = uid in uninspected and uid not in protected
+        after = '受保护盘离库' if uid in protected else '旧盘已离库' if cached else '清单外少盘'
+        changes.append(dict(old[uid], uid=uid, kind='missing', after=after, issue=not cached))
     for uid in sorted(added):
         changes.append(dict(uid_item(current[uid]), uid=uid, kind='extra', after='新入库', issue=False))
     for uid in sorted(old.keys() & current.keys()):

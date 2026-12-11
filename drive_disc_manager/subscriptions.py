@@ -16,6 +16,15 @@ ELEMENTS = {'physical','electric','fire','ice','ether','wind','lumiflux'}
 STATS = {'ATK':'atk_', 'HP':'hp_', 'DEF':'def_', 'CRIT Rate':'crit_', 'CRIT DMG':'crit_dmg_',
          'Anomaly Proficiency':'anomProf', 'PEN Ratio':'pen_', 'Anomaly Mastery':'anomMas_',
          'Impact':'impact','Energy Regen':'energyRegen_', **{e.title()+' DMG':e+'_dmg_' for e in ELEMENTS}}
+ELEMENTAL_MAIN = frozenset(e+'_dmg_' for e in ELEMENTS)
+
+
+def known_main_stats(slot, known):
+    """A missing elemental column has the same known rule as the columns beside it."""
+    if slot == '5' and not ELEMENTAL_MAIN.isdisjoint(known):
+        return sorted(set(known) | ELEMENTAL_MAIN)
+    return known
+
 
 SLOT_EXTRA = {'4': ('crit_', 'crit_dmg_', 'anomProf'),
               '5': tuple(e+'_dmg_' for e in ('physical','fire','ice','electric','ether','wind','lumiflux')) + ('pen_',),
@@ -88,7 +97,7 @@ def matrix_fields(raw, note=None):
             if int(value) > 0:
                 accepted.append(stat)
         fields[key] = sorted(accepted)
-        fields[key+'/known'] = sorted(known)
+        fields[key+'/known'] = known_main_stats(slot, sorted(known))
     if seen_slots != {'4','5','6'} or not all(any(k.endswith('/'+s) for k in fields) for s in seen_slots):
         raise ValueError('清理表缺失号位')
     return fields

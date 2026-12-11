@@ -186,6 +186,75 @@ with TemporaryDirectory() as tmp:
         assert marker.handle_disc.call_count==1 and read(root/RECEIPT)['marked']
     print('PASS +3 vs +6, confirmation recovery, useful fourth line, outgrown spare marked')
 
+    # The OCR and incremental callers share run_trials. Adjacent tiers on one physical disc
+    # stay in its picker; a fresh warehouse read is still mandatory before returning.
+    chain_root = Path(tmp)/'chain-caller'
+    game_data_fixture.install(chain_root)
+    chain_cfg = dict(cfg, applyMarkers=False, upgradeStepLimit=2)
+    save(chain_root/'config.json', chain_cfg)
+    chain_app = SimpleNamespace(root=chain_root, account=1, ctx=SimpleNamespace(current_instance_idx=1,
+                    controller=SimpleNamespace(game_win=SimpleNamespace(is_win_active=True)),
+                    run_context=SimpleNamespace(is_context_running=True)))
+    chain_snap = stock([before, spare])
+    chain_report = plan(chain_snap, chain_cfg, rules, {})
+    first, second = piece('1',3,dict(base,crit_dmg_=1)), piece('1',6,dict(base,crit_dmg_=1,crit_=2))
+    readings = iter((first, second))
+    sources, selections = [], []
+    def readback(disc, source='material-picker', controls='inherited'):
+        result = dict(disc, readbackSource=source, controlsSource=controls, prepareSource=sources[-1])
+        result.pop('id', None)
+        return result
+    def select_once(*args, **kwargs):
+        selections.append(args)
+        targets = args[3]
+        return dict(next(iter(targets.values())), managedSpareLock=False), before
+    with (patch('drive_disc_manager.upgrade.select_disc', side_effect=select_once),
+          patch('drive_disc_manager.upgrade_ui.UpgradeUI') as adapter):
+        ui = adapter.return_value
+        ui.chain = True
+        def prepare(_before, _target):
+            sources.append('material-picker' if prepare.active else 'warehouse')
+            prepare.active = True
+        prepare.active = False
+        ui.prepare.side_effect = prepare
+        ui.preview.side_effect = [(0,3),(3,6)]
+        ui.confirm.side_effect = lambda current, goal, before_click: before_click()
+        ui.read_after.side_effect = lambda: readback(next(readings))
+        def finish():
+            prepare.active = False
+            return dict(second, readbackSource='warehouse', controlsSource='warehouse')
+        ui.finish.side_effect = finish
+        note = run_trials(chain_app, None, chain_report, chain_snap, chain_cfg, {})
+        assert '共 2 档' in note and len(selections) == 1
+        assert sources == ['warehouse', 'material-picker']
+        assert ui.confirm.call_count == 2 and ui.finish.call_count == 1
+        assert read(chain_root/RECEIPT)['after']['prepareSource'] == 'material-picker'
+
+    # A wrong post-submit panel never authorizes another selection or spend. The single
+    # recovery exit leaves the pending receipt for the normal warehouse reconciliation.
+    bad_root = Path(tmp)/'chain-caller-bad'
+    game_data_fixture.install(bad_root)
+    save(bad_root/'config.json', chain_cfg)
+    bad_app = SimpleNamespace(root=bad_root, account=1, ctx=chain_app.ctx)
+    bad_report = plan(chain_snap, chain_cfg, rules, {})
+    with (patch('drive_disc_manager.upgrade.select_disc', side_effect=select_once),
+          patch('drive_disc_manager.upgrade_ui.UpgradeUI') as adapter):
+        ui = adapter.return_value
+        ui.chain = True
+        ui.preview.return_value = (0,3)
+        ui.confirm.side_effect = lambda current, goal, before_click: before_click()
+        ui.read_after.return_value = dict(first, slotKey='3', readbackSource='material-picker',
+                                         controlsSource='inherited', prepareSource='warehouse')
+        try:
+            run_trials(bad_app, None, bad_report, chain_snap, chain_cfg, {})
+        except ValueError as exc:
+            assert '核对' in str(exc)
+        else:
+            raise AssertionError('a wrong chained result authorized another tier')
+        assert ui.confirm.call_count == ui.finish.call_count == 1
+        assert read(bad_root/RECEIPT)['status'] == 'pending'
+    print('PASS chained run_trials reuses one selection, verifies one exit and stops a bad result once')
+
     # Run the lock and trial stages against the same two physical pieces.
     from drive_disc_manager.live import Marker
     from drive_disc_manager.marks import owns_spare
@@ -249,7 +318,7 @@ with TemporaryDirectory() as tmp:
     assert all(eligible(r) for r in report['discs'][1:3])
     save(root/'dismantle-preview.json', dict(batch='b', inventory=report['inventory'],account=1, entries=[],
          beforeCounts={fingerprint(d):1 for d in bag.values()},beforeUids={k:uid_item(d) for k,d in bag.items()}))
-    current = []; trace = []
+    current = []; trace = []; page_sources = []
     def observe(*_, **__):
         for d in bag.values():
             current[:] = [d]
@@ -260,18 +329,40 @@ with TemporaryDirectory() as tmp:
         stats[key] = stats.get(key,0) + 1
         d = dict(piece(uid, old['level']+3, stats), exportUid=uid)
         bag[uid] = d
+        current[:] = [d]
         trace.append((uid, old['level'], read(root/RECEIPT)['row']['upgradeFloor'][0]['minimum']))
-        return d
+        result = dict(d, readbackSource='material-picker', controlsSource='inherited',
+                      prepareSource=page_sources[-1])
+        for key in ('id', 'exportUid', 'exportSet'):
+            result.pop(key, None)
+        return result
     with (patch('drive_disc_manager.equip_targets.warehouse_observations', observe),
           patch('drive_disc_manager.disc_probe.read_selected', side_effect=lambda *_:current[0]),
           patch('drive_disc_manager.upgrade_ui.UpgradeUI') as adapter):
         ui = adapter.return_value
+        ui.chain = True
+        def prepare(before, target):
+            assert current[0]['id'] == before['id'] and current[0]['level'] == before['level']
+            if prepare.active:
+                assert prepare.uid == before['id']
+            page_sources.append('material-picker' if prepare.active else 'warehouse')
+            prepare.active, prepare.uid = True, before['id']
+        prepare.active = False
+        def finish():
+            prepare.active = False
+            result = dict(current[0], readbackSource='warehouse', controlsSource='warehouse')
+            for key in ('id', 'exportUid', 'exportSet'):
+                result.pop(key, None)
+            return result
+        ui.prepare.side_effect = prepare
+        ui.finish.side_effect = finish
         ui.confirm.side_effect = lambda current, goal, before_click: before_click()
         ui.preview.side_effect = lambda:(current[0]['level'], current[0]['level']+3)
         ui.read_after.side_effect = read_after
         note = run_trials(app,None,report,snap,cfg,{},network_plan=remote)
         assert trace == [('1',0,1),('2',0,2),('1',3,2)], trace
         assert '2 张盘，共 3 档' in note and ui.confirm.call_count == 3
+        assert ui.finish.call_count == 3 and page_sources == ['warehouse'] * 3
         batch = read(root/'dismantle-preview.json')
         assert batch['beforeCounts'] == {fingerprint(d):1 for d in bag.values()}
         assert batch['beforeUids'] == {k:uid_item(d) for k,d in bag.items()} and len(batch['upgradeMoves'])==3
@@ -375,4 +466,155 @@ with TemporaryDirectory() as tmp:
         jump.return_value = tied
         traverse.side_effect = lambda *_, **__: (disc for disc in ())
         assert select_disc(None, 55, lambda:None, {target['fp']:target}, root) is None
-    print('PASS acquisition position shortcut and mismatched disc rejection')
+        traverse.reset_mock()
+        ranked_target = dict(target, exportUid='55')
+        jump.return_value = fresh
+        assert select_disc(None, 55, lambda:None, {target['fp']:ranked_target}, root,
+                           uid_ranks={'55':37})[1] == fresh
+        traverse.assert_not_called()
+        jump.return_value = tied
+        try:
+            select_disc(None, 55, lambda:None, {target['fp']:ranked_target}, root, uid_ranks={'55':37})
+        except ValueError as exc:
+            assert '未进行全仓顺扫' in str(exc)
+        else:
+            raise AssertionError('ranked selection fell back after a mismatched target')
+        traverse.assert_not_called()
+    print('PASS acquisition position shortcut, mismatched disc rejection and ranked no-traversal failure')
+
+    # A bad single-disc roll still continues when the updated whole-lineup trial wins.
+    joint_before = piece('41', 0, {'crit_':1, 'hp':1, 'def':1})
+    joint_after = piece('41', 3, {'crit_':1, 'hp':1, 'def':1, 'hp_':1})
+    def joint_row(origin):
+        return dict(fp=fingerprint(joint_before), pinKeys=[fingerprint(joint_before)], id='41', exportUid='41',
+                    set='TestSet', slot='4', main='atk_', level=0, rolls=upgrade.rolls(joint_before),
+                    observedValues=joint_before['observedValues'], ownerState='bag', location='', scannedLock='unlocked',
+                    managedSpareLock=False, marked=False, ambiguous=False, manualUnlock=False, manualKeep=False,
+                    decision='保留', qualityDecision='试强化', reasons=[], baseReasons=[], explanation=[], review=[],
+                    ownedUses={}, upgrade={'target':3}, upgradeFloor=[dict(label='偏暴击', stats=['crit_'], minimum=6)],
+                    lineupAssessed=True, lineupOrigin=origin, lineupSelected=[], lineupCeilings={})
+    origin = dict(uid='41', level=0, rolls=upgrade.rolls(joint_before))
+    def joint_receipt(row):
+        return dict(before=joint_before, target=3, row=row, limits=cfg, names={}, label='测试盘 4号盘',
+                    previousLines=[], previousMatches=[])
+    def scene(*, selected=False, trial=False, review=False):
+        result = dict(lineupAssessed=True, lineupOrigin=dict(uid='41', level=3, rolls=upgrade.rolls(joint_after)),
+                      lineupSelected=[[1,'Alpha']] if selected else [], lineupCeilings={'Alpha':10})
+        if trial:
+            result['lineupTrial'] = dict(scenario=1, agent='Alpha', ceiling=10)
+        if review:
+            result['lineupReviewOnly'] = [dict(scenarios=[1], agent='Alpha', suit='PufferElectro', key='PufferElectro:4:0@1',
+                                               name='终结技', reason='缺少动作价值模型，仅待核，不作负向弃置依据')]
+        return result
+    with patch('drive_disc_manager.upgrade.recheck_lineup', return_value=scene(trial=True)):
+        finalize(root, joint_receipt(joint_row(origin)), joint_after, lineup={}, lineup_snapshot=stock([joint_after]))
+    kept = read(root/RECEIPT)
+    assert kept['nextUpgrade']['target'] == 6 and not kept['outgrown'] and kept['lineupReading']['decision'] == '保留'
+    from drive_disc_manager.upgrade import apply_reading
+    continued = joint_row(origin)
+    apply_reading(continued, kept, cfg, {})
+    assert eligible(continued) and continued['lineupOrigin']['level'] == 3
+    with patch('drive_disc_manager.upgrade.recheck_lineup', return_value=scene()):
+        finalize(root, joint_receipt(joint_row(origin)), joint_after, lineup={}, lineup_snapshot=stock([joint_after]))
+    exhausted = read(root/RECEIPT)
+    assert exhausted['outgrown'] and not exhausted['nextUpgrade']
+    with patch('drive_disc_manager.upgrade.recheck_lineup', return_value=scene(review=True)):
+        finalize(root, joint_receipt(joint_row(origin)), joint_after, lineup={}, lineup_snapshot=stock([joint_after]))
+    unpriced = read(root/RECEIPT)
+    assert unpriced['lineupPending'].startswith('四件套收益待核 · Alpha · PufferElectro · 终结技')
+    assert not unpriced['outgrown'] and not unpriced['nextUpgrade']
+    assert unpriced['lineupReading']['decision'] == '待复核' and unpriced['lineupReading']['lineupReviewOnly']
+    held_unpriced = joint_row(origin)
+    apply_reading(held_unpriced, unpriced, cfg, {})
+    assert held_unpriced['decision'] == '待复核' and not held_unpriced.get('outgrown') and not eligible(held_unpriced)
+    stale_row = joint_row(dict(origin, level=1))
+    with patch('drive_disc_manager.upgrade.recheck_lineup') as recheck:
+        finalize(root, joint_receipt(stale_row), joint_after, lineup={}, lineup_snapshot=stock([joint_after]))
+        recheck.assert_not_called()
+    stale = read(root/RECEIPT)
+    assert not stale['nextUpgrade'] and not stale['outgrown'] and stale['lineupPending']
+    held = joint_row(origin)
+    apply_reading(held, stale, cfg, {})
+    assert held['decision'] == '待复核' and not eligible(held)
+    mismatches = [dict(origin, uid='42'), dict(origin, level=1), dict(origin, rolls={'crit_':2, 'hp':1, 'def':1})]
+    for bad_origin in mismatches:
+        stale_row = joint_row(bad_origin)
+        ui = Mock()
+        try:
+            execute(root, ui, stale_row, joint_before, stock([joint_before]), cfg, {}, lineup={})
+        except ValueError as exc:
+            assert '待复核' in str(exc)
+        else:
+            raise AssertionError('stale lineup evidence authorized another spend')
+        ui.prepare.assert_not_called()
+        ui.confirm.assert_not_called()
+        assert stale_row['decision'] == '待复核' and not stale_row.get('upgrade')
+    print('PASS lineup trial survives a single-disc miss, joint exhaustion discards, stale evidence stays inert')
+
+    # A prior positive witness reuses its exact scene/window first; only a miss falls back to the exact full study.
+    witness = dict(scenario=7, agent='Alpha', four='TestSet', two='Other', window={'key':'burst'})
+    def witnessed_row():
+        return dict(joint_row(origin), lineupTrial=witness)
+    context = dict(cfg={'lineupSimulationMode':'exhaustive'}, rules={}, names={}, roster={}, panels={}, wiki={}, known_owned=())
+    targeted = scene(trial=True)
+    targeted['lineupTrial'].update(witness)
+    with patch('drive_disc_manager.lineup_stock.simulate', return_value={'discs':{'41':targeted}}) as solve:
+        finalize(root, joint_receipt(witnessed_row()), joint_after, lineup=context, lineup_snapshot=stock([joint_after]))
+        assert solve.call_count == 1
+        assert solve.call_args.kwargs['scenario_ids'] == {7} and solve.call_args.kwargs['window_keys'] == {'burst'}
+    assert read(root/RECEIPT)['nextUpgrade']['target'] == 6
+    fallback = scene(trial=True)
+    fallback['lineupTrial'].update(scenario=8, window={'key':'OFF'})
+    with patch('drive_disc_manager.lineup_stock.simulate',
+               side_effect=[{'discs':{'41':scene()}}, {'discs':{'41':fallback}}]) as solve:
+        finalize(root, joint_receipt(witnessed_row()), joint_after, lineup=context, lineup_snapshot=stock([joint_after]))
+        assert solve.call_count == 2
+        assert 'scenario_ids' not in solve.call_args.kwargs and 'window_keys' not in solve.call_args.kwargs
+    assert read(root/RECEIPT)['nextUpgrade']['target'] == 6 and not read(root/RECEIPT)['outgrown']
+    # Reaching +15 needs no hypothetical trial when the same scene selects the actual finished disc.
+    finished_before = piece('41', 12, {'crit_':2, 'hp':2, 'def':2, 'hp_':1})
+    finished_after = piece('41', 15, {'crit_':3, 'hp':2, 'def':2, 'hp_':1})
+    finished_row = dict(witnessed_row(), fp=fingerprint(finished_before), pinKeys=[fingerprint(finished_before)],
+                        level=12, rolls=upgrade.rolls(finished_before), observedValues=finished_before['observedValues'],
+                        upgrade={'target':15}, lineupOrigin=dict(uid='41', level=12, rolls=upgrade.rolls(finished_before)))
+    selected = scene(selected=True)
+    selected['lineupOrigin'] = dict(uid='41', level=15, rolls=upgrade.rolls(finished_after))
+    with patch('drive_disc_manager.lineup_stock.simulate', return_value={'discs':{'41':selected}}) as solve:
+        receipt = dict(joint_receipt(finished_row), before=finished_before, target=15)
+        finalize(root, receipt, finished_after, lineup=context, lineup_snapshot=stock([finished_after]))
+        assert solve.call_count == 1
+    finished = read(root/RECEIPT)
+    assert not finished['nextUpgrade'] and not finished['outgrown'] and finished['lineupReading']['qualityDecision'] == '成品'
+    print('PASS witnessed scene fast path, exact fallback and final +15 selected retention')
+
+    # A daily recheck has no exhaustive fallback, even when a prior witness disappears. Independent
+    # single-disc advice survives that miss; an independent failure remains actionable on its own.
+    daily_context = dict(context, cfg={'lineupSimulationMode':'daily'})
+    daily_miss = dict(scene(), lineupAssessed=False)
+    def daily_row(minimum):
+        return dict(joint_row(origin), lineupMode='daily', lineupAssessed=False, lineupTrial=witness,
+                    upgradeFloor=[dict(label='偏暴击', stats=['crit_'], minimum=minimum)])
+    with (patch('drive_disc_manager.lineup_daily.simulate_daily', return_value={'discs':{'41':daily_miss}}) as solve,
+          patch('drive_disc_manager.lineup_stock.simulate') as full):
+        finalize(root, joint_receipt(daily_row(1)), joint_after,
+                 lineup=daily_context, lineup_snapshot=stock([joint_after]))
+        assert solve.call_count == 1 and not full.call_count
+        assert solve.call_args.kwargs['only_uid'] == '41' and solve.call_args.kwargs['witness'] == witness
+        daily_card_cache = solve.call_args.kwargs['card_cache']
+        assert daily_card_cache == {}
+        assert not {'scenario_ids', 'window_keys', 'collect_all'} & solve.call_args.kwargs.keys()
+    continued_daily = read(root/RECEIPT)
+    assert continued_daily['nextUpgrade']['target'] == 6 and not continued_daily['outgrown']
+    assert not continued_daily['lineupPending'] and continued_daily['lineupReading']['lineupMode'] == 'daily'
+    applied_daily = daily_row(1)
+    apply_reading(applied_daily, continued_daily, cfg, {})
+    assert eligible(applied_daily)
+    with (patch('drive_disc_manager.lineup_daily.simulate_daily', return_value={'discs':{'41':daily_miss}}) as solve,
+          patch('drive_disc_manager.lineup_stock.simulate') as full):
+        finalize(root, joint_receipt(daily_row(6)), joint_after,
+                 lineup=daily_context, lineup_snapshot=stock([joint_after]))
+        assert solve.call_count == 1 and not full.call_count
+        assert solve.call_args.kwargs['card_cache'] is daily_card_cache
+    exhausted_daily = read(root/RECEIPT)
+    assert exhausted_daily['outgrown'] and not exhausted_daily['nextUpgrade'] and not exhausted_daily['lineupPending']
+    print('PASS daily recheck never enumerates; single-disc continue/discard evidence survives a daily miss')

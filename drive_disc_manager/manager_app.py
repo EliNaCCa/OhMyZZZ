@@ -4,7 +4,7 @@ from one_dragon.utils import os_utils
 from zzz_od.application.zzz_application import ZApplication
 from .drive_disc_manager_const import APP_ID, APP_NAME
 from .scanner_ocr.adapter import wiki_path
-from .service import preview, rule_snapshot
+from .service import lineup_report_current, preview, rule_snapshot
 from .store import InventoryUnavailable, account_folder, import_inventory, read
 from .manual_equip import MANUAL_GROUP, SCAN_GROUP, SelectionChanged, checked_scan, manual_request, verify_selection
 
@@ -27,13 +27,38 @@ class ManagerApp(ZApplication):
         super().__init__(ctx,APP_ID,op_name=APP_NAME,need_check_game_win=False)
         if group_id in (MANUAL_GROUP, SCAN_GROUP):
             self.run_record = None
+        # Set when a confirmed material shortage ended a group run with only upgrades left.
+        self.materials_pending = False
+
+    def _update_record_after_stop(self, result):
+        if result.success and self.materials_pending and self.run_record is not None:
+            # Neither done nor failed: a same-day rerun of the group runs this guard again before
+            # the native task, and nothing reads the shortage as a failure that reruns the group.
+            self.run_record.update_status(self.run_record.STATUS_WAIT)
+            return
+        super()._update_record_after_stop(result)
 
     @operation_node(name='驱动盘管理', is_start_node=True, screenshot_before_round=False)
     def manage(self):
         from .maintenance import Deferred, exclusive
         try:
             with exclusive(self.root.parent/'_maintenance'):
-                return self.manage_inventory()
+                run = self.ctx.run_context
+                if (self.group != 'one_dragon' or run.current_app_id != APP_ID
+                        or getattr(run.current_application, 'app_id', None) != 'one_dragon'):
+                    return self.manage_inventory()
+                from time import time_ns
+                from .telegram_receipt import send_production_receipt
+
+                invoked_ns = time_ns()
+                try:
+                    return self.manage_inventory()
+                finally:
+                    try:
+                        send_production_receipt(self, invoked_ns)
+                    except Exception as exc:
+                        from one_dragon.utils.log_utils import log
+                        log.warning(f'Telegram 整理回执生成失败（{type(exc).__name__}）')
         except Deferred as exc:
             return self.round_fail(str(exc))
         except Exception as exc:
@@ -226,12 +251,14 @@ class ManagerApp(ZApplication):
                         from .network_reader import inventory_guard
                         guard_export = inventory_guard(self.root)
                     if manual_cn:
+                        from .owned_stock import STOCK_REVISION
                         from .store import preview_path
                         cn_inventory = read(self.root/'cn-inventory.json')
                         saved = read(preview_path(self.root, cfg), {})
                         if (not saved.get('triageOnly') and not saved.get('dailyOcrCount') and not saved.get('mysPanelProfiles')
-                                and saved.get('stockRevision') == 1 and saved.get('fullCritPriority') and saved.get('networkPreview') and saved.get('inventory') == digest(cn_inventory)
-                                and saved.get('configuration') == request['configuration'] and saved.get('rules') == request['rules']):
+                                and saved.get('stockRevision') == STOCK_REVISION and saved.get('fullCritPriority') and saved.get('networkPreview') and saved.get('inventory') == digest(cn_inventory)
+                                and saved.get('configuration') == request['configuration'] and saved.get('rules') == request['rules']
+                                and lineup_report_current(saved, cfg)):
                             cn_plan = saved
                     network_plan = cn_plan or preview(self.root, wiki_path(), snapshot=pinned, reuse_allocations=manual_cn,
                                                       triage_only=not manual_build)
@@ -260,17 +287,43 @@ class ManagerApp(ZApplication):
                     wiki = wiki_path()
                     names = equipment_names(read(wiki, {})) | cfg.get('aliases', {})
                     return equip_cn_targets(self, scanner, cfg, cn_plan, cn_inventory, field, names, wiki, request)
-                if mark and cn_plan is not None:
-                    from .incremental_marks import daily, FILE as CHECKPOINT
+                if (mark or upgrade) and cn_plan is not None:
+                    from .incremental_marks import daily
+                    from .cn_export import InventoryConflict
+                    from .task_order import following_native
+                    native_next = following_native(self.ctx, self.account, self.group)
+                    def stop_before_dismantle():
+                        if native_next and self.ctx.run_context.is_context_running:
+                            self.ctx.run_context.stop_running()
                     try:
                         delta = daily(self, scanner, cn_inventory, cn_plan, pinned, wiki_path(), field)
+                    except InventoryConflict as exc:
+                        try:
+                            if not cfg['autoFullReview']:
+                                raise
+                            from .full_review import scan_conflict
+                            def guard_conflict():
+                                guard_window()
+                                if guard_export:
+                                    guard_export()
+                            total = scan_conflict(self.root, scanner, guard_conflict, reason=str(exc))
+                            return self.round_fail(f'{exc} · 已完成全仓复核 {total} 张，保留上次国服库存')
+                        finally:
+                            stop_before_dismantle()
                     except InventoryUnavailable as exc:
-                        if pending:
+                        stop_before_dismantle()
+                        if native_next or pending:
                             raise
                         return self.recent_when_waiting(pinned, exc)
+                    except Exception:
+                        stop_before_dismantle()
+                        raise
                     if delta is not None:
+                        if not delta.is_success:
+                            stop_before_dismantle()
                         return delta
-                    (self.root/CHECKPOINT).unlink(missing_ok=True)
+                    stop_before_dismantle()
+                    return self.round_fail('国服库存的逐盘整理需先核对上次操作回执')
                 scan_started = time()
                 exports = Path(os_utils.get_work_dir())/'.debug/inventory_exports'
                 before = {p:p.stat().st_mtime_ns for p in exports.glob('inventory_*.json')}
@@ -346,8 +399,10 @@ class ManagerApp(ZApplication):
                 reconcile(self.root,snapshot)
                 reconcile_scan(self.root, snapshot, names)
                 if recovered and network_plan is not None:
+                    from .service import round_fifteen
                     network_plan = preview(self.root, wiki_path(), snapshot=pinned,
-                                           expected_inventory=network_plan['inventory'], triage_only=not manual_build)
+                                           expected_inventory=network_plan['inventory'], triage_only=not manual_build,
+                                           fifteen_at_start=round_fifteen(cn_plan) if cn_plan is not None else None)
                     if cn_plan is not None:
                         cn_plan = network_plan
                 # The host advances to the next task even if planning or marking fails.

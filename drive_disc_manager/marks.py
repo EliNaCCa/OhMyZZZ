@@ -154,6 +154,9 @@ def reconcile_scan(root, inventory, names=None, *, verified_uids=None):
                 recovered = 'manual-unlock'
             elif entry.get('intended') == 'mark':
                 recovered = 'manual-keep'
+            elif entry.get('intended') == 'unmark':
+                # This is our reversible restore, not a player's standing undo-discard exception.
+                recovered = 'restored'
             else:
                 continue
             state = 'already-discarded' if live == 'marked' else recovered

@@ -77,6 +77,14 @@ with TemporaryDirectory() as tmp:
     assert said == '全仓扫描的 7 张都和网络库存对上了', said
     assert read(root/disc_order.FILE)['bound'] == said
     assert numbers(root) == by_place([FARMED, SCANNED])
+    assert disc_order.trusted_ranks(root, snapshot) == numbers(root)
+    assert disc_order.trusted_ranks(root, dict(snapshot, exportWrittenNs=2)) is None
+    trusted = read(root/disc_order.FILE)
+    save(root/disc_order.FILE, dict(trusted, bound='全仓扫描的第 1 张和网络库存对不上'))
+    assert disc_order.trusted_ranks(root, snapshot) is None
+    save(root/disc_order.FILE, dict(trusted, order='游戏里的顺序和编号顺序不一致'))
+    assert disc_order.trusted_ranks(root, snapshot) is None
+    save(root/disc_order.FILE, trusted)
     print('PASS the scan matches the inventory, 3 discs farmed since it: said so, numbers unchanged')
 
     # 3. Discs with identical stats are two different places, so two different numbers.
@@ -147,5 +155,186 @@ with TemporaryDirectory() as tmp:
     state = read(root/disc_order.FILE)
     assert numbers(root) == {'502': 1, '501': 2} and state['removed'] == [], (numbers(root), state['removed'])
     print('PASS an export file with other discs: numbered afresh, no leftovers from the previous one')
+
+# Direct inspection uses the trusted UID rank even when two discs have identical attributes.
+from types import SimpleNamespace
+from drive_disc_manager import incremental_marks as delta
+from drive_disc_manager.cn_export import InventoryConflict, normalize_disc
+raw = dict(id='1001', setKey='MoonlightLullaby', slotKey='1', rarity='S', level=0, mainStatKey='hp',
+           substats=[dict(key='crit_', upgrades=1), dict(key='def', upgrades=1), dict(key='hp_', upgrades=1)],
+           lock=True, trash=False, location='')
+exported_disc = normalize_disc(raw)
+reading = dict(exported_disc, ownerState='bag', lockState='locked', markState='unmarked', observedGrade='S')
+exported = dict(discs=[exported_disc, dict(exported_disc, id='9999')])
+current, positions = [], []
+def at_rank(number):
+    positions.append(number)
+    current[:] = [reading]
+    return current[0]
+progress = []
+found = delta.find_uid_readings(exported, NAMES, {'1001','9999'}, {'1001':2, '9999':1}, at_rank, lambda:current[0],
+                                progress=lambda uid, rank, passed:progress.append((uid, rank, passed)))
+assert set(found) == {'1001','9999'} and positions == [1,2]
+assert progress == [('9999',1,False), ('9999',1,True), ('1001',2,False), ('1001',2,True)]
+for bad, expected in ((lambda:dict(current[0], lockState='unlocked', lock=False), '未进行全仓顺扫'),
+                      (lambda:dict(current[0], level=1), '属性')):
+    positions.clear()
+    try:
+        delta.find_uid_readings(exported, NAMES, {'9999'}, {'9999':1}, at_rank, bad)
+    except ValueError as exc:
+        assert expected in str(exc) and '未进行全仓顺扫' in str(exc)
+    else:
+        raise AssertionError('ranked inspection accepted an inconsistent repeat')
+    assert positions == [1]
+print('PASS ranked inspection binds identical discs, reads only targets and rejects inconsistent repeats')
+
+row = dict(decision='保留', reasons=[], review=[], level=0, scannedLock='unlocked', markConflict=True)
+assert delta.needs_first_read(exported_disc, row, None)
+retiring = dict(row, markConflict=False, decision='弃置候选', scannedLock='locked')
+assert delta.needs_first_read(exported_disc, retiring, None, True)
+assert not delta.needs_first_read(exported_disc, retiring, None, False)
+assert delta.intent(row) != delta.intent(dict(row, markConflict=False))
+native = SimpleNamespace(dismantle_abandon=True, dismantle_level='A及以下')
+frozen = dict(row, frozenFifteen=True, level=15)
+unlocked_clear = dict(exported_disc, lock=False, markState='unmarked')
+assert delta.needs_first_read(unlocked_clear, frozen, native)
+assert not delta.needs_first_read(dict(unlocked_clear, lock=True), frozen, native)
+assert not delta.needs_first_read(dict(unlocked_clear, markState='unknown'), frozen, native)
+assert not delta.needs_first_read(dict(unlocked_clear, markState='marked', trash=True), frozen, native)
+assert not delta.needs_first_read(unlocked_clear, frozen, None)
+print('PASS restore, retiring locks and read-only native audit enter inspection; protected +15 stays out of operations')
+
+# A ranked batch enters and rewinds once. Same-screen targets share a viewport; a later screen is one jump,
+# and the only cards clicked are the requested positions.
+from contextlib import contextmanager
+from types import ModuleType
+from unittest.mock import patch
+
+class FakePoint:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+state = dict(top=0, thumb=0, selected=None, moving=False)
+clicks, scrolls, enters, sorts, reads = [], [], [], [], []
+points = [FakePoint(167+135*col, 300+174*row) for row in range(4) for col in range(9)]
+class FakeGrid:
+    def center(self):
+        return FakePoint(900, 500)
+    def scroll(self, delta, center):
+        scrolls.append(delta)
+        if delta < 0:
+            state.update(top=0, thumb=0, moving=False)
+        else:
+            state.update(top=min(state['top']+delta, 8), thumb=state['thumb']+delta, moving=True)
+    def detect(self, shot):
+        if state['moving']:
+            return [FakePoint(point.x, point.y-174) for point in points]
+        return points
+    def fit(self, detected):
+        return [detected[row*9:(row+1)*9] for row in range(4)]
+    def click(self, target):
+        row = round((target.y-300)/174)
+        col = round((target.x-167)/135)
+        state['selected'] = (state['top']+row)*9+col+1
+        clicks.append(state['selected'])
+        return True
+    def park(self):
+        pass
+    def settle(self):
+        pass
+
+grid = FakeGrid()
+scanner = SimpleNamespace(screenshot=lambda:dict(thumb=(0, state['thumb'], 1, 100)))
+def module(name, **values):
+    result = ModuleType(name)
+    vars(result).update(values)
+    return result
+@contextmanager
+def fake_guarded(scanner, guard):
+    yield grid
+def fake_read(scanner, total, guard, **kwargs):
+    reads.append(state['selected'])
+    return dict(position=state['selected'])
+def fake_settle_scroll(view, guard):
+    guard()
+    state['moving'] = False
+    shot = scanner.screenshot()
+    return shot, shot['thumb'], view.detect(shot)
+modules = {
+    'one_dragon.base.geometry.point':module('one_dragon.base.geometry.point', Point=FakePoint),
+    'drive_disc_manager.disc_probe':module('drive_disc_manager.disc_probe', read_selected=fake_read),
+    'drive_disc_manager.scan_copies':module('drive_disc_manager.scan_copies', scroll_thumb=lambda shot:shot['thumb'],
+                                            settle_scroll=fake_settle_scroll),
+    'drive_disc_manager.scanner_ocr.adapter':module('drive_disc_manager.scanner_ocr.adapter', ensure_areas=lambda scanner:None,
+                                                     guarded=fake_guarded),
+    'drive_disc_manager.warehouse':module('drive_disc_manager.warehouse',
+                                           enter_warehouse=lambda scanner, guard:enters.append(1) or 100),
+    'drive_disc_manager.warehouse_sort':module('drive_disc_manager.warehouse_sort',
+                                                newest_first=lambda scanner, total, guard:sorts.append(1) or True),
+}
+with patch.dict(sys.modules, modules):
+    with delta.ranked_readings(scanner, 100, lambda:None) as at_rank:
+        targets = [2, 10, 29, 30, 83]
+        assert [at_rank(position)['position'] for position in targets] == targets
+assert enters == [1] and sorts == [1] and clicks == targets and reads == targets
+assert scrolls == [-120, 2, 6], scrolls
+print('PASS ranked batch: one warehouse visit, grouped same-screen reads, direct later screen, targets only')
+
+# The visible anchor belongs to this one selected seat. A scrolled, reordered, or closed warehouse cannot
+# confirm the return. Crossing the viewport is left to a freshly sorted visit, without clicking another card.
+class Frame(dict):
+    shape = (1080, 1920, 3)
+
+page = dict(seat=(1, 270), neighbors='page A', count=100)
+def shot():
+    return Frame(thumb=(0, state['thumb'], 1, 100), **page)
+def read_return(scanner, total, guard, *, target, frame=None, **kwargs):
+    if frame is not None and frame['count'] != total:
+        raise ValueError('仓库数量变动')
+    return {'position': state['selected']}
+modules['drive_disc_manager.scan_copies'].selected_position = lambda frame, point: frame['seat']
+modules['drive_disc_manager.scan_copies'].viewport_stamp = lambda frame, col, thumb: frame['neighbors']
+with (patch.dict(sys.modules, modules), patch.object(scanner, 'screenshot', shot),
+      patch.object(grid, 'settle', shot), patch.object(modules['drive_disc_manager.disc_probe'], 'read_selected', read_return)):
+    with delta.ranked_readings(scanner, 100, lambda: None) as at_rank:
+        assert at_rank(2) == {'position': 2}
+        count_clicks = len(clicks)
+        assert at_rank.returned_panel(3) == {'position': 2}
+        for change in (dict(seat=None), dict(seat=(1, 430)), dict(neighbors='page B')):
+            with patch.dict(page, change):
+                assert at_rank.returned_panel(3) is None
+        with patch.dict(state, thumb=state['thumb'] + 1):
+            assert at_rank.returned_panel(3) is None
+        with patch.dict(page, count=99):
+            try:
+                at_rank.returned_panel(3)
+            except ValueError as exc:
+                assert '数量' in str(exc)
+            else:
+                raise AssertionError('changed warehouse count accepted')
+        assert at_rank.returned_panel(28) is None
+        assert len(clicks) == count_clicks
+print('PASS same-frame post-upgrade seat check rejects scrollbar drift, reordered neighbors, lost selection and changed count')
+
+# Only two identical wrong counts are an inventory conflict. A transient OCR/navigation miss retries successfully;
+# two different wrong counts stay an ordinary read failure and must not trigger the manager's whole-review path.
+def counted_session(counts):
+    attempts = iter(counts)
+    modules['drive_disc_manager.warehouse'].enter_warehouse = lambda scanner, guard:next(attempts)
+    return patch.dict(sys.modules, modules)
+with counted_session([99, 100]):
+    with delta.ranked_readings(scanner, 100, lambda:None):
+        pass
+for counts, exception in (([99, 99], InventoryConflict), ([99, 98], ValueError)):
+    with counted_session(counts):
+        try:
+            with delta.ranked_readings(scanner, 100, lambda:None):
+                pass
+        except exception as exc:
+            if counts == [99, 98]:
+                assert not isinstance(exc, InventoryConflict)
+        else:
+            raise AssertionError(f'warehouse counts {counts} accepted without the required result')
+print('PASS ranked count mismatch: retry, stable conflict classification and unstable-count rejection')
 
 print('PASS order numbers = places by game UID: scan with a time gap, identical discs, upgrade, dismantle, stability')

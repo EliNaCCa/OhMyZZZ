@@ -205,7 +205,7 @@ def smoke(home):
         policy = dict(cfg, pins=[], trimRecommended=True)
         locked = dict(sample, lock=True, lockState='locked')
         row, = plan(dict(z, discs=[locked]),policy,rules,names)['discs']
-        assert row['decision']=='保留' and '游戏内已锁定' in row['reasons']
+        assert row['scannedLock'] == 'locked' and row['decision'] == '待复核' and row['review']
         row, = plan(dict(z, discs=[dict(sample, lockState='unknown')]),policy,rules,names)['discs']
         assert row['decision']=='待复核' and '现场锁定状态待核' in row['review']
         duplicate = dict(sample,id='2',setKey='FeatheredFate')

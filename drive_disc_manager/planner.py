@@ -4,7 +4,8 @@ from .optimizer import as_disc, candidate_pool, STATS
 from .allocation import assign_group, group_conflict, reusable_assignments
 from .drive_disc_manager_const import PLUGIN_VERSION
 from .store import digest, equipment_keys, fingerprint, inventory, is_pinned, pin_keys, roll_base
-from .subscriptions import effective, current_conflicts, matrix_keys, with_set_rankings, SLOT_MAIN
+from .subscriptions import effective, current_conflicts, known_main_stats, matrix_keys, with_set_rankings, SLOT_MAIN
+from .owned_stock import STOCK_REVISION
 from .reserve_policy import assess_growth, plan_reserves
 from .roster import compile_roster, explain, parse_main, preview_bindings, roster_catalog, scanner_agent_key
 from .stat_reading import MAIN_STAT_NAMES, checked_values
@@ -27,6 +28,20 @@ def hold_fifteen(rows, *, stock):
         if reason not in row['reasons']:
             row['reasons'].append(reason)
         row['decision'] = '保留'
+
+
+def unequip_before_salvage(rows):
+    """Physical IDs whose discard mark still requires the player to remove them before dismantling."""
+    result = []
+    for row in rows:
+        needed = (not row.get('frozenFifteen') and row.get('ownerState') == 'worn' and row.get('location')
+                  and row['decision'] in ('弃置候选', '已弃置'))
+        if needed:
+            row['needsUnequip'] = True
+            result.append(row.get('exportUid', row['fp']))
+        else:
+            row.pop('needsUnequip', None)
+    return result
 
 
 def main_damage_roles(profiles, catalog, wiki):
@@ -109,7 +124,7 @@ def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, mat
         row['ruleUses'].append((matrix[fixed_field], '', f'表里有这套盘，{row["slot"]} 号位固定为{stat}'))
     override = cfg['overrides'].get(override_key) or {}
     allowed = effective(fields.get(key),override)
-    known = fields.get(key+'/known',[])
+    known = known_main_stats(row['slot'], fields.get(key+'/known',[]))
     excluded_locally = (key in fields and override.get('mode') == 'only'
                         and row['slot'] in ('4','5','6') and main in SLOT_MAIN[row['slot']] and main not in (allowed or ()))
     row['field'] = key
@@ -149,7 +164,7 @@ def assess_rules(row, cfg, fields, reverse, by_set, unresolved, excluded, *, mat
 
 
 def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_owned=(),history=None,previous_preview=None,comparison=None,game_discards=(),kept_builds=None,reserve_profiles=None,
-         fifteen_at_start=None):
+         fifteen_at_start=None, lineup_stock=None):
     """``fifteen_at_start``: IDs or fingerprints of discs already at +15 when this round began.
     None means every +15 disc in ``z`` (correct when ``z`` is the round's first reading)."""
     ds, _ = inventory(z, preview_only=True)
@@ -322,9 +337,6 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         daily = d.get('dailyOcr') is True
         piece = d['id'] if stats_only and not daily else fp
         why = list(used_by[piece])
-        if d.get('location'):
-            label = owner_labels.get(d['location'], d['location'])
-            why.append(('角色展柜 · ' if d.get('ownerSource') == 'showcase' else '已装备 · ') + label)
         values = checked_values(d, base)
         uid = None if daily else (d['id'] if stats_only else d.get('exportUid'))
         disc_keys = pin_keys(d, names, reverse, fp, unique=counts[fp] == 1)
@@ -336,7 +348,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         # The CN export can establish a lock's origin for ranking. Only game
         # controls can authorize its release, through a separate inspection plan.
         managed = has_spare_receipt and (stats_only or (d.get('markState') == 'unmarked' and d.get('trash') is False))
-        if d.get('lock') is True and not managed:
+        if not stock and d.get('lock') is True and not managed:
             why.append('游戏内已锁定')
         manual_unlock = 'manual-unlock' in states
         if manual_unlock:
@@ -345,7 +357,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             why.append('手动撤销弃置后保留')
         frozen = cfg['protect15'] and d['level'] == 15 and (
             fifteen_at_start is None or d['id'] in fifteen_at_start or fp in fifteen_at_start)
-        if frozen:
+        if frozen and not stock:
             why.append('满级盘（+15）')
         row = dict(fp=fp, id=d['id'], set=set_key(d), slot=str(d['slotKey']), main=d['mainStatKey'],
                    level=d['level'], location=d.get('location',''), rolls={s['key']:1+s['upgrades']-base for s in d['substats']}, reasons=why, recommendations=[], explanation=[], review=[], ruleUses=[])
@@ -424,7 +436,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             assess_growth(row, cfg)
         rows.append(row)
     for row in rows:
-        if row['marked']:
+        if row['marked'] and not stock:
             if row['ambiguous']:
                 row.update(decision='待复核',reasons=['游戏已标记弃置，实物属性重复'])
             elif any(key.startswith('prop') for key in (row['main'], *row['rolls'])) or row['set'] == 'Unknown':
@@ -447,8 +459,43 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
                 del row['review'][checks:]
         if issues:
             row['review'].append('有启用配队尚未完成计算')
+    lineup_mode = cfg.get('lineupSimulationMode', 'daily') if lineup_stock is not None else None
+    lineup_algorithm = lineup_stock.get('cacheAlgorithm') if lineup_stock is not None else None
+    if lineup_stock is not None:
+        error = lineup_stock.get('error')
+        if not error:
+            source = inventory_hash if stats_only else z.get('exportInventory')
+            selected_profiles = cfg['profiles'] if reserve_profiles is None else reserve_profiles
+            mode = lineup_stock.get('mode', 'exhaustive')
+            if mode != lineup_mode:
+                error = '整套模拟模式与当前设置不符'
+            elif mode == 'exhaustive' and lineup_stock.get('partial'):
+                error = '局部场景/窗口重评不能作为全仓整理依据'
+            elif (lineup_stock.get('inventory') != source or lineup_stock.get('rules') != digest(rules)
+                    or lineup_stock.get('config') != digest(selected_profiles)):
+                error = '整套模拟与当前库存或配队规则不符'
+            else:
+                studied = lineup_stock['discs']
+                if any(row.get('exportUid', row['id']) not in studied for row in rows):
+                    error = '整套模拟缺少本次库存实物'
+        if error:
+            issues.append(error)
+            for row in rows:
+                row['review'].append(error)
+        else:
+            for row in rows:
+                row.update(studied[row.get('exportUid', row['id'])], lineupMode=mode)
+            if mode == 'exhaustive':
+                # Exhaustive report imports may carry scenes without their derived per-disc review field.
+                from .lineup_stock import add_review_only_evidence
+                add_review_only_evidence(rows, lineup_stock.get('scenarios', []))
     coverage = plan_reserves(rows, cfg, reverse, stats_only=stats_only)
     hold_fifteen(rows, stock=stock)
+    if lineup_stock is not None and error:
+        for row in rows:
+            row['decision'] = row['qualityDecision'] = '待复核'
+            for key in ('upgrade', 'checkForDiscard', 'outgrown', 'markConflict'):
+                row.pop(key, None)
     for row in rows:
         if row.get('dailyOcr'):
             # Provisional rows may rank and protect through their canonical fingerprint,
@@ -459,9 +506,12 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
     evidence = rule_book(rows, rules, cfg['overrides'], current_conflicts(rules, cfg['overrides']))
     teams = {p['name']:dict(agent=(p.get('request') or {}).get('characterName') or p.get('agentKey'),
                             group=p.get('simultaneous') or '') for p in enabled}
-    return dict(managerVersion=PLUGIN_VERSION, stockRevision=1, ownedStock=stock, fullCritPriority=True, networkPreview=z.get('networkPreview') is True, readerOwners=reader_owners,
+    return dict(managerVersion=PLUGIN_VERSION, stockRevision=STOCK_REVISION, ownedStock=stock, fullCritPriority=True, networkPreview=z.get('networkPreview') is True, readerOwners=reader_owners,
+                lineupSimulationMode=lineup_mode, lineupAlgorithm=lineup_algorithm,
                 inventory=inventory_hash, rules=rules.get('version'), configuration=digest(cfg), assignments=assignments,
                 previewBindings=bindings, allocationKey=allocation_key, reusedAssignments=saved is not None,
                 traceRules=evidence, traceTeams=teams,
                 issues=issues, roster=[a for a in catalog if a['selected']], reserveCoverage=coverage,
+                unequipBeforeSalvage=unequip_before_salvage(rows),
+                qualityCounts=dict(Counter(r['qualityDecision'] for r in rows)) if stock else {},
                 counts=dict(Counter(r['decision'] for r in rows)), discs=rows)

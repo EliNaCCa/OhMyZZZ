@@ -82,6 +82,7 @@ from types import MappingProxyType
 
 STORE = 'https://raw.githubusercontent.com/EnkaNetwork/API-docs/master/store/zzz/'
 FILES = ('equipments.json', 'property.json', 'avatars.json', 'locs.json')
+SYNC_FILES = FILES + ('weapons.json',)
 FILE = 'game-data.json'
 LANGUAGE = 'zh-cn'
 LIMIT = 4_000_000           # the largest file of the store is 315 KB
@@ -142,16 +143,19 @@ def _identity(saved):
     return keys
 
 
-def build(equipments, properties, avatars, locs, saved=None):
+def build(equipments, properties, avatars, locs, saved=None, weapons=None):
     """The name tables out of the store's four files; every key a string, as it is once saved as JSON.
 
     `saved` is the identity of the file this replaces ({suit id: key}): every suit keeps its key, those the store
-    no longer lists included. Raises ValueError naming what the store lacks, or the suit a new key would collide
-    with; nothing half-built is returned.
+    no longer lists included. When `weapons` is supplied, the official numeric avatar/weapon tables and property
+    Formats are saved beside the names for panel calculation. Raises ValueError naming what the store lacks, or
+    the suit a new key would collide with; nothing half-built is returned.
     """
     for name, document in (('equipments', equipments), ('property', properties), ('avatars', avatars), ('locs', locs)):
         if not isinstance(document, dict):
             raise ValueError(f'游戏数据里没有 {name}')
+    if weapons is not None and not isinstance(weapons, dict):
+        raise ValueError('游戏数据里没有 weapons')
     if not isinstance(locs.get(LANGUAGE), dict) or not isinstance(locs.get('en'), dict):
         raise ValueError('游戏数据里没有简体中文')
     zh, en = locs[LANGUAGE], locs['en']
@@ -173,25 +177,39 @@ def build(equipments, properties, avatars, locs, saved=None):
         keys[sid], owners[fold(key)] = key, sid
     if not suits:
         raise ValueError('游戏数据里没有套装')
-    stats = {}
+    stats, formats = {}, {}
     for pid, info in properties.items():
+        pid = str(int(pid))
         name = _text(zh, info.get('Name'))
         if name and info.get('Name'):
-            stats[str(int(pid))] = name
+            stats[pid] = name
+        if isinstance(info.get('Format'), str):
+            formats[pid] = info['Format']
     if str(WIND) not in stats:
         raise ValueError('游戏数据还是旧版本的：没有风属性伤害加成')
-    agents, portraits = {}, {}
+    agents, portraits, agent_stats = {}, {}, {}
     for aid, info in avatars.items():
+        aid = str(int(aid))
         name, english = _text(zh, info.get('Name')), _text(en, info.get('Name'))
         if name and english:
             agents[fold(english)] = name
         circle = re.fullmatch(r'/ui/zzz/(IconRoleCircle[0-9]+)[.]png', str(info.get('CircleIcon')))
         if english and circle:
-            portraits[str(int(aid))] = dict(en=english, name=name, circle=circle[1])
+            portraits[aid] = dict(en=english, name=name, circle=circle[1])
+        if all(isinstance(info.get(key), dict) for key in ('BaseProps', 'GrowthProps')) and \
+                all(isinstance(info.get(key), list) for key in ('PromotionProps', 'CoreEnhancementProps')):
+            agent_stats[aid] = {key: info[key] for key in
+                                ('BaseProps', 'GrowthProps', 'PromotionProps', 'CoreEnhancementProps')}
     if not agents:
         raise ValueError('游戏数据里没有角色')
+    weapon_stats = {}
+    for wid, info in (weapons or {}).items():
+        main, sub = info.get('MainStat') or {}, info.get('SecondaryStat') or {}
+        if 'PropertyId' in main and 'PropertyId' in sub:
+            weapon_stats[str(int(wid))] = dict(MainStat=main, SecondaryStat=sub)
     return dict(suits=suits, suits_en=dict(sorted(keys.items(), key=lambda item: int(item[0]))), stats=stats, agents=agents,
-                avatars=dict(sorted(portraits.items(), key=lambda item: int(item[0]))))
+                avatars=dict(sorted(portraits.items(), key=lambda item: int(item[0]))),
+                agent_stats=agent_stats, weapon_stats=weapon_stats, property_formats=formats)
 
 
 def attach(account_folder):
@@ -428,13 +446,13 @@ def sync():
     from .maintenance import exclusive
     global _data, _failed_at
     documents = {}
-    for name in FILES:
+    for name in SYNC_FILES:
         documents[name] = json.loads(maintenance.fetch(STORE + name, LIMIT).decode('utf-8-sig'))
     target = _file().parent
     with exclusive(target):
         saved = _read(target/FILE)
         data = build(documents['equipments.json'], documents['property.json'], documents['avatars.json'], documents['locs.json'],
-                     saved['suits_en'] if saved else None)
+                     saved['suits_en'] if saved else None, weapons=documents['weapons.json'])
         data.update(updated=time.time(), source=STORE)
         target.mkdir(parents=True, exist_ok=True)
         temporary = target/(FILE + '.part')
@@ -464,7 +482,10 @@ def sync_later(*, if_stale=False):
     from threading import Thread
     if if_stale:
         stamp = updated()
-        if isinstance(stamp, (int, float)) and 0 <= time.time() - stamp < STALE and isinstance(_tables().get('avatars'), dict):
+        data = _tables()
+        current = data and all(isinstance(data.get(key), dict) for key in
+                               ('avatars', 'agent_stats', 'weapon_stats', 'property_formats'))
+        if isinstance(stamp, (int, float)) and 0 <= time.time() - stamp < STALE and current:
             return False
         if _failed_at is not None and time.monotonic() - _failed_at < RETRY:
             return False
@@ -490,6 +511,31 @@ def avatars():
     downloads again then, and every caller keeps what it had meanwhile."""
     data = _tables()
     table = data.get('avatars') if data else None
+    return table if isinstance(table, dict) else {}
+
+
+def agent_stats(agent_id):
+    """Enka BaseProps/GrowthProps/PromotionProps/CoreEnhancementProps for one agent, or None in an older file."""
+    data = _tables()
+    table = data.get('agent_stats') if data else None
+    return table.get(str(int(agent_id))) if isinstance(table, dict) else None
+
+
+def weapon_stats(weapon_id):
+    """Enka MainStat/SecondaryStat for one weapon, or None in an older file.
+
+    PropertyValue is the level-1 value. The store has no weapon level/promotion growth table, so a caller needing
+    the grown value must obtain it from the equipped weapon's observed main/sub rather than scale this base value.
+    """
+    data = _tables()
+    table = data.get('weapon_stats') if data else None
+    return table.get(str(int(weapon_id))) if isinstance(table, dict) else None
+
+
+def property_formats():
+    """{Enka property id: Format}; a '%' in Format marks an official percentage value stored in hundredths."""
+    data = _tables()
+    table = data.get('property_formats') if data else None
     return table if isinstance(table, dict) else {}
 
 

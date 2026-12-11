@@ -236,7 +236,7 @@ def _unique_name(names, group, agent):
     return name
 
 
-def apply_native_team(profiles, original_indices, values, *, canonical, agent_key=None, history=None):
+def apply_native_team(profiles, original_indices, values, *, canonical, agent_key=None, history=None, ranks=None):
     """Atomically update one party, retaining each unchanged member's complete profile.
 
     Native-created profiles for removed members are deleted. An imported profile is only detached, so adopting
@@ -269,7 +269,7 @@ def apply_native_team(profiles, original_indices, values, *, canonical, agent_ke
             raise ValueError('请选择三位代理人')
         if name in member_names:
             raise ValueError('同一队伍不能重复选择代理人')
-        rank = member.get('mindscape', 0)
+        rank = (ranks or {}).get(name, member.get('mindscape', 0))
         if type(rank) is not int or not 0 <= rank <= 6:
             raise ValueError('影画可选 0 到 6 影')
         member_names.append(name)

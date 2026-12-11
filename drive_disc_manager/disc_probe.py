@@ -105,6 +105,9 @@ def read_selected(scanner, total, guard, *, target=None, require_controls=True, 
         if require_controls and 'unknown' in (disc['markState'], disc['lockState']):
             raise ValueError('当前盘的锁定或弃置状态未读清')
         reading = {k:disc[k] for k in ('setKey','slotKey','level','rarity','mainStatKey','substats','observedValues','markState','lockState','ownerState','location')}
+        for key in ('observedGrade', 'lock', 'trash'):
+            if key in disc:
+                reading[key] = disc[key]
         if 'mainStatValue' in disc:
             reading['mainStatValue'] = disc['mainStatValue']
         reading['fingerprint'] = fingerprint(disc)

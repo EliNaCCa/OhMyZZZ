@@ -5,6 +5,7 @@ import os
 from collections import Counter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import sleep
 
 from .drive_disc_manager_const import APP_ID
 
@@ -54,7 +55,15 @@ def save(path, value):
             temp.unlink(missing_ok=True)
             raise
     try:
-        os.replace(temp, path)
+        # Windows readers can briefly deny replacement. Keep the previous complete receipt visible.
+        for delay in (0.025, 0.05, 0.1, 0.2, 0):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError as exc:
+                if not delay or getattr(exc, 'winerror', None) not in (5, 32, 33):
+                    raise
+                sleep(delay)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -180,6 +189,7 @@ def defaults():
     return dict(reserve=2, reserve_rules=[], trimRecommended=False, pins=[], protect15=True, protectNaturalCrit=True, profiles=[], overrides={},
                 auto_sync=True, run_scanner=True, applyMarkers=False, autoUpgrade=False, upgradeStepLimit=0, rotateSpareLocks=False, fieldProfile='',
                 optimizer_url='', roster=[], aliases={}, includeOwned=True, futureAgents=[], excludedAgents=[],
+                lineupPriorityAgents=[], lineupSimulationMode='daily',
                 inventorySource='ocr', dailyLimit=1, weeklyLimit=7, networkWeeklyLimit=1, autoFullReview=False,
                 rinaPenPriority=False)
 

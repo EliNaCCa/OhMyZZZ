@@ -42,7 +42,7 @@ def account_pool(root, snapshot, wiki, *, labels=None):
     from zzz_od.game_data.agent import AgentEnum
     from .roster import agent_id
     from .store import config, known_agents, observed_agents, read, roster_showcase
-    from .mys_roster import cached_roster
+    from .mys_roster import cached_roster, mindscape
     labels = agent_labels(wiki) if labels is None else labels
     agents = {item.value.agent_name:item.value for item in AgentEnum}
     declared = read(root/'challenge-preferences.json', {}).get('agents', {})
@@ -81,7 +81,7 @@ def account_pool(root, snapshot, wiki, *, labels=None):
     add_inventory(snapshot)
     for row in cached_roster(root):
         add_stat(row['name'], 'level', row['level'], 1, 60)
-        add_stat(row['name'], 'mindscape', row['mindscape_level'], 0, 6)
+        add_stat(row['name'], 'mindscape', mindscape(row), 0, 6)
         if row.get('weapon'):
             add_stat(row['name'], 'engineRank', row['weapon']['star'], 1, 5)
     return pool

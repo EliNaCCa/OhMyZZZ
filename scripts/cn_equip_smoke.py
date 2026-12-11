@@ -213,9 +213,8 @@ def main():
     assert odd['decision'] != '弃置候选' and any('39900' in item for item in odd['review']), (odd['decision'], odd['review'])
     assert odd['decision'] == '待复核' and not odd['reasons'], (odd['decision'], odd['reasons'])
     assert odd['upgrade'] is None if 'upgrade' in odd else True, 'a disc of an unknown suit is not proposed for an upgrade'
-    # A locked disc of an unknown suit is kept because it is locked, as every locked disc is.
     locked = rows['101']
-    assert locked['decision'] == '保留' and locked['reasons'] == ['游戏内已锁定'], (locked['decision'], locked['reasons'])
+    assert locked['scannedLock'] == 'locked' and '游戏内已锁定' not in locked['reasons']
     # The other discs are decided exactly as they are when every suit is known.
     known = plan(normalize(cn_equip.to_zood(data)), cfg, dict(fields={}, version='test'), equipment_names({}))
     assert {k: v['decision'] for k, v in rows.items() if k != '102'} == {r['id']: r['decision'] for r in known['discs'] if r['id'] != '102'}
@@ -225,7 +224,7 @@ def main():
     assert reviewed['decision'] == '待复核' and any('prop39902' in item for item in reviewed['review'])
     assert reviewed.get('upgrade') is None
     locked_unknown = property_rows['101']
-    assert locked_unknown['decision'] == '保留' and locked_unknown['reasons'] == ['游戏内已锁定']
+    assert locked_unknown['decision'] == '待复核' and locked_unknown['scannedLock'] == 'locked'
     assert any('prop39901' in item for item in locked_unknown['review'])
     print(f'PASS conversion: {len(ROWS)} real disc shapes incl. 3 sets the exporter table lacks or mislabels; '
           'strict malformed properties; unknown numeric main/sub properties retained and reviewed; A-rank rule')

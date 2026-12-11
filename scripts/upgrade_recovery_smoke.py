@@ -92,7 +92,7 @@ def smoke(directory, *, incremental, unchanged=False):
     app = Obj(root=root,account=1,group='one_dragon',ctx=Obj(current_instance_idx=1,
               controller=Obj(game_win=Obj(is_win_active=True)),
               run_context=Obj(is_context_running=True,get_application=lambda *_:scanner)),
-              round_success=lambda msg:msg, round_fail=lambda msg:(_ for _ in ()).throw(AssertionError(msg)))
+              round_success=lambda msg:Obj(is_success=True,status=msg), round_fail=lambda msg:(_ for _ in ()).throw(AssertionError(msg)))
     seen = []
     def observations(_scanner,total,guard,*,by_acquisition):
         assert total == 2 and by_acquisition
@@ -117,7 +117,7 @@ def smoke(directory, *, incremental, unchanged=False):
             stack.enter_context(patch('drive_disc_manager.'+name, value))
         marker = stack.enter_context(patch.object(Marker,'run',autospec=True,side_effect=mark))
         spend = stack.enter_context(patch('drive_disc_manager.upgrade_ui.UpgradeUI'))
-        msg = ManagerApp.manage_inventory(app)
+        msg = ManagerApp.manage_inventory(app).status
         marker.assert_called_once(); spend.assert_not_called()
     receipt = read(root/RECEIPT)
     assert receipt['status'] == ('unchanged' if unchanged else 'verified'), receipt

@@ -27,10 +27,14 @@ def sample(d):
 with TemporaryDirectory() as temp:
     root = Path(temp)/'1'
     # Freezing round-start +15 discs is the live guard's job; this fixture ranks the finished ladder itself.
-    cfg = dict(config(root), reserve=2, futureAgents=['Future'], rotateSpareLocks=True, autoUpgrade=True, protect15=False)
+    cfg = dict(config(root), reserve=2, futureAgents=['Future'], rotateSpareLocks=True, autoUpgrade=True,
+               protect15=False, protectNaturalCrit=False)
     fields = {'matrix/'+s+'/4':['atk_'] for s in ('Common', 'Spare')}
+    for suit in ('Common', 'Spare'):
+        fields.update({f'matrix/{suit}/5':['fire_dmg_'], f'matrix/{suit}/5/known':['fire_dmg_']})
     for who in ('Alpha', 'Bravo', 'Future'):
         fields.update({f'build/{who}/sets4':['Common'], f'build/{who}/slot4':['ATK%'], f'build/{who}/subs':['CR, CD']})
+    fields['build/Future/slot5'] = ['Wind DMG% = Lumiflux DMG%']
     rules = dict(version='local', fields=fields)
     # Robin is owned but no rule names a suit for her: she is no use of any disc, and holds none for review.
     owned = ['Alpha', 'Bravo', 'Alpha', 'Robin']
@@ -48,7 +52,7 @@ with TemporaryDirectory() as temp:
     _, empty = floors_and_picks([], dict(A=crit), 2)
     assert empty[0]['minimum'] == 20 and not empty[0]['full']
     advice, why = trial_result(dict(growing, rolls=dict(hp=1,def_=1,atk=1)), empty)
-    assert advice is None and '起手 0 条' in why, 'a +0 disc with no useful line never opens a trial'
+    assert advice is None and '有效 0/' in why and '优先词条' in why, 'a +0 disc with no useful line never opens a trial'
     items = [disc(i, 15, dict(crit_=cr,crit_dmg_=cd,hp=hp,def_=d))
              for i, (cr,cd,hp,d) in enumerate([(4,3,1,1),(3,3,1,2),(3,2,2,2),(2,2,2,3)],1)]
     items += [disc(5,0,dict(crit_=1,hp=1,def_=1)), disc(6,0,dict(hp=1,def_=1,pen=1,atk=1)),
@@ -64,6 +68,101 @@ with TemporaryDirectory() as temp:
     assert rs['7']['reasons'] == [EMBRYO] and not rs['7'].get('upgrade')
     assert all(rs[i]['checkForDiscard'] for i in ('6','8','9'))
     assert set(rs['5']['ownedUses']) == {'alpha','bravo'} and rs['5']['upgrade']['target'] == 3
+    # Legacy snapshots have no column for a newly added element. They still know the main-stat rule,
+    # while the character guide alone decides whether the new element is a future use.
+    elemental = [dict(disc(20+i, 0, dict(crit_=1,crit_dmg_=1,hp=1,def_=1), suit),
+                      slotKey='5', mainStatKey=main)
+                 for i, (suit, main) in enumerate((('Common','wind_dmg_'), ('Common','lumiflux_dmg_'),
+                                                  ('Spare','wind_dmg_'), ('Spare','lumiflux_dmg_')))]
+    elemental_rows = by_id(plan(normalize(dict(format='ZOOD',version=1,source='zzz-drive-exporter',discs=elemental)),
+                                cfg,rules,{},known_owned=owned))
+    for i in ('20','21'):
+        row = elemental_rows[i]
+        assert '缺少明确规则' not in row['review'] and row['embryoScore'] > 0
+        assert '适合Future' in row['recommendations'] and 'Future' in row['roleHits']
+        assert ('matrix/Common/5', '', '主属性不符') in row['ruleUses']
+    for i in ('22','23'):
+        row = elemental_rows[i]
+        assert '缺少明确规则' not in row['review'] and not row.get('embryoScore')
+        assert not row['recommendations'] and row['qualityDecision'] == '弃置' and row['checkForDiscard']
+    # A non-matching six-slot HP% disc has its own protection even with zero normal embryo budget.
+    puffer = dict(disc(24, 0, dict(crit_=1, crit_dmg_=1, pen=1, anomProf=1), 'PufferElectro'),
+                  slotKey='6', mainStatKey='hp_', markKnown=True, trash=True)
+    puffer_rules = dict(rules, fields=dict(fields, **{'matrix/PufferElectro/6':['atk_'],
+                                                       'matrix/PufferElectro/6/known':['atk_', 'hp_']}))
+    puffer_bag = normalize(dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=[puffer]))
+    protected = by_id(plan(puffer_bag, dict(cfg, protectNaturalCrit=True), puffer_rules, {}, known_owned=owned))['24']
+    ordinary = by_id(plan(puffer_bag, cfg, puffer_rules, {}, known_owned=owned))['24']
+    assert protected['qualityDecision'] == EMBRYO and protected['decision'] == '保留'
+    assert protected['reasons'] == ['四词条双暴胚子'] and protected['markConflict']
+    assert not protected.get('upgrade') and not protected.get('embryoScore') and not protected['ownedUses']
+    assert ordinary['decision'] == '已弃置' and not ordinary.get('markConflict')
+    state = normalize(dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=[
+        dict(d, lock=d['id'] in ('5','6'), trash=d['id'] in ('1','3','9'), markKnown=True) for d in items]))
+    frozen_cfg = dict(cfg, protect15=True, pins=['cn-uid/8'], lineupSimulationMode='exhaustive')
+    replanned = plan(state, frozen_cfg, rules, {}, known_owned=owned, fifteen_at_start={'1'})
+    evidence = dict(inventory=digest(state), config=digest([]), rules=digest(rules), mode='exhaustive', discs={
+        d['id']:dict(lineupAssessed=True, lineupSelected=[[1,'Alpha']] if d['id']=='4' else [],
+                     lineupWindowSelected=[dict(scenario=2, agent='Bravo',window='失衡')]
+                     if d['id']=='9' else []) for d in items})
+    scene = by_id(plan(state, frozen_cfg, rules, {}, known_owned=owned, lineup_stock=evidence, fifteen_at_start={'1'}))
+    assert scene['4']['decision'] == '保留' and scene['4']['qualityDecision']=='成品' and not scene['4'].get('checkForDiscard')
+    assert scene['1']['frozenFifteen'] and not scene['1'].get('upgrade')
+    assert scene['9']['markConflict'] and scene['9']['decision'] != '已弃置' and not scene['9'].get('checkForDiscard')
+    checked = by_id(replanned)
+    assert checked['5']['upgrade']['target'] == 3 and checked['6']['checkForDiscard']
+    assert checked['8']['qualityDecision'] == '弃置' and checked['8']['reasons'] == ['手动保护']
+    assert checked['1']['marked'] and checked['1']['frozenFifteen'] and checked['1']['markConflict']
+    assert checked['3']['marked'] and checked['3']['markConflict'] and checked['3']['qualityDecision'] == '成品'
+    assert checked['9']['decision'] == '已弃置' and not checked['9'].get('markConflict')
+    # Representative daily scenes are positive-only evidence. A miss preserves the independent ladder;
+    # an actually observed unpriced use still protects a discard, without demoting an independent trial.
+    review_use = dict(scenarios=[1], agent='Alpha', suit='Common', key='Common:4:test',
+                      name='未量化用途', reason='缺少价值模型，不作负向弃置依据')
+    daily_rows = {uid:dict(row, lineupAssessed=False, lineupSelected=[], lineupWindowSelected=[])
+                  for uid, row in evidence['discs'].items()}
+    daily_rows['4']['lineupSelected'] = [[1, 'Alpha']]
+    daily_rows['5']['lineupReviewOnly'] = [review_use]
+    daily_rows['5']['lineupCoverage'] = dict(set='Common', agents=['Alpha'], represented=[],
+                                               unrepresented=['Alpha'], potential={'Alpha':49})
+    daily_rows['9']['lineupReviewOnly'] = [review_use]
+    daily_rows['9']['lineupCoverage'] = dict(set='Spare', agents=['Alpha'], represented=[],
+                                               unrepresented=['Alpha'], potential={'Alpha':49})
+    daily_evidence = dict(evidence, mode='daily', discs=daily_rows)
+    daily = by_id(plan(state, dict(frozen_cfg, lineupSimulationMode='daily'), rules, {},
+                       known_owned=owned, lineup_stock=daily_evidence, fifteen_at_start={'1'}))
+    assert daily['4']['decision'] == '保留' and not daily['4'].get('checkForDiscard')
+    assert daily['5']['upgrade'] == checked['5']['upgrade'] and daily['5']['decision'] == checked['5']['decision']
+    assert daily['5']['qualityDecision'] == checked['5']['qualityDecision'] == '试强化'
+    assert not any(note.startswith('四件套收益待核') for note in daily['5']['review'])
+    assert daily['2']['decision'] == checked['2']['decision'] and daily['2']['qualityDecision'] == checked['2']['qualityDecision']
+    assert daily['6']['checkForDiscard'] and daily['6']['qualityDecision'] == checked['6']['qualityDecision'] == '弃置'
+    assert daily['9']['decision'] == '待复核' and not daily['9'].get('checkForDiscard')
+    coverage_rows = {uid:dict(row) for uid, row in daily_rows.items()}
+    for row in coverage_rows.values():
+        row.pop('lineupReviewOnly', None)
+    covered = by_id(plan(state, dict(frozen_cfg, lineupSimulationMode='daily'), rules, {},
+                         known_owned=owned, lineup_stock=dict(daily_evidence, discs=coverage_rows), fifteen_at_start={'1'}))
+    assert covered['5']['upgrade'] == checked['5']['upgrade'] and covered['5']['decision'] == '保留'
+    assert covered['9']['decision'] == '待复核' and not covered['9'].get('checkForDiscard')
+    assert any(note.startswith('日常代表场景未覆盖 · Alpha') for note in covered['9']['review'])
+    assert covered['6']['checkForDiscard'], 'an unrelated daily miss is not independent discard evidence either way'
+    observed = [dict(sample(d), trash=d['trash'], markState=d['markState'], lockState='locked' if d['lock'] else 'unlocked')
+                for d in state['discs']]
+    verified = verify_cn_inventory(state, dict(source='Zenless Optimizer', audit=dict(game_total=len(items))), observed, {})
+    current = plan(verified, frozen_cfg, rules, {}, known_owned=owned)
+    translated = by_id(execution_plan(replanned, current, verified, cfg=frozen_cfg, names={}))
+    assert translated['1']['frozenFifteen'] and translated['1']['marked']
+    assert translated['3']['markConflict'] and not translated['3'].get('frozenFifteen')
+    assert translated['4']['decision'] == '弃置候选' and not translated['4'].get('frozenFifteen')
+    # Inspect just one trial. The untouched finished ladder still sets its price, including marked peers.
+    from drive_disc_manager.inventory_comparison import bind_observations
+    partial = dict(verified, audit=dict(verified['audit'], incremental=True, verifiedUids=['5']),
+                   discs=[d if d['id'] == '5' else bind_observations(d, (), 1, 1) for d in verified['discs']])
+    preview_only = plan(partial, frozen_cfg, rules, {}, known_owned=owned, fifteen_at_start={'1'})
+    selected = by_id(execution_plan(replanned, preview_only, partial, cfg=frozen_cfg, names={}))
+    assert selected['5']['upgradeFloor'] == checked['5']['upgradeFloor'] and selected['5']['upgrade']['target'] == 3
+    assert selected['3']['markConflict'] and selected['3']['decision'] == '待复核' and selected['3']['review']
     plans = [dict(four='Common', two='Other', reserve=True), dict(four='Spare', two='Extra', reserve=False)]
     profile = dict(name='Alpha 配队', request=dict(characterName='Alpha'), discSetPlans=plans)
     borrowing = by_id(plan(z, cfg, rules, {}, known_owned=owned, reserve_profiles=[profile]))
@@ -108,5 +207,22 @@ with TemporaryDirectory() as temp:
         execute(root,ui,rows['5'],samples[4],view,cfg,{})
         receipt = read(root/RECEIPT)
         assert bool(receipt['nextUpgrade']) == keep and bool(receipt['outgrown']) != keep, receipt['note']
+
+    # Wearing the same low-quality +15 neither protects it nor makes it a finished pick.
+    game = dict(source='Zenless Optimizer', audit=dict(game_total=len(items)))
+    bag_view = verify_cn_inventory(z, game, [sample(d) for d in z['discs']], {})
+    worn_z = dict(z, discs=[dict(d, location='Alpha', ownerState='worn') if d['id'] == '4' else d
+                            for d in z['discs']])
+    worn_samples = [dict(sample(d), location='Alpha', ownerState='worn') if d['id'] == '4' else sample(d)
+                    for d in worn_z['discs']]
+    worn_view = verify_cn_inventory(worn_z, game, worn_samples, {})
+    bag_report = plan(bag_view, cfg, rules, {}, known_owned=owned)
+    worn_report = plan(worn_view, cfg, rules, {}, known_owned=owned)
+    bag_low, worn_low = by_id(bag_report)['4'], by_id(worn_report)['4']
+    for row in (bag_low, worn_low):
+        assert row['decision'] == '弃置候选' and row['qualityDecision'] == '弃置'
+        assert not row['reasons'] and not any(r.startswith(('已装备 · ', '角色展柜 · ')) for r in row['reasons'])
+    assert bag_report['unequipBeforeSalvage'] == []
+    assert worn_report['unequipBeforeSalvage'] == ['4'] and worn_low['needsUnequip']
     print('PASS owned roster quotas, weighted floors and limit ties, opening floor, one-third +0 pool, '
-          'unruled owned agent, CN bag plan, +3 continue/discard')
+          'unruled owned agent, CN bag plan, +3 continue/discard, worn quality parity')

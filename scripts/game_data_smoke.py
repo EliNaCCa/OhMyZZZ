@@ -79,7 +79,7 @@ def store(suits=SUITS, stats=STATS, agents=AGENTS, languages=('zh-cn', 'en')):
     for aid, key, english, chinese in agents:
         avatars[str(aid)] = {'Name': key, 'Rarity': 4}
         zh[key], en[key] = chinese, english
-    return {'equipments.json': equipments, 'property.json': properties, 'avatars.json': avatars,
+    return {'equipments.json': equipments, 'property.json': properties, 'avatars.json': avatars, 'weapons.json': {},
             'locs.json': {'zh-cn': zh, 'en': en}}
 
 
@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory() as tmp:
     game_data._data = None
     (reader/'wire_schemas.download.json').write_text('{}', encoding='utf-8')        # the other subscription's file
     held = game_data.sync()
-    check('9 sync reads the four files of the store', [u.rsplit('/', 1)[1] for u in downloads] == list(game_data.FILES) and all(u.startswith(game_data.STORE) for u in downloads))
+    check('9 sync reads the five files of the store', [u.rsplit('/', 1)[1] for u in downloads] == list(game_data.SYNC_FILES) and all(u.startswith(game_data.STORE) for u in downloads))
     check('9 ...and writes one file beside the schema file, leaving that file as it was',
           sorted(p.name for p in reader.iterdir()) == ['apply.lock', 'game-data.json', 'wire_schemas.download.json']
           and (reader/'wire_schemas.download.json').read_text('utf-8') == '{}' and not list(reader.glob('*.part')),
@@ -266,6 +266,9 @@ with tempfile.TemporaryDirectory() as tmp:
               'Disc 5,HP,ATK,DEF,PEN Ratio,Physical DMG,Fire DMG,Ice DMG,Electric DMG,Ether DMG\nMonument of the Star,0,1,0,1,0,0,0,0,0\n'
               'Disc 6,HP,ATK,DEF,Anomaly Mastery,Impact,Energy Regen\nMonument of the Star,0,1,0,0,0,1\n')
     parsed = subscriptions.matrix_fields(matrix)
+    check('8b a missing elemental column inherits the other elemental columns\' known rule',
+          {'wind_dmg_', 'lumiflux_dmg_'} <= set(parsed['matrix/MonumentoftheStar/5/known'])
+          and not {'wind_dmg_', 'lumiflux_dmg_'} & set(parsed['matrix/MonumentoftheStar/5']))
     from drive_disc_manager.planner import plan
     from drive_disc_manager.store import defaults
     source_key = 'matrix/MonumentoftheStar/4'
@@ -334,7 +337,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 
     check('10 the download is over in the end and lets go of the lock', download_done())
-    check('10 the download read the store once', downloads == [game_data.STORE + name for name in game_data.FILES], downloads)
+    check('10 the download read the store once', downloads == [game_data.STORE + name for name in game_data.SYNC_FILES], downloads)
     game_data._data = None
     check('10 ... and the names are there afterwards', game_data.set_name(34300) == '星之碑' and game_data.updated() is not None)
 

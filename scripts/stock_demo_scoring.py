@@ -89,9 +89,9 @@ def role_rules(rules: Mapping[str, Any], cfg: Mapping[str, Any], names: Mapping[
 
 
 def opening_quality(disc, weights, *, future=False, main_c=False):
-    """Return observed hits/score and their floors on an unenhanced S disc."""
-    return disc_scoring.opening(_rolls(disc), disc['mainStatKey'], str(disc['slotKey']), weights,
-                                future=future, main_c=main_c)
+    """Return the shared gate's complete evidence on an unenhanced S disc."""
+    return disc_scoring.opening_evidence(_rolls(disc), disc['mainStatKey'], str(disc['slotKey']), weights,
+                                         future=future, main_c=main_c)
 
 
 def score(disc: Mapping[str, Any], weights: Mapping[str, int]) -> int:

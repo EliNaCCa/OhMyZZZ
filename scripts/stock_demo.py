@@ -260,9 +260,9 @@ def report(root, extra, floor, main_cs=()):
                 maximum = ceiling(disc, role['weights'])
                 duty = group_duties[label][role['name']]
                 quality = opening_quality(disc, role['weights'], main_c=duty == '主 C') if level == 0 else None
-                current_score = quality[1] if quality else score(disc, role['weights'])
+                current_score = quality['score'] if quality else score(disc, role['weights'])
                 margin = maximum - line
-                opening_ok = quality is None or (quality[0] >= quality[2] and quality[1] >= quality[3])
+                opening_ok = quality is None or quality['passes']
                 checks.append((margin >= 0 and opening_ok, margin, role['name'], current_score, maximum, line,
                                label, current[0]['id'] if current else None, quality))
         best = max(checks, default=None)
@@ -271,10 +271,10 @@ def report(root, extra, floor, main_cs=()):
             for role in future_by_suit[suit]:
                 if not main_ok(disc, role):
                     continue
-                hits, points, min_hits, min_points = opening_quality(disc, role['weights'], future=True)
-                if hits >= min_hits and points >= min_points:
-                    candidate = (points - min_points, points, hits, min_hits, min_points, role['name'])
-                    if future is None or candidate > future:
+                quality = opening_quality(disc, role['weights'], future=True)
+                if quality['passes']:
+                    candidate = (quality['score'] - quality['requiredScore'], quality['score'], role['name'], quality)
+                    if future is None or candidate[:3] > future[:3]:
                         future = candidate
         if disc['id'] in used:
             decision = '同场入选'
@@ -309,11 +309,12 @@ def report(root, extra, floor, main_cs=()):
                        scenario=label, duty=group_duties[label][agent], comparedDisc=replaced,
                        usedInOtherScenario=bool(replaced and used[replaced] > 1))
             if quality:
-                row.update(openingHits=quality[0], requiredOpeningHits=quality[2], requiredOpeningScore=quality[3]/10)
+                row.update(openingHits=quality['hits'], requiredOpeningHits=quality['requiredHits'],
+                           requiredOpeningScore=quality['requiredScore']/10)
         if future:
-            _, points, hits, min_hits, min_points, agent = future
-            row.update(futurePerson=agent, futureScore=points/10, openingHits=hits,
-                       requiredOpeningHits=min_hits, requiredOpeningScore=min_points/10)
+            _, points, agent, quality = future
+            row.update(futurePerson=agent, futureScore=points/10, openingHits=quality['hits'],
+                       requiredOpeningHits=quality['requiredHits'], requiredOpeningScore=quality['requiredScore']/10)
         rows.append(row)
         if len(examples[decision]) < 3:
             examples[decision].append(row)

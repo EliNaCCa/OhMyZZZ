@@ -1,6 +1,6 @@
 """Daily CN marking. The export names the targets, the warehouse verifies every action."""
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from time import time_ns
 
@@ -9,6 +9,7 @@ from .store import InventoryUnavailable, digest, equipment_keys, fingerprint, re
 
 
 FILE = 'mark-checkpoint.json'
+INSPECT_PROGRESS = 'mark-inspect-progress.json'
 
 
 def intent(row):
@@ -17,7 +18,8 @@ def intent(row):
     if row['decision'] == '保留' and len(reasons) > 1:
         reasons.discard('游戏内已锁定')  # Applying our own lock does not change the keep decision.
     return digest([row['decision'], sorted(reasons), sorted(row['review']),
-                   row.get('checkForDiscard', False), row['decision'] != '保留' and row.get('managedSpareLock'),
+                   row.get('checkForDiscard', False), row.get('markConflict', False),
+                   row['decision'] != '保留' and row.get('managedSpareLock'),
                    row.get('manualUnlock'), row.get('manualKeep')])
 
 
@@ -48,9 +50,13 @@ def continued(root, baseline, exported):
 
 
 def already_processed(root, baseline, exported):
+    if baseline.get('version') == 2:
+        from .single_pass import finished_export
+        return finished_export(root, baseline, exported)
+    from .disc_order import trusted_ranks
     return (baseline.get('version') == 1 and baseline.get('account') == root.name and bool(baseline.get('facts'))
             and baseline.get('file') == exported.get('exportFile')
-            and exported['exportWrittenNs'] <= baseline['finished'])
+            and exported['exportWrittenNs'] <= baseline['finished'] and trusted_ranks(root, exported) is None)
 
 
 def check_file(exported):
@@ -101,17 +107,21 @@ def checkpoint(root, exported, planned, view, report, marker):
     save(root/FILE, record)
 
 
-def needs_first_read(disc, row, native):
+def needs_first_read(disc, row, native, owned_stock=False):
     from .salvage_audit import GRADE_FILTERS
     if row.get('frozenFifteen'):
-        return False  # Round-start +15 discs are read-only here: no mark, lock or upgrade, so no live read.
+        # The native all-discard handoff needs live proof for unlocked discs whose network mark is explicitly clear.
+        # They stay read-only; locked or unknown-mark +15 discs need no OCR, and a known mark still blocks dismantling.
+        return bool(native and native.dismantle_abandon and not disc['lock'] and disc.get('markState') == 'unmarked')
     if native and (native.dismantle_abandon or disc['rarity'] in GRADE_FILTERS.get(native.dismantle_level, {'S', 'A', 'B'})):
         return True
     if row.get('review') or row.get('ambiguous'):
         return False
     if disc['rarity'] == 'S' and row['level'] == 15 and row.get('ownedUses'):
         return True  # Even a locked incumbent may set the floor for a growing piece.
-    return (row.get('checkForDiscard') or row.get('upgrade') or
+    return (row.get('checkForDiscard') or row.get('markConflict') or row.get('upgrade') or
+            (owned_stock and row['decision'] == '弃置候选' and
+             (row.get('scannedLock') == 'locked' or (disc.get('ownerState') == 'worn' and disc.get('location')))) or
             (row['decision'] == '保留' and (not disc['lock'] or row.get('managedSpareLock'))))
 
 
@@ -124,14 +134,15 @@ def worklist(exported, planned, previous, names, native, *, first_pass=False):
         uid = disc['id']
         groups[attribute_key(disc, 1, names, reverse)].append(uid)
         old = previous.get(uid, {})
-        if first_pass or old.get('disc', {}).get('markState') == 'unknown':
-            if needs_first_read(disc, plans[uid], native):
+        if first_pass:
+            if needs_first_read(disc, plans[uid], native, planned.get('ownedStock', False)):
                 dirty.add(uid)
             continue
         # A file that reads the game's discard mark outranks the last observation when they differ.
         mark = disc.get('markState', 'unknown')
         if (old.get('attributes') != attributes(disc) or old.get('recheckWearer') or old.get('goal') != intent(plans[uid])
-                or old['disc'].get('lock') != disc['lock'] or mark not in ('unknown', old['disc'].get('markState'))):
+                or old['disc'].get('lock') != disc['lock'] or (mark != 'unknown' and
+                    old['disc'].get('markState') not in ('unknown', mark))):
             dirty.add(uid)
     return groups, dirty
 
@@ -175,13 +186,158 @@ def find_readings(exported, names, groups, wanted, observations, *, order=None, 
     raise ValueError(f'还有 {len(waiting)} 张盘没在仓库里对上，请刷新国服导出后再整理')
 
 
+@contextmanager
+def ranked_readings(scanner, total, guard):
+    """One acquisition-order warehouse visit; scroll between screens, never between individual targets."""
+    from time import sleep
+    from .disc_probe import read_selected
+    from .scan_copies import settle_scroll
+    from .scanner_ocr.adapter import ensure_areas, guarded
+    from .warehouse import enter_warehouse
+    from .warehouse_seats import COLUMNS, ROWS
+    from .warehouse_sort import newest_first
+
+    ensure_areas(scanner)
+    count = enter_warehouse(scanner, guard)
+    if count != total:
+        from .cn_export import InventoryConflict
+        second = enter_warehouse(scanner, guard)
+        if second == count:
+            raise InventoryConflict(f'两次读到游戏仓库 {count} 张，国服库存 {total} 张')
+        if second != total:
+            raise ValueError('仓库数量两次读取不一致，请重新打开仓库核对')
+    if not newest_first(scanner, total, guard):
+        raise ValueError('没能确认仓库按获得顺序从新到旧排列')
+    last_top = max(0, (total-1)//COLUMNS - ROWS + 1)
+    with guarded(scanner, guard) as grid:
+        center = grid.center()
+        grid.scroll(-120, center)
+        sleep(.5)
+        if last_top:
+            settled = settle_scroll(grid, guard)
+            if settled is None:
+                raise ValueError('仓库顶部滚动未停稳，未进行全仓顺扫')
+            _, thumb, _ = settled
+            if thumb[1] > 7:
+                raise ValueError('仓库顶部滚动位置未确认，未进行全仓顺扫')
+        else:
+            thumb = None
+        top = 0
+        prior_anchor = prior_point = None
+
+        def anchor(frame, point):
+            from .scan_copies import scroll_thumb, selected_position, viewport_stamp
+            if frame is None or thumb is None or frame.shape[:2] != (1080, 1920) or scroll_thumb(frame) != thumb:
+                return None
+            seat = selected_position(frame, point)
+            if seat is not None:
+                stamp = viewport_stamp(frame, seat[0], thumb)
+                if stamp is not None:
+                    return seat, thumb, stamp
+
+        def returned_panel(position):
+            """Read the old seat only if the next target is on this same, unchanged viewport."""
+            row = (position - 1) // COLUMNS
+            if (prior_anchor is None or
+                    not top <= row < top + ROWS or (row == top + ROWS - 1 and top < last_top)):
+                return None
+            guard()
+            frame = scanner.screenshot()
+            if anchor(frame, prior_point) != prior_anchor:
+                return None
+            # Read header, count, wearer, controls, grade and actual tier on the same witnessed frame.
+            return read_selected(scanner, total, guard, target=prior_point, frame=frame, confirm=False)
+
+        def read_position(position):
+            nonlocal top, thumb, prior_anchor, prior_point
+            prior_anchor = prior_point = None
+            if type(position) is not int or not 1 <= position <= total:
+                raise ValueError('目标顺序号超出当前仓库，未进行全仓顺扫')
+            row, col = divmod(position - 1, COLUMNS)
+            if row < top:
+                raise ValueError('获得顺序目标没有按仓库顺序读取，未进行全仓顺扫')
+            destination, steps = top, 0
+            while row - destination >= ROWS - 1 and destination < last_top:
+                destination = min(destination+2, last_top)
+                steps += 1
+            if steps:
+                guard()
+                grid.scroll(2*steps, center)
+                sleep(.55 + .15*steps)
+                settled = settle_scroll(grid, guard)
+                if settled is None:
+                    raise ValueError('目标分屏滚动未停稳，未进行全仓顺扫')
+                _, following, points = settled
+                if following[1] <= thumb[1]:
+                    raise ValueError('目标分屏滚动位置未确认前进，未进行全仓顺扫')
+                thumb, top = following, destination
+            else:
+                guard()
+                points = grid.detect(scanner.screenshot())
+            if not points:
+                return None
+            rows = grid.fit(points)
+            offset = row - top
+            if not 0 <= offset < len(rows) or col >= len(rows[offset]):
+                return None
+            point = rows[offset][col]
+            if point is None or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points):
+                return None
+            guard()
+            if not grid.click(point):
+                return None
+            grid.park()
+            sleep(.35)
+            frame = grid.settle()
+            prior_point = point
+            if frame is not None:
+                prior_anchor = anchor(frame, point)
+            try:
+                return read_selected(scanner, total, guard, target=point)
+            except ValueError:
+                guard()
+                return None
+
+        read_position.returned_panel = returned_panel
+        yield read_position
+
+
+def find_uid_readings(exported, names, wanted, ranks, read_position, repeat, progress=None):
+    """Read sorted targets through one positioned session; progress is observational, never a resume token."""
+    from .equip_targets import reading_identity
+    reverse = equipment_keys(names)
+    catalogue = {d['id']:d for d in exported['discs']}
+    found = {}
+    missing = next((uid for uid in wanted if type(ranks.get(uid)) is not int), None)
+    if missing is not None:
+        raise ValueError(f'编号 {missing} 缺少可信顺序号，未进行全仓顺扫')
+    for uid in sorted(wanted, key=lambda item:ranks[item]):
+        disc = catalogue[uid]
+        number = ranks[uid]
+        if progress is not None:
+            progress(uid, number, False)
+        sample = read_position(number)
+        if sample is not None:
+            row = bind_observations(disc, [sample], 1, 1)
+            same_attributes = attribute_key(sample, 1, names, reverse) == attribute_key(disc, 1, names, reverse)
+            if (same_attributes and row['markState'] != 'unknown'
+                    and reading_identity(repeat()) == reading_identity(sample) and row['lock'] == disc['lock']
+                    and disc.get('markState', 'unknown') in ('unknown', row['markState'])):
+                found[uid] = (row, sample)
+                if progress is not None:
+                    progress(uid, number, True)
+                continue
+        raise ValueError(f'编号 {uid} 在顺序号 {number} 的定位、属性或控制状态复读未通过，未进行全仓顺扫，请刷新国服导出后再整理')
+    return found
+
+
 def daily(app, scanner, exported, planned, pinned, wiki, field):
     from .dismantle import handoff, note_existing_marks
     from .equip_targets import equip_cn_targets, warehouse_observations
     from .live import Marker
     from .marks import reconcile_scan
     from .planner import plan
-    from .service import preview, reassign_discards
+    from .service import preview, reassign_discards, reuse_lineup_stock, round_fifteen
     from .upgrade import pending_trial, recover
     from .salvage_audit import native_run, needs_review, observe_native, reconcile
     from one_dragon.utils import os_utils
@@ -190,46 +346,54 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
     from .warehouse import enter_warehouse
     from time import time
 
+    from .disc_order import trusted_ranks
+    from .single_pass import run_ranked
     baseline = read(app.root/FILE, {})
+    uid_ranks = trusted_ranks(app.root, exported)
+    if uid_ranks is not None:
+        return run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, uid_ranks)
+    round_start_fifteen = round_fifteen(planned)
     previous = continued(app.root, baseline, exported)
     first_pass = previous is None
+    if first_pass or not pinned[0].get('applyMarkers'):
+        raise ValueError('当前国服库存缺少已核实的获得顺序号，请刷新仓库绑定后继续')
     started = time()
     observe_native(app.root, app.account, native_run(Path(os_utils.get_work_dir()), app.account), started)
     prior_batch = read(app.root/'dismantle-result.json', {})
     if needs_review(prior_batch):
-        # A batch taken against an earlier file is audited only by a full read.
-        if first_pass or baseline['file'] != exported['exportFile']:
-            return None
+        if baseline['file'] != exported['exportFile']:
+            raise ValueError('请在「库存记录」核对上次拆解')
         if prior_batch.get('afterInventory') and not prior_batch.get('firstUidObservation'):
             raise ValueError('请在「库存记录」核对上次拆解')
         if not prior_batch.get('afterInventory'):
             raise InventoryUnavailable('等待拆解后的国服库存更新')
     if any(e.get('state') in ('pending', 'released') for e in read(app.root/'markers.json', {}).values()):
-        return None
+        raise ValueError('上次标记尚待核对，请先刷新本账号的获得顺序号')
     check_file(exported)
     if already_processed(app.root, baseline, exported):
         raise InventoryUnavailable('国服仓库导出还没有更新')
     cfg, rules, _warnings = pinned
     dictionary = read(wiki, {})
     names = equipment_names(dictionary) | cfg.get('aliases', {})
+    lineup_stock = reuse_lineup_stock(app.root, cfg, rules, planned['inventory'], names, dictionary)
     upcoming = following_native(app.ctx, app.account, app.group)
     native = upcoming[0] if upcoming else None
     previous = previous or {}
     groups, dirty = worklist(exported, planned, previous, names, native, first_pass=first_pass)
     pending = pending_trial(app.root)
     if pending:
-        if first_pass or pending.get('uid') not in {d['id'] for d in exported['discs']}:
-            return None
+        if pending.get('uid') not in {d['id'] for d in exported['discs']}:
+            raise ValueError('上次强化的实物编号未在仓库中对上，请核对库存')
         dirty.add(pending['uid'])
     assigned = {uid for result in planned['assignments'].values() for uid in result.get('ids', ())}
     dirty.update(uid for uid in assigned if previous.get(uid, {}).get('disc', {}).get('markState') != 'unmarked')
+    total = len(exported['discs'])
     copies = {uid for ids in groups.values() if len(ids) > 1 for uid in ids}
     if prior_batch.get('firstUidObservation') and needs_review(prior_batch):
         survivors = {e['uid'] for e in prior_batch['entries']} & {d['id'] for d in exported['discs']}
         if survivors & copies:
             raise ValueError('上批同属性盘仍在仓库，请在「库存记录」核对')
         dirty.update(survivors)
-    total = len(exported['discs'])
 
     def guard():
         if app.ctx.current_instance_idx != app.account or not app.ctx.run_context.is_context_running:
@@ -240,11 +404,11 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
 
     found = {}
 
-    def inspect(wanted, *, record_first_order=False):
+    def inspect(wanted):
         from .disc_order import PageRanks, remember_ranks
         order = PageRanks(total)
         with closing(warehouse_observations(scanner, total, guard, by_acquisition=True)) as observations:
-            found.update(find_readings(exported, names, groups, wanted, observations, order=order, record_first_order=record_first_order))
+            found.update(find_readings(exported, names, groups, wanted, observations, order=order))
         guard()
         remember_ranks(app.root, exported, order.ranks())
 
@@ -274,11 +438,7 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
         ensure_areas(scanner)
         if enter_warehouse(scanner, guard) != total:
             raise InventoryUnavailable('仓库盘数有变化，请刷新国服仓库导出')
-    from .disc_order import FILE as ORDER_FILE
-    numbered = read(app.root/ORDER_FILE, {})
-    # A first pass records warehouse order only while the order file does not already cover this inventory.
-    covered = (len(numbered.get('live', {})) == total and bool(numbered.get('bound')) and not numbered.get('order'))
-    inspect(dirty, record_first_order=first_pass and not covered)
+    inspect(dirty)
     if needs_review(prior_batch) and prior_batch.get('firstUidObservation'):
         reconcile(app.root, decision_view())
         if needs_review(read(app.root/'dismantle-result.json')):
@@ -291,7 +451,8 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
         if needs_review(read(app.root/'dismantle-result.json', {})):
             return app.round_fail('请先到「设置 → 库存记录」核对上次的盘')
         planned = preview(app.root, wiki, snapshot=pinned, expected_inventory=planned['inventory'],
-                          triage_only=bool(planned.get('triageOnly')))
+                          triage_only=bool(planned.get('triageOnly')), fifteen_at_start=round_start_fifteen,
+                          lineup_stock=lineup_stock)
     while True:
         view = decision_view()
         reconcile_scan(app.root, view, names, verified_uids=found)
@@ -306,7 +467,8 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
                 continue
         checked = plan(view, dict(cfg, profiles=[], reserve=0, reserve_rules=[], trimRecommended=True), rules, names,
                        wiki=dictionary, known_owned=known_agents(app.root), history=read(app.root/'markers.json', {}),
-                       reserve_profiles=cfg['profiles'])
+                       reserve_profiles=cfg['profiles'], fifteen_at_start=round_start_fifteen,
+                       lineup_stock=lineup_stock)
         checked['configuration'] = digest(cfg)
         report = execution_plan(planned, checked, view, cfg=cfg, names=names, fielded=fielded)
         if report['issues']:
@@ -330,7 +492,8 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
         raise ValueError('留盘设置已变化，请重新整理')
     note_existing_marks(app, view, started)
     marker = Marker(app, scanner, report, readings=[sample for _, sample in found.values()])
-    marker.scope = set(found)
+    marker.scope = set(found) - round_start_fifteen
+    marker.uid_ranks = uid_ranks
     marker.guard_export = lambda: check_file(exported)
     marker.batch = handoff(app, report, snapshot=view)
     # An interrupted batch must not reuse pre-click controls on a retry.
@@ -347,13 +510,11 @@ def daily(app, scanner, exported, planned, pinned, wiki, field):
             checkpoint(app.root, exported, planned, view, report, marker)
         return result
     checkpoint(app.root, exported, planned, view, report, marker)
-    if first_pass:
-        message = f'首次整理完成 · 国服库存 {total} 张，游戏核对 {len(found)} 张'
-    else:
-        message = f'增量整理完成 · 已核对 {len(found)} 张盘' if found else '驱动盘没有变化'
+    message = f'增量整理完成 · 已核对 {len(found)} 张盘' if found else '驱动盘没有变化'
     if recovered:
         message += ' / ' + recovered
     elif cfg.get('autoUpgrade'):
         from .upgrade import run_trials
-        message += ' / ' + run_trials(app, scanner, report, view, cfg, names, network_plan=planned, guard_export=marker.guard_export)
+        message += ' / ' + run_trials(app, scanner, report, view, cfg, names, network_plan=planned,
+                                      guard_export=marker.guard_export, uid_ranks=uid_ranks)
     return app.round_success(message)

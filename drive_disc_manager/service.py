@@ -16,6 +16,134 @@ def daily_preview_inventory(root, z):
     return overlay(root, z)
 
 
+LINEUP_STOCK_FILE = 'lineup-stock.json'
+LINEUP_CACHE_REVISION = 'daily-positive-witness-v1'
+
+
+def _has_lineup_cards(cfg):
+    return any(profile.get('nativeTeamId') for profile in cfg['profiles'])
+
+
+def _lineup_mode(cfg):
+    mode = cfg.get('lineupSimulationMode', 'daily')
+    if mode not in ('daily', 'exhaustive'):
+        raise ValueError(f'未知的留盘模拟模式 {mode}')
+    return mode
+
+
+def _lineup_training(roster):
+    # Equipped discs and the observed panel are reconciliation data, never retention-quality inputs.
+    return [{key:value for key, value in row.items() if key not in ('discs', 'properties')} for row in roster]
+
+
+def lineup_algorithm_revision(mode):
+    """The active solver and every algorithm that can change its per-disc evidence."""
+    if mode not in ('daily', 'exhaustive'):
+        raise ValueError(f'未知的留盘模拟模式 {mode}')
+    from .agent_potentials import catalog
+    from .lineup_goals import GOAL_REVISION
+    from .lineup_trials import TRIAL_REVISION
+    from .owned_stock import STOCK_REVISION
+    from .suit_bonuses import SUIT_SCORE_REVISION
+    revisions = [LINEUP_CACHE_REVISION, STOCK_REVISION, GOAL_REVISION, SUIT_SCORE_REVISION,
+                 TRIAL_REVISION, catalog()]
+    if mode == 'daily':
+        from .lineup_cards import DAILY_SCENARIO_REVISION
+        from .lineup_daily import DAILY_REVISION
+        revisions.extend((DAILY_SCENARIO_REVISION, DAILY_REVISION))
+    return digest(revisions)
+
+
+def lineup_report_current(report, cfg):
+    """Reject a saved normal-entry plan when its mode or solver core is no longer current."""
+    if not _has_lineup_cards(cfg):
+        return True
+    mode = _lineup_mode(cfg)
+    return (report.get('lineupSimulationMode') == mode
+            and report.get('lineupAlgorithm') == lineup_algorithm_revision(mode))
+
+
+def _lineup_cache_config(cfg, roster, names, wiki, known_owned=()):
+    # The public config digest stays as planner expects; these are the solver's other quality inputs.
+    mode = _lineup_mode(cfg)
+    inputs = [cfg['profiles'], cfg.get('overrides', {}), cfg.get('rinaPenPriority', False),
+              cfg.get('lineupPriorityAgents', []) if mode == 'daily' else [], mode,
+              _lineup_training(roster), names, wiki, sorted(known_owned), lineup_algorithm_revision(mode)]
+    return digest(inputs)
+
+
+def _cached_lineup_stock(root, cfg, rules, inventory, roster, names, wiki, cache_path=None):
+    from .lineup_trials import TRIAL_REVISION
+    cached = read(cache_path or root/LINEUP_STOCK_FILE, {})
+    if (cached.get('inventory') == inventory and cached.get('config') == digest(cfg['profiles'])
+            and cached.get('rules') == digest(rules) and cached.get('trialRevision') == TRIAL_REVISION
+            and cached.get('mode', 'exhaustive') == _lineup_mode(cfg)
+            and cached.get('cacheConfig') == _lineup_cache_config(cfg, roster, names, wiki, known_agents(root))):
+        return cached
+    return None
+
+
+def reuse_lineup_stock(root, cfg, rules, inventory, names, wiki, *, cache_path=None):
+    """Reuse the full-inventory simulation for live checks; never solve against a partial OCR view."""
+    if not _has_lineup_cards(cfg):
+        return None
+    from .mys_roster import cached_roster
+    cached = _cached_lineup_stock(root, cfg, rules, inventory, cached_roster(root), names, wiki, cache_path)
+    if cached is not None:
+        return cached
+    return dict(inventory=inventory, config=digest(cfg['profiles']), rules=digest(rules),
+                error='三队留盘模拟缓存已失效，请先用完整库存重新整理')
+
+
+def _solve_lineup_stock(root, z, cfg, rules, names, wiki):
+    from .mys_roster import cached_roster
+    rows = cached_roster(root)
+    cached = _cached_lineup_stock(root, cfg, rules, digest(z), rows, names, wiki)
+    if cached is not None:
+        return cached, cached.get('panelWarnings', [])
+
+    from .lineup_cards import canonical
+    from .native_team import profile_agent
+    roster = {}
+    for row in _lineup_training(rows):
+        key = canonical(row.get('name'))
+        if key:
+            roster[key] = row
+    wanted = set()
+    for profile in cfg['profiles']:
+        if not profile.get('nativeTeamId'):
+            continue
+        wanted.add(canonical(profile_agent(profile)))
+        for candidates in profile.get('nativeCandidates', ()):
+            wanted.update(canonical(name) for name in candidates)
+        for variant in (profile.get('nativeVariants') or {}).values():
+            wanted.update(canonical(name) for name in variant.get('roster', ()))
+    wanted.discard('')
+
+    from .mys_panel import official_target
+    panels = {}
+    for name in sorted(wanted):
+        row = roster.get(name)
+        if row is None:
+            raise ValueError(f'{name} 缺少米游社养成缓存，请先读取角色养成')
+        # Retention quality uses official training only; worn discs belong to safety and separate panel checks.
+        panels[name] = official_target(row)
+    mode = _lineup_mode(cfg)
+    if mode == 'daily':
+        from .lineup_daily import simulate_daily
+        stock = simulate_daily(z, cfg, rules, names, roster, panels,
+                               wiki=wiki, known_owned=known_agents(root))
+    else:
+        from .lineup_stock import simulate
+        stock = simulate(z, cfg, rules, names, roster, panels, wiki=wiki, known_owned=known_agents(root))
+    from .lineup_trials import TRIAL_REVISION
+    stock.update(mode=mode, cacheConfig=_lineup_cache_config(cfg, rows, names, wiki, known_agents(root)),
+                 cacheAlgorithm=lineup_algorithm_revision(mode), panelWarnings=[], panels=panels,
+                 trialRevision=TRIAL_REVISION)
+    save(root/LINEUP_STOCK_FILE, stock)
+    return stock, []
+
+
 def rule_snapshot(root, refresh=True):
     warnings = []
     if refresh and config(root)['auto_sync']:
@@ -55,7 +183,13 @@ def reassign_discards(root, wiki, pinned, planned, observed):
     selected = {uid for result in planned['assignments'].values() for uid in result.get('ids', ())}
     if selected.isdisjoint(discarded):
         return planned
-    result = preview(root, wiki, snapshot=pinned, game_discards=discarded, expected_inventory=planned['inventory'])
+    cfg, rules, _ = pinned
+    dictionary = read(wiki) if wiki and Path(wiki).is_file() else {}
+    names = equipment_names(dictionary)
+    names.update(cfg.get('aliases', {}))
+    stock = reuse_lineup_stock(root, cfg, rules, planned['inventory'], names, dictionary)
+    result = preview(root, wiki, snapshot=pinned, game_discards=discarded, expected_inventory=planned['inventory'],
+                     fifteen_at_start=round_fifteen(planned), lineup_stock=stock)
     if result['issues']:
         raise ValueError('排除已弃置盘后配装未配齐 · ' + ' / '.join(result['issues']))
     return result
@@ -75,9 +209,13 @@ def saved_build_discs(report, names):
     return builds
 
 
+def round_fifteen(report):
+    return {row['exportUid'] for row in report['discs'] if row.get('frozenFifteen')}
+
+
 def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=False, verified_game=False,
             cn_plan=None, field=None, game_discards=(), expected_inventory=None, triage_only=False, network_plan=None,
-            daily=False, mys_targets=False):
+            daily=False, mys_targets=False, fifteen_at_start=None, lineup_stock=None):
     if daily and (verified_game or cn_plan is not None or network_plan is not None or field or game_discards):
         raise ValueError('增量 OCR 预览不能用于游戏操作')
     if any(item is not None and item.get('dailyOcrCount') for item in (cn_plan, network_plan)):
@@ -115,13 +253,15 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
     from .engine import managed
     with ExitStack() as stack:
         endpoint = cfg['optimizer_url']
-        def candidates(url, profile, discs, current):
+        def ensure_endpoint():
             nonlocal endpoint
-            if not discs:
-                raise NoBuildCandidates('缺少适用的驱动盘')
             if not endpoint:
                 endpoint = stack.enter_context(managed(root))
-            return candidate_pool(endpoint, profile, discs, current)
+            return endpoint
+        def candidates(url, profile, discs, current):
+            if not discs:
+                raise NoBuildCandidates('缺少适用的驱动盘')
+            return candidate_pool(ensure_endpoint(), profile, discs, current)
         # The UID plan applies each group's retain-all / quota setting. This pass adds game state.
         previous = read(preview_path(root, inputs), {}) if reuse_allocations or cfg['profiles'] else {}
         if previous.get('dailyOcrCount') and not z.get('dailyOcrCount'):
@@ -151,22 +291,42 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
                     matches = [row for row in roster if same_agent(dictionary, actor, row['name'])]
                     if len(matches) == 1:
                         try:
-                            if not endpoint:
-                                endpoint = stack.enter_context(managed(root))
-                            target = panel_target(endpoint, matches[0], names)
+                            target = panel_target(ensure_endpoint(), matches[0], names)
                         except (ValueError, KeyError, OSError) as exc:
                             warnings.append(f'{actor} · {exc}')
                         else:
+                            note = target.pop('panelNote', None)
+                            if note:
+                                warnings.append(f'{actor} · {note}')
                             profile = dict(profile, request=target, enabled=True)
                             profile.pop('needsTarget')
                             calibrated.add(profile['name'])
                 resolved.append(profile)
             inspection_cfg = dict(cfg, profiles=resolved)
+        if lineup_stock is None and _has_lineup_cards(cfg):
+            planned = cn_plan or network_plan
+            if planned is not None:
+                lineup_stock = reuse_lineup_stock(root, cfg, rules, planned['inventory'], names, dictionary)
+            elif verified_game:
+                inventory = z.get('exportInventory')
+                lineup_stock = (reuse_lineup_stock(root, cfg, rules, inventory, names, dictionary) if inventory else
+                                dict(error='现场库存缺少对应的三队留盘模拟，请先用完整库存重新整理'))
+            else:
+                try:
+                    lineup_stock, panel_warnings = _solve_lineup_stock(root, z, cfg, rules, names, dictionary)
+                    warnings.extend(panel_warnings)
+                except Exception as exc:
+                    # A missing team simulation must never turn into actionable single-disc scores.
+                    lineup_stock = dict(inventory=digest(z), config=digest(cfg['profiles']), rules=digest(rules),
+                                        error=f'三队留盘模拟失败 · {exc}')
+        if cn_plan is not None:
+            fifteen_at_start = round_fifteen(cn_plan)
         report = plan(z,inspection_cfg,rules,names,candidates,
                       wiki=dictionary, known_owned=known_agents(root), history=history, comparison=comparison,
                       previous_preview=previous if reuse_allocations else None,
-                      reserve_profiles=cfg['profiles'],
-                      game_discards=game_discards, kept_builds=kept_builds if triage_only else None)
+                      reserve_profiles=cfg['profiles'], fifteen_at_start=fifteen_at_start,
+                      game_discards=game_discards, kept_builds=kept_builds if triage_only else None,
+                      lineup_stock=lineup_stock)
     report['configuration'] = digest(cfg)
     if cn_plan is not None:
         from .inventory_comparison import execution_plan
@@ -176,6 +336,8 @@ def preview(root, wiki=None, refresh=True, *, snapshot=None, reuse_allocations=F
     if network_plan is not None:
         from .inventory_comparison import network_marking_plan
         report = network_marking_plan(report, z, network_plan, read(snapshot_path(root, cfg)), names)
+    if lineup_stock and lineup_stock.get('error') and lineup_stock['error'] not in report['issues']:
+        report['issues'].append(lineup_stock['error'])
     if game_stamp is not None:
         report['gameStamp'] = game_stamp
         report['scanFile'] = game_file.name

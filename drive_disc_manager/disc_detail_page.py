@@ -139,6 +139,9 @@ class DiscDetails(QWidget):
         if reasons:
             summary.append('保留依据　'+'、'.join(reasons) if not row['marked'] else '弃置标记　'+'、'.join(reasons))
         summary.extend(row.get('explanation', []))
+        if not probe:
+            from .disc_trace import opening_explanation
+            summary.extend(note for note in opening_explanation(row) if note not in summary)
         if row['review']:
             summary.append('待核　'+'、'.join(row['review']))
         if probe:

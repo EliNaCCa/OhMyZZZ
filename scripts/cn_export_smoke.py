@@ -288,13 +288,16 @@ def spare_rotation(root, exported, original):
     assert live[fresh]['decision'] == live[manual]['decision'] == '保留'
     for unavailable in (dict(ownerState='worn', location='Anton'), dict(markState='marked', trash=True)):
         actual = inspect([observed[0], dict(observed[1], **unavailable), observed[2]])
-        assert actual[old]['decision'] == '保留' and '备用 · 通用' in actual[old]['reasons'], (
+        replaced = bool(unavailable.get('trash'))
+        assert actual[old]['decision'] == ('保留' if replaced else '弃置候选'), (
             unavailable, [(r['reasons'], r['review'], r['decision']) for r in actual.values()])
-        assert actual[fresh]['decision'] == ('已弃置' if unavailable.get('trash') else '保留')
-        assert '备用 · 通用' not in actual[fresh]['reasons']
+        assert ('备用 · 通用' in actual[old]['reasons']) == replaced
+        assert actual[fresh]['decision'] == ('已弃置' if replaced else '保留')
+        assert ('备用 · 通用' not in actual[fresh]['reasons']) == replaced
         save(root/'markers.json', {fp:receipt})
     worn = inspect([*observed[:2], dict(observed[2], ownerState='worn', location='Anton')])
-    assert worn[old]['decision'] == '保留' and worn[old]['location'] == 'Anton'
+    assert worn[old]['decision'] == '弃置候选' and worn[old]['location'] == 'Anton'
+    assert worn[old]['needsUnequip']
     unlocked = inspect([*observed[:2], dict(observed[2], lock=False, lockState='unlocked')])
     assert unlocked[old]['manualUnlock'] and select(preview(root, refresh=False))[old]['manualUnlock']
     for invalid in ({fp:dict(receipt, uid='9')}, {fp:dict(receipt, uid=None)},

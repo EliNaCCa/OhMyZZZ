@@ -121,6 +121,31 @@ def smoke(home, root):
                 raise AssertionError('accepted stale warehouse count')
             assert not matched and not calls
 
+            # A trusted UID binding is a direct-only mode for subsequent marking too.
+            warehouse.side_effect = None
+            warehouse.return_value = 2
+            marker.uid_ranks = {'1001':37}
+            marker.phase_targets = lambda mode: {'direct':dict(exportUid='1001')} if mode == 'lock' else {}
+            marker.detail = lambda: ('direct', 'unlocked', 'unmarked', False)
+            marker.rewind = lambda:None
+            matched.clear()
+            with (patch('drive_disc_manager.upgrade.read_at_position', return_value={}) as ranked,
+                  patch.object(marker, 'apply', side_effect=AssertionError('ranked marker traversed')) as traverse,
+                  patch.object(marker, 'visit_positions', side_effect=AssertionError('ranked marker used page hints'))):
+                marker.run()
+                assert ranked.call_args.args[-1] == 37
+                assert matched == [('lock', 'direct', {'exportUid':'1001'})]
+                traverse.assert_not_called()
+                ranked.return_value = None
+                try:
+                    marker.run()
+                except ValueError as exc:
+                    assert '未进行全仓顺扫' in str(exc)
+                else:
+                    raise AssertionError('ranked marker fell back after a failed jump')
+                traverse.assert_not_called()
+            marker.uid_ranks = None
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()

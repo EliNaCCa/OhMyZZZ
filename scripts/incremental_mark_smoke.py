@@ -25,8 +25,8 @@ def smoke(home, sample, root):
     readings, raws = [], []
     for i, disc in enumerate(recorded):
         locked = i != 4
-        reading = dict(disc, location='', ownerState='bag', lock=locked, lockState='locked' if locked else 'unlocked',
-                       markState='unmarked', trash=False, observedGrade='S')
+        reading = dict(disc, setKey='TheSkyAblaze', location='', ownerState='bag', lock=locked,
+                       lockState='locked' if locked else 'unlocked', markState='unmarked', trash=False, observedGrade='S')
         readings.append(reading)
         attrs = {k:reading[k] for k in ('level','rarity','slotKey','mainStatKey','substats')}
         raws.append(dict(attrs, id=str(1001+i), setKey='TheSkyAblaze', lock=locked, trash=False, location=''))
@@ -90,7 +90,7 @@ def smoke(home, sample, root):
             again = ManagerApp.manage_inventory(app)
         assert not again.ok and '还没有更新' in again.msg and len(visited) == 4, again.msg
         front.assert_called_once()
-        assert [d['id'] for d in read(root/'recent-discs.json')['discs']] == [d['id'] for d in readings[:3]]
+        assert [d['fingerprint'] for d in read(root/'recent-discs.json')['discs']] == [fingerprint(d) for d in readings[:3]]
         # A newer export, same inventory. With no native task only the warehouse count is needed.
         export(raws)
         visited.clear()
