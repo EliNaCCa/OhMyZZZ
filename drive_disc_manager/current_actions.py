@@ -21,6 +21,8 @@ def _held(row):
 
 
 def work_needed(row, cfg):
+    if row.get('rarity') in ('A', 'B'):
+        return False
     if (row.get('frozenFifteen') or row.get('dailyOcr') or _held(row) or
             row.get('manualKeep') or row.get('manualUnlock')):
         return False
@@ -234,7 +236,8 @@ class CurrentActions:
         unchanged = receipt.get('status') == 'pending' and read(self.root/RECEIPT).get('status') == 'unchanged'
         if not recovered and not unchanged and not self._same(expected, disc):
             raise ValueError('当前盘面与工作库存不符，请重新定位这张盘')
-        if row.get('frozenFifteen') or row.get('dailyOcr') or uid in self.initial_reviews or row['review'] or row.get('ambiguous'):
+        if (disc['rarity'] != 'S' or row.get('frozenFifteen') or row.get('dailyOcr') or uid in self.initial_reviews
+                or row['review'] or row.get('ambiguous')):
             self._store(uid, disc)
             return disc
         if not checked_values(disc, 1):

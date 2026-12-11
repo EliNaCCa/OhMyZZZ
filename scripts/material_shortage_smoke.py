@@ -300,7 +300,7 @@ with TemporaryDirectory() as tmp:
 print('PASS post-salvage export uses new ranks and resumes only old deferred UIDs; vanished/new discs are not re-read')
 
 
-def group_run(account):
+def group_run(account, *, grade='B'):
     """Dispatch OhMyZZZ, the native dismantle and a later task through the host's own GroupApplication.run_app."""
     from one_dragon.base.operation.application.application_group_config import ApplicationGroupConfigItem
     from one_dragon.base.operation.application.group_application import GroupApplication
@@ -331,7 +331,7 @@ def group_run(account):
     run.__dict__.update(current_application=NS(app_id='one_dragon'), current_app_id=None, current_group_id=None,
                         get_application=application, stop_running=lambda:stops.append(True),
                         get_run_record=lambda app_id, instance_idx:native_record if app_id == NATIVE_ID else None,
-                        get_config=lambda *a:NS(dismantle_level='B', dismantle_abandon=True))
+                        get_config=lambda *a:NS(dismantle_level=grade, dismantle_abandon=True))
     app.ctx.app_group_manager = NS(get_one_dragon_group_config=lambda account:saved, get_group_list=lambda account:[])
     host = object.__new__(GroupApplication)
     host.__dict__.update(ctx=app.ctx, _group_id='one_dragon', _group_config=saved, _current_app_idx=0, _fail_app_idx_list=[])
@@ -371,6 +371,20 @@ with TemporaryDirectory() as tmp:
     assert handoff['nativeAllowed'] and uid not in handoff['nativeScopeUids']
     assert handoff['operationInventory'] == checkpoint['inventory']
 print('PASS group shortage: marks finish, the native dismantle takes only verified discards, later tasks run, the record stays open')
+
+with TemporaryDirectory() as tmp:
+    account = Account(Path(tmp)/'1')
+    account.inventory['discs'][4] = purple = dict(account.inventory['discs'][4], rarity='A')
+    account.physical['205'] = dict(account.physical['205'], rarity='A', observedGrade='A')
+    account.report['discs'][4].update(fp=fingerprint(purple), review=['旧计划：品级待核'])
+    account.report['inventory'] = digest(account.inventory)
+    save(account.root/'cn-inventory.json', account.inventory)
+    ran, stops, statuses, failed = group_run(account, grade='A及以下')
+    handoff = read(account.root/'dismantle-preview.json')
+    assert ran == ['drive_disc_manager', 'drive_disc_dismantle', 'later'] and not stops and not failed
+    assert not any(uid == '205' for _, uid in account.events)
+    assert '205' in handoff['nativeScopeUids'] and '205' not in handoff['reviewUids']
+print('PASS purple disc never enters control or upgrade queue and is left to native grade selector')
 
 with TemporaryDirectory() as tmp:
     account = Account(Path(tmp)/'1', review_marked=True)

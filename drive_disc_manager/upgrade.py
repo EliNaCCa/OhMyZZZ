@@ -78,6 +78,8 @@ def advanced(before, after):
 
 
 def eligible(row):
+    if row.get('rarity') in ('A', 'B'):
+        return False
     return (row['level'] < 15 and row['decision'] == '保留' and row.get('upgrade') and not row['marked'] and not row['ambiguous']
             and not row['review'] and row.get('ownerState') == 'bag' and not row.get('location')
             and row.get('observedValues') and not row.get('manualUnlock') and not row.get('manualKeep')

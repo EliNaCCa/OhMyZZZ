@@ -97,6 +97,11 @@ with TemporaryDirectory() as temp:
     assert protected['reasons'] == ['四词条双暴胚子'] and protected['markConflict']
     assert not protected.get('upgrade') and not protected.get('embryoScore') and not protected['ownedUses']
     assert ordinary['decision'] == '已弃置' and not ordinary.get('markConflict')
+    purple = dict(puffer, id='25', rarity='A', trash=False)
+    mixed = dict(puffer_bag, discs=[*puffer_bag['discs'], normalize_disc(purple)])
+    purple_row = by_id(plan(mixed, dict(cfg, protectNaturalCrit=True), puffer_rules, {}, known_owned=owned))['25']
+    assert purple_row['decision'] == '交由内置拆解' and not purple_row['review']
+    assert not purple_row.get('checkForDiscard') and not purple_row.get('upgrade')
     state = normalize(dict(format='ZOOD', version=1, source='zzz-drive-exporter', discs=[
         dict(d, lock=d['id'] in ('5','6'), trash=d['id'] in ('1','3','9'), markKnown=True) for d in items]))
     frozen_cfg = dict(cfg, protect15=True, pins=['cn-uid/8'], lineupSimulationMode='exhaustive')

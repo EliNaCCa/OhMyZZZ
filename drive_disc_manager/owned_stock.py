@@ -342,6 +342,8 @@ def apply_stock(rows, cfg, *, stats_only=False, finished_elsewhere=0):
     embryos, coverage = [], []
     finished = finished_elsewhere
     for row in rows:
+        if row.get('rarity') in ('A', 'B'):
+            continue
         row['reasons'] = [r for r in row.get('baseReasons', row['reasons']) if r not in BLANKET]
         row['baseReasons'] = list(row['reasons'])
         for key in ('upgradeFloor', 'upgrade', 'outgrown', 'checkForDiscard', 'markConflict'):

@@ -186,7 +186,7 @@ class Marker:
         return receipt
 
     def handle_disc(self, mode, detail, row):
-        if row.get('frozenFifteen'):
+        if row.get('rarity') in ('A', 'B') or row.get('frozenFifteen'):
             return False
         fp, lock, mark, equipped = detail
         if lock in ('locked', 'unlocked'):
@@ -300,6 +300,8 @@ class Marker:
 
     def settle_selected(self, row, disc):
         """Settle reversible controls without changing the current warehouse selection."""
+        if disc['rarity'] != 'S':
+            return disc
         fp = row['fp']
         lock, mark = disc['lockState'], disc['markState']
         worn = disc['ownerState'] == 'worn'
@@ -349,7 +351,7 @@ class Marker:
         todo = {}
         for fp,row in self.rows.items():
             if self.scope is not None and row.get('exportUid') not in self.scope: continue
-            if row.get('frozenFifteen'): continue
+            if row.get('rarity') in ('A', 'B') or row.get('frozenFifteen'): continue
             if row['review'] or row.get('ambiguous') or self.seen_counts[fp]!=1: continue
             if mode=='lock' and row['decision']=='保留': todo[fp]=row
             if mode=='mark' and row['decision']=='弃置候选': todo[fp]=row

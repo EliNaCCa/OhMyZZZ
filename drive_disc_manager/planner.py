@@ -361,6 +361,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             why.append('满级盘（+15）')
         row = dict(fp=fp, id=d['id'], set=set_key(d), slot=str(d['slotKey']), main=d['mainStatKey'],
                    level=d['level'], location=d.get('location',''), rolls={s['key']:1+s['upgrades']-base for s in d['substats']}, reasons=why, recommendations=[], explanation=[], review=[], ruleUses=[])
+        row['rarity'] = d['rarity']
         if daily:
             row['dailyOcr'] = True
             row['explanation'].append('增量 OCR 待网络校准 · 仅参与整理预览')
@@ -436,6 +437,13 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
             assess_growth(row, cfg)
         rows.append(row)
     for row in rows:
+        if row['rarity'] in ('A', 'B'):
+            if row.get('frozenFifteen'):
+                row.update(decision='待复核', qualityDecision='待复核')
+                continue
+            row.update(decision='交由内置拆解', qualityDecision='交由内置拆解', review=[])
+            row['explanation'].append('按内置拆解的品级设置处理')
+            continue
         if row['marked'] and not stock:
             if row['ambiguous']:
                 row.update(decision='待复核',reasons=['游戏已标记弃置，实物属性重复'])
@@ -489,7 +497,7 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
                 # Exhaustive report imports may carry scenes without their derived per-disc review field.
                 from .lineup_stock import add_review_only_evidence
                 add_review_only_evidence(rows, lineup_stock.get('scenarios', []))
-    coverage = plan_reserves(rows, cfg, reverse, stats_only=stats_only)
+    coverage = plan_reserves([row for row in rows if row['rarity'] not in ('A', 'B')], cfg, reverse, stats_only=stats_only)
     hold_fifteen(rows, stock=stock)
     if lineup_stock is not None and error:
         for row in rows:

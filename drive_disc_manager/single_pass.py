@@ -226,7 +226,9 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
         record, directory, report = _open_round(root, baseline, exported, planned, rules, field)
     frozen, review = set(record['protected']), set(record['review'])
     rows = {r['exportUid']:r for r in report['discs']}
-    plan_review = {uid for uid, row in rows.items() if _review(row)}
+    lower_grades = {disc['id'] for disc in exported['discs'] if disc['rarity'] in ('A', 'B')}
+    review.difference_update(lower_grades)
+    plan_review = {uid for uid, row in rows.items() if uid not in lower_grades and _review(row)}
     names = equipment_names(read(wiki, {})) | cfg.get('aliases', {})
     discs = [dict(d, exportUid=d['id'], exportSet=d['setKey']) for d in exported['discs']]
     expected = {d['id']:d for d in discs}
@@ -297,7 +299,8 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
         save(root/CHECKPOINT, record)
         persist(uid, 'deferred', prior['disc'], prior['row'], reason=actions.shortage, legacyInterruptedNs=prior['updatedNs'])
     def needed(uid):
-        return uid not in frozen and uid not in review and not _review(rows[uid]) and work_needed(rows[uid], cfg)
+        return (uid not in lower_grades and uid not in frozen and uid not in review
+                and not _review(rows[uid]) and work_needed(rows[uid], cfg))
 
     # A later finished tier may have changed a previously completed peer's keep/discard decision.
     waiting = {uid for uid in ids if needed(uid)} | set(old_marks)
@@ -445,7 +448,7 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
         finalize_single_pass(app, handoff, [disc for uid, disc in final.items() if uid not in waiting],
                              unfinished_uids=waiting | deferred.keys(), protected_uids=frozen, review_uids=review, failure=exc)
         raise
-    review.update(uid for uid, row in rows.items() if _review(row))
+    review.update(uid for uid, row in rows.items() if uid not in lower_grades and _review(row))
     record['review'] = sorted(review)
     if deferred:
         listed = [dict(uid=uid, rank=ranks[uid], level=expected[uid]['level'], target=(rows[uid].get('upgrade') or {}).get('target'))
