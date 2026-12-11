@@ -48,7 +48,7 @@ rows = [row for row in puffer['effects'] if row['pieces'] == 4]
 assert rows[0]['stat'] == 'ATTACK_DMG' and rows[0]['attacks'] == ('ULTIMATE',)
 assert not rows[0]['quantifiable'] and rows[1]['triggerActions'] == ('ULTIMATE',)
 assert legal == {'PufferElectro:4:1@1'}
-assert unknown[0]['reviewOnly'] and '不作负向弃置依据' in unknown[0]['reason']
+assert unknown[0]['reviewOnly'] and '套装仍按推荐优先级及可计算收益评估' in unknown[0]['reason']
 assert select_window(puffer, 'PufferElectro:4:0@1', legal)['key'] == 'OFF'
 
 # 自由蓝调: buildup resistance is an enemy debuff, never an anomaly-damage bonus.
@@ -125,7 +125,7 @@ for name, element in (('耀嘉音', 'ETHER'), ('猫又', 'PHYSICAL')):
     benefit = beneficiary_value(effect, profile(name, element=element), WEIGHTS, MAINS)
     assert benefit['score'] == 0 and benefit['applicable'] is False
 assert len(select_window(astral, 'ALL', legal)['teamEffects']) == 1
-print('PASS 9套官方条件：20个可比较原子窗口；河豚终结技伤/自由蓝调抗性/囚徒异常伤3项仅待核')
+print('PASS 9套官方条件：20个可比较原子窗口；河豚终结技伤/自由蓝调抗性/囚徒异常伤3项只作场景说明')
 print('PASS 静听3层仅实际切入者获得40效用；如影攻暴1/2/3层严格绑定；缺模型窗口只能回到OFF')
 
 
@@ -189,8 +189,9 @@ from drive_disc_manager.store import defaults, digest, fingerprint
 
 def guard_disc(uid, suit, marked=False):
     from drive_disc_manager.optimizer import STATS
+    # The marked copy rolls differently so both Puffer discs stay individually identifiable.
     substats = [dict(key=key, upgrades=count, value=STATS[key][1] * count)
-                for key, count in (('hp', 2), ('def', 2), ('pen', 2), ('atk', 3))]
+                for key, count in (('hp', 2), ('def', 2), ('pen', 3 if marked else 2), ('atk', 2 if marked else 3))]
     return dict(id=uid, setKey=suit, slotKey='4', mainStatKey='atk_', mainStatValue=STATS['atk_'][2],
                 rarity='S', observedGrade='S', level=15, substats=substats,
                 observedValues=dict(main={'atk_': STATS['atk_'][2]},
@@ -218,38 +219,23 @@ guard_evidence = dict(inventory='old-v4-cache', config=digest([]), rules=digest(
                                reason='阵容缺少可触发该窗口的 FIRE 属性实物证据')])])
 guard_report = plan(guard_z, guard_cfg, guard_rules, {}, known_owned=['11号'], lineup_stock=guard_evidence)
 guard_rows = {row['id']: row for row in guard_report['discs']}
-assert guard_rows['wrong']['decision'] == '待复核' and not guard_rows['wrong'].get('checkForDiscard')
-assert not guard_rows['wrong'].get('outgrown')
-assert any('11号 · PufferElectro · 终结技' in note for note in guard_rows['wrong']['review'])
-assert guard_rows['marked']['marked'] and guard_rows['marked']['decision'] == '待复核'
-assert guard_rows['unrelated']['decision'] == '弃置候选' and not guard_rows['unrelated']['review'], guard_rows['unrelated']
+# An unpriced or untriggered four-piece use stays in the scene explanation; each disc keeps its normal
+# set-priority and weight scoring, exactly as if the scene listed no such window.
+plain_evidence = dict(guard_evidence, scenarios=[dict(guard_evidence['scenarios'][0], unknownWindows=[])])
+plain_rows = {row['id']: row for row in plan(guard_z, guard_cfg, guard_rules, {}, known_owned=['11号'],
+                                             lineup_stock=plain_evidence)['discs']}
+for uid, row in guard_rows.items():
+    for key in ('decision', 'qualityDecision', 'checkForDiscard', 'outgrown', 'review'):
+        assert row.get(key) == plain_rows[uid].get(key), (uid, key)
+assert guard_rows['wrong']['decision'] == guard_rows['unrelated']['decision'] == '弃置候选'
+assert not guard_rows['wrong']['review'], guard_rows['wrong']
 assert guard_rows['no-trigger']['decision'] == '弃置候选', '单场缺触发证据不是全仓保留理由'
-try:
-    prepare_batch(guard_z, guard_report, {}, 'A及以下')
-except ProtectedDismantle as exc:
-    assert '停止拆解交接' in str(exc)
-else:
-    raise AssertionError('缺收益模型的已标盘进入了拆解交接')
+prepare_batch(guard_z, guard_report, {}, 'A及以下')
 unmarked_z = dict(guard_z, discs=[d for d in guard_z['discs'] if d['id'] != 'marked'],
                   audit=dict(game_total=3, exported=3, delta=0))
 unmarked_report = dict(guard_report, inventory=digest(unmarked_z),
                        discs=[row for row in guard_report['discs'] if row['id'] != 'marked'])
 handoff = prepare_batch(unmarked_z, unmarked_report, {}, 'A及以下', before_marking=True)
-assert fingerprint(guard_z['discs'][0]) not in handoff['markCandidates']
-assert fingerprint(guard_z['discs'][2]) in handoff['markCandidates']
-assert fingerprint(guard_z['discs'][3]) in handoff['markCandidates']
-print('PASS 旧v4缓存求解后防护：错误弃置/已标盘转待核并阻断交接；无关盘与无触发盘仍可处理')
-
-# Fresh metadata restricts the guard to a main stat this wearer can actually use.  The same
-# agent in a second card may allow another main; union those inputs instead of dropping one.
-from drive_disc_manager.lineup_stock import add_review_only_evidence
-fresh_rows = [dict(id='usable', set='PufferElectro', slot='4', main='atk_'),
-              dict(id='not-main', set='PufferElectro', slot='4', main='hp_')]
-fresh_scenes = [dict(id=scene, teams=[['11号']], unknownWindows=[dict(
-    key='PufferElectro:4:0@1', name='终结技', suit='PufferElectro', agent='11号', mains={'4': [main]},
-    reviewOnly=True, reason='缺少动作价值模型，仅待核，不作负向弃置依据')])
-                for scene, main in ((1, 'crit_'), (2, 'atk_'))]
-add_review_only_evidence(fresh_rows, fresh_scenes)
-assert fresh_rows[0]['lineupReviewOnly'][0]['scenarios'] == [1, 2]
-assert 'lineupReviewOnly' not in fresh_rows[1]
-print('PASS fresh场景按角色主词条保守关联；不同卡片允许的主词条取并集')
+for disc in unmarked_z['discs']:
+    assert fingerprint(disc) in handoff['markCandidates'], disc['id']
+print('PASS 未量化/未触发的四件套效果只留在场景说明，逐盘按常规套装优先级和词条权重处理')

@@ -12,7 +12,7 @@ from .game_data import stat_label
 from .reserve_policy import DEFAULT_STATS, SELECTORS, matching_rules, max_useful_rolls, usable_stats
 
 
-STOCK_REVISION = 6
+STOCK_REVISION = 7
 EMBRYO = '备用 · 未强化胚子'
 TRIAL = '试强化'
 BLANKET = {'满级盘（+15）', '四词条双暴胚子'}
@@ -265,7 +265,11 @@ def apply_lineup(row):
 
     Daily scenes provide positive witnesses only. Their limited coverage never removes an independent
     spare/trial decision and never adds a discard reason; only the exhaustive solver may disprove one.
+    A set effect without a value model is scored as its untriggered build and only explained per scene,
+    so it never holds an individual disc.
     """
+    # Reports and receipts written before that rule may still carry the per-disc hold and its note.
+    row.pop('lineupReviewOnly', None)
     row['review'] = [note for note in row['review'] if not note.startswith(('四件套收益待核 · ', '日常代表场景未覆盖 · '))]
     row['singleQuality'] = row['qualityDecision']
     selected = row.get('lineupSelected') or row.get('lineupWindowSelected')
@@ -315,26 +319,17 @@ def apply_lineup(row):
             row['review'].append('单盘试强化达标，尚无同场整套提升见证')
     coverage = row.get('lineupCoverage') or {}
     potential = coverage.get('potential') or {}
-    uncovered = sorted(set(coverage.get('unrepresented', ())) & potential.keys())
-    # A matching, above-floor use outside the representative scenes is not an independent failure.
-    # Keep it for review rather than risking a mode-only discard of a previously witnessed disc.
-    uncovered_potential = daily and not row.get('outgrown') and any(
-        potential[name] > QUALITY_FLOOR for name in uncovered)
-    if not selected and not trial and (row.get('lineupReviewOnly') or uncovered_potential):
-        # An unpriced/uncovered use protects an independent discard in either mode. In daily mode it
-        # must not demote an already proven spare or trial merely because representative scenes missed it.
-        if not daily or row['decision'] == '弃置候选':
-            row.update(decision='待复核', qualityDecision='待复核')
-            for key in ('checkForDiscard', 'outgrown', 'upgrade'):
-                row.pop(key, None)
-            for use in row.get('lineupReviewOnly', ()):
-                note = (f"四件套收益待核 · {use['agent']} · {use['suit']} · {use['name']}；"
-                        f"{use['reason']}")
-                if note not in row['review']:
-                    row['review'].append(note)
-            if uncovered_potential:
-                names = '、'.join(name for name in uncovered if potential[name] > QUALITY_FLOOR)
-                row['review'].append(f'日常代表场景未覆盖 · {names}；匹配用途达到单盘质量线，待全量复核')
+    uncovered = sorted(name for name in set(coverage.get('unrepresented', ())) & potential.keys()
+                       if potential[name] > QUALITY_FLOOR)
+    # A matching, above-floor use outside the representative daily scenes is not an independent failure.
+    # Keep that discard for review, but never demote an already proven spare or trial merely because
+    # representative scenes missed it.
+    if (daily and uncovered and not selected and not trial and not row.get('outgrown')
+            and row['decision'] == '弃置候选'):
+        row.update(decision='待复核', qualityDecision='待复核')
+        for key in ('checkForDiscard', 'outgrown', 'upgrade'):
+            row.pop(key, None)
+        row['review'].append(f"日常代表场景未覆盖 · {'、'.join(uncovered)}；匹配用途达到单盘质量线，待全量复核")
 
 
 def apply_stock(rows, cfg, *, stats_only=False, finished_elsewhere=0):

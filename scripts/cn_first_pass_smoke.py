@@ -345,3 +345,34 @@ with TemporaryDirectory() as tmp:
     assert read(new_folder/f'uid-{local}.json')['uid'] == local and trusted_ranks(root, weekly)['107'] == 1
     print('PASS weekly login binds a local receipt and its marker to a unique real disc and rejects ambiguous twins')
 print('PASS shifted daily ranks preserve completed and deferred UID evidence, reconcile old spend before new actions, and keep local receipts distinct')
+
+with TemporaryDirectory() as tmp:
+    from drive_disc_manager.single_pass import _open_round
+    root = Path(tmp)/'1'
+    export = dict(exportFile='week.json', exportWrittenNs=1, ocrBaseInventory='weekly',
+                  discs=[dict(id=uid) for uid in ('1', '2', '3', '4', '5', '6')])
+    rules = {'version': 'fixture'}
+    ranks = {row['id']: i for i, row in enumerate(export['discs'], 1)}
+    by_uid = {uid: dict(exportUid=uid, decision='弃置候选', review=[]) for uid in ranks}
+    old_note = '四件套收益待核 · 囚徒手记 · 装备者冻结'
+    old_rows = {uid: dict(row, decision='待复核', review=[old_note], lineupReviewOnly=[{'suit': '囚徒手记'}])
+                for uid, row in by_uid.items()}
+    old_rows['3']['review'].append('盘面数值未读清')
+    old_rows['5']['ambiguous'] = True
+    oldest = dict(version=2, account='1', startedNs=10, stage='active', inventory='oldest',
+                  review=['6'], protected=[])
+    earlier = dict(oldest, startedNs=20, inventory='earlier', parentStartedNs=10, review=['2', '6'])
+    old = dict(earlier, startedNs=30, inventory='old', parentStartedNs=20, review=list(ranks), protected=['4'])
+    for checkpoint, parent in ((old, earlier), (earlier, oldest)):
+        folder = root/'mark-actions'/str(checkpoint['startedNs'])
+        save(folder/'parent-checkpoint.json', parent)
+        save(folder/'plan.json', dict(inventory=checkpoint['inventory'], discs=list(old_rows.values())))
+    save(root/'mark-actions'/'30'/'uid-6.json', {'stage':'interrupted'})
+    save(root/delta.FILE, old)
+    plan = dict(inventory=digest(export), configuration='new', lineupAlgorithm='new', discs=list(by_uid.values()))
+    record, folder, _ = _open_round(root, old, export, plan, rules, None, daily_ranks=ranks,
+                                   carry=dict(done=[], unfinished=['6']))
+    assert record['review'] == ['3', '4', '5', '6'] and record['protected'] == ['4']
+    assert read(folder/'carry.json') == dict(done=[], unfinished=['6'])
+    assert read(folder/'parent-checkpoint.json') == old
+    print('PASS a new plan releases set-value-only holds while panel, protected, ambiguous and unresolved holds carry forward')

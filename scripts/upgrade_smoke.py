@@ -497,12 +497,12 @@ with TemporaryDirectory() as tmp:
     def joint_receipt(row):
         return dict(before=joint_before, target=3, row=row, limits=cfg, names={}, label='测试盘 4号盘',
                     previousLines=[], previousMatches=[])
-    def scene(*, selected=False, trial=False, review=False):
+    def scene(*, selected=False, trial=False, legacy_hold=False):
         result = dict(lineupAssessed=True, lineupOrigin=dict(uid='41', level=3, rolls=upgrade.rolls(joint_after)),
                       lineupSelected=[[1,'Alpha']] if selected else [], lineupCeilings={'Alpha':10})
         if trial:
             result['lineupTrial'] = dict(scenario=1, agent='Alpha', ceiling=10)
-        if review:
+        if legacy_hold:
             result['lineupReviewOnly'] = [dict(scenarios=[1], agent='Alpha', suit='PufferElectro', key='PufferElectro:4:0@1',
                                                name='终结技', reason='缺少动作价值模型，仅待核，不作负向弃置依据')]
         return result
@@ -518,15 +518,14 @@ with TemporaryDirectory() as tmp:
         finalize(root, joint_receipt(joint_row(origin)), joint_after, lineup={}, lineup_snapshot=stock([joint_after]))
     exhausted = read(root/RECEIPT)
     assert exhausted['outgrown'] and not exhausted['nextUpgrade']
-    with patch('drive_disc_manager.upgrade.recheck_lineup', return_value=scene(review=True)):
+    # A witness cached before unpriced set effects were scored normally no longer holds this disc.
+    with patch('drive_disc_manager.upgrade.recheck_lineup', return_value=scene(legacy_hold=True)):
         finalize(root, joint_receipt(joint_row(origin)), joint_after, lineup={}, lineup_snapshot=stock([joint_after]))
-    unpriced = read(root/RECEIPT)
-    assert unpriced['lineupPending'].startswith('四件套收益待核 · Alpha · PufferElectro · 终结技')
-    assert not unpriced['outgrown'] and not unpriced['nextUpgrade']
-    assert unpriced['lineupReading']['decision'] == '待复核' and unpriced['lineupReading']['lineupReviewOnly']
-    held_unpriced = joint_row(origin)
-    apply_reading(held_unpriced, unpriced, cfg, {})
-    assert held_unpriced['decision'] == '待复核' and not held_unpriced.get('outgrown') and not eligible(held_unpriced)
+    legacy = read(root/RECEIPT)
+    assert legacy['outgrown'] == exhausted['outgrown'] and not legacy['nextUpgrade'] and not legacy['lineupPending']
+    assert 'lineupReviewOnly' not in legacy['lineupReading']
+    assert legacy['lineupReading']['decision'] == exhausted['lineupReading']['decision']
+    assert not any(note.startswith('四件套收益待核') for note in legacy['lineupReading']['review'])
     stale_row = joint_row(dict(origin, level=1))
     with patch('drive_disc_manager.upgrade.recheck_lineup') as recheck:
         finalize(root, joint_receipt(stale_row), joint_after, lineup={}, lineup_snapshot=stock([joint_after]))

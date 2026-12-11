@@ -1,6 +1,5 @@
 """Read-only whole-account stock study over all legal one-, two- and three-card scenarios."""
 
-from collections import defaultdict
 from json import dump, load
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -45,7 +44,10 @@ def resolve_shares(builds):
 
 
 def _legal_windows(option, profile, panels):
-    """Atomic windows with a real trigger in this lineup; anything unproven stays a review note."""
+    """Atomic windows with a real trigger in this lineup; anything unproven stays a scenario explanation.
+
+    An unproven window is scored as OFF: its discs keep the normal set-priority and weight scoring.
+    """
     names = [profile['request']['characterName'], *[row['agent'] for row in profile.get('squad', [])]]
     elements = {panels[name].get('characterElement') for name in names if name in panels}
     if any(name not in panels or not panels[name].get('characterElement') for name in names):
@@ -90,67 +92,6 @@ def _legal_windows(option, profile, panels):
                                 reason='；'.join(dict.fromkeys(reasons)) or '缺少真实触发条件的实物证据',
                                 reviewOnly=True))
     return legal, unknown
-
-
-UNKNOWN_VALUE_REASON = '不作负向弃置依据'
-
-
-def add_review_only_evidence(rows, scenarios, *, pieces=None):
-    """Attach unpriced four-piece uses to physical discs after the numerical solve.
-
-    ``reviewOnly`` also describes a window whose trigger is impossible in one particular
-    lineup.  Only the explicit missing-value-model note protects a disc: missing elemental
-    evidence in that scene is not an account-wide reason to keep it.  Older v4 caches have
-    no wearer metadata, so their scene roster is a conservative fallback; fresh results
-    also carry the wearer's allowed main stats.
-    """
-    uses = {}
-    for scene in scenarios:
-        for window in scene.get('unknownWindows', []):
-            reason = window.get('reason', '')
-            if not window.get('reviewOnly') or UNKNOWN_VALUE_REASON not in reason:
-                continue
-            key = window.get('key', '')
-            suit = window.get('suit') or key.split(':', 1)[0]
-            if not suit:
-                continue
-            named = window.get('agent')
-            agents = [(named, window.get('mains'))] if named else [
-                (name, None) for team in scene.get('teams', []) for name in team]
-            for agent, mains in agents:
-                identity = (suit, agent, key)
-                use = uses.get(identity)
-                if use is None:
-                    use = dict(suit=suit, agent=agent, key=key, name=window.get('name') or key,
-                               reason=reason, scenarioSet=set())
-                    if mains is not None:
-                        use['mains'] = {slot:list(values) for slot,values in mains.items()}
-                    uses[identity] = use
-                elif mains is None:
-                    use.pop('mains', None)
-                elif 'mains' in use:
-                    for slot, values in mains.items():
-                        use['mains'][slot] = sorted(set(use['mains'].get(slot, ())) | set(values))
-                use['scenarioSet'].add(scene['id'])
-    by_suit = defaultdict(list)
-    for use in uses.values():
-        use['scenarios'] = sorted(use.pop('scenarioSet'))
-        by_suit[use['suit']].append(use)
-    items = rows.items() if isinstance(rows, dict) else ((row.get('exportUid', row.get('id')), row) for row in rows)
-    for uid, row in items:
-        piece = pieces.get(uid) if pieces is not None else row
-        if piece is None:
-            continue
-        matched = []
-        for use in by_suit.get(piece['set'], []):
-            mains = use.get('mains')
-            if piece['slot'] in '456' and mains is not None and piece['main'] not in mains.get(piece['slot'], []):
-                continue
-            matched.append({k:v for k,v in use.items() if k != 'mains'})
-        if matched:
-            row['lineupReviewOnly'] = matched
-        else:
-            row.pop('lineupReviewOnly', None)
 
 
 def _materialized_roles(ordered, roles, panels, variant, legal):
@@ -316,7 +257,7 @@ def simulate(z,cfg,rules,names,roster,panels,*,wiki,known_owned,only_uid=None,co
             for pair, option in instance['options'].items():
                 allowed, missing = _legal_windows(option,instance['profile'],panels)
                 for window in missing:
-                    window.update(suit=pair[0], agent=instance['name'], mains=instance['mains'])
+                    window.update(suit=pair[0], agent=instance['name'])
                 legal[instance['key'],pair] = allowed
                 variants.update(allowed)
                 unknown_windows.extend(missing)
@@ -432,7 +373,6 @@ def simulate(z,cfg,rules,names,roster,panels,*,wiki,known_owned,only_uid=None,co
                 key=resume_key,completed=completed,total=len(prepared),windows=window_count))
         if progress is not None:
             progress(completed,len(prepared),window_count)
-    add_review_only_evidence(rows, results, pieces=pieces)
     result = dict(inventory=digest(z),config=digest(cfg['profiles']),rules=digest(rules),
                   suitScoreRevision=SUIT_SCORE_REVISION,trialRevision=TRIAL_REVISION,
                   discs=rows,scenarios=results)

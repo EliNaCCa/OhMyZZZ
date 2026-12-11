@@ -120,38 +120,39 @@ with TemporaryDirectory() as temp:
     assert checked['1']['marked'] and checked['1']['frozenFifteen'] and checked['1']['markConflict']
     assert checked['3']['marked'] and checked['3']['markConflict'] and checked['3']['qualityDecision'] == '成品'
     assert checked['9']['decision'] == '已弃置' and not checked['9'].get('markConflict')
-    # Representative daily scenes are positive-only evidence. A miss preserves the independent ladder;
-    # an actually observed unpriced use still protects a discard, without demoting an independent trial.
-    review_use = dict(scenarios=[1], agent='Alpha', suit='Common', key='Common:4:test',
-                      name='未量化用途', reason='缺少价值模型，不作负向弃置依据')
+    # Representative daily scenes are positive-only evidence. A miss preserves the independent ladder
+    # and holds only an above-floor discard for review.
     daily_rows = {uid:dict(row, lineupAssessed=False, lineupSelected=[], lineupWindowSelected=[])
                   for uid, row in evidence['discs'].items()}
     daily_rows['4']['lineupSelected'] = [[1, 'Alpha']]
-    daily_rows['5']['lineupReviewOnly'] = [review_use]
     daily_rows['5']['lineupCoverage'] = dict(set='Common', agents=['Alpha'], represented=[],
                                                unrepresented=['Alpha'], potential={'Alpha':49})
-    daily_rows['9']['lineupReviewOnly'] = [review_use]
     daily_rows['9']['lineupCoverage'] = dict(set='Spare', agents=['Alpha'], represented=[],
                                                unrepresented=['Alpha'], potential={'Alpha':49})
     daily_evidence = dict(evidence, mode='daily', discs=daily_rows)
     daily = by_id(plan(state, dict(frozen_cfg, lineupSimulationMode='daily'), rules, {},
                        known_owned=owned, lineup_stock=daily_evidence, fifteen_at_start={'1'}))
     assert daily['4']['decision'] == '保留' and not daily['4'].get('checkForDiscard')
-    assert daily['5']['upgrade'] == checked['5']['upgrade'] and daily['5']['decision'] == checked['5']['decision']
+    assert daily['5']['upgrade'] == checked['5']['upgrade'] and daily['5']['decision'] == checked['5']['decision'] == '保留'
     assert daily['5']['qualityDecision'] == checked['5']['qualityDecision'] == '试强化'
-    assert not any(note.startswith('四件套收益待核') for note in daily['5']['review'])
     assert daily['2']['decision'] == checked['2']['decision'] and daily['2']['qualityDecision'] == checked['2']['qualityDecision']
     assert daily['6']['checkForDiscard'] and daily['6']['qualityDecision'] == checked['6']['qualityDecision'] == '弃置'
     assert daily['9']['decision'] == '待复核' and not daily['9'].get('checkForDiscard')
-    coverage_rows = {uid:dict(row) for uid, row in daily_rows.items()}
-    for row in coverage_rows.values():
-        row.pop('lineupReviewOnly', None)
-    covered = by_id(plan(state, dict(frozen_cfg, lineupSimulationMode='daily'), rules, {},
-                         known_owned=owned, lineup_stock=dict(daily_evidence, discs=coverage_rows), fifteen_at_start={'1'}))
-    assert covered['5']['upgrade'] == checked['5']['upgrade'] and covered['5']['decision'] == '保留'
-    assert covered['9']['decision'] == '待复核' and not covered['9'].get('checkForDiscard')
-    assert any(note.startswith('日常代表场景未覆盖 · Alpha') for note in covered['9']['review'])
-    assert covered['6']['checkForDiscard'], 'an unrelated daily miss is not independent discard evidence either way'
+    assert any(note.startswith('日常代表场景未覆盖 · Alpha') for note in daily['9']['review'])
+    # A report cached before unpriced set effects were scored normally may carry a per-disc hold.
+    # Neither mode honors it: every disc reads exactly as the same evidence without it.
+    legacy_use = dict(scenarios=[1], agent='Alpha', suit='Common', key='Common:4:test',
+                      name='未量化用途', reason='缺少价值模型，不作负向弃置依据')
+    for mode, source, reference in (('exhaustive', evidence, scene), ('daily', daily_evidence, daily)):
+        held = {uid:dict(row, lineupReviewOnly=[legacy_use]) for uid, row in source['discs'].items()}
+        legacy = by_id(plan(state, dict(frozen_cfg, lineupSimulationMode=mode), rules, {}, known_owned=owned,
+                            lineup_stock=dict(source, discs=held), fifteen_at_start={'1'}))
+        for uid, row in legacy.items():
+            assert 'lineupReviewOnly' not in row, (mode, uid)
+            assert not any(note.startswith('四件套收益待核') for note in row['review']), (mode, uid)
+            for key in ('decision', 'qualityDecision', 'checkForDiscard', 'upgrade', 'review'):
+                assert row.get(key) == reference[uid].get(key), (mode, uid, key)
+    assert scene['6']['checkForDiscard'] and daily['6']['checkForDiscard']
     observed = [dict(sample(d), trash=d['trash'], markState=d['markState'], lockState='locked' if d['lock'] else 'unlocked')
                 for d in state['discs']]
     verified = verify_cn_inventory(state, dict(source='Zenless Optimizer', audit=dict(game_total=len(items))), observed, {})

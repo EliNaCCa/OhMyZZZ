@@ -162,7 +162,6 @@ def merge_rows(base, extra):
         trial = row.get('lineupTrial')
         if trial and ('lineupTrial' not in target or trial['scenario'] < target['lineupTrial']['scenario']):
             target['lineupTrial'] = trial
-        target.pop('lineupReviewOnly',None)
 
 
 def merge(data, base_rows, base_scenes, raw_paths, total, start, count):

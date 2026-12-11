@@ -348,7 +348,7 @@ def _make_windows(effects):
 
     def add_reviews():
         for effect in review:
-            reasons = ['缺少适用于该卡片动作/目标的价值模型，仅待核，不作负向弃置依据']
+            reasons = ['该效果难以按当前卡片的动作和目标量化，套装仍按推荐优先级及可计算收益评估']
             if not effect.get('trigger'):
                 reasons.append('官方条件尚未映射为可核验触发事件')
             triggers = [_window_trigger(effect, 1)] if effect.get('trigger') else []

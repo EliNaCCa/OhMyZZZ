@@ -393,7 +393,7 @@ def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
     from .cn_export import file_stamp
     from .disc_order import trusted_ranks
     from .recent_discs import collect_daily_working, read_front_row
-    from .single_pass import _daily_parent, _settle_daily_tokens
+    from .single_pass import _carry_review, _daily_parent, _settle_daily_tokens
     from .upgrade import pending_trial, same_reading
     root = app.root
     base = read(root/FILE, {})
@@ -468,7 +468,7 @@ def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
         frozen.extend(d['id'] for d in actual if d['id'] not in known and d['level'] == 15)
     proof = dict(account=root.name, parent=digest(base), targetFile=str(path.resolve()), stamp=list(file_stamp(path.stat())),
                  discs=digest(after), prefix=actual_ids[:confirm], mapping=mapped, protected=sorted(frozen),
-                 review=translate(base['review']), carry=dict(done=sorted(keep_done),
+                 review=translate(_carry_review(root, base)), carry=dict(done=sorted(keep_done),
                  unfinished=sorted(set(translate(carry['unfinished'])) | set(recheck))))
     guard()
     save(root/'mark-actions'/str(base['startedNs'])/'weekly-binding.json', proof)

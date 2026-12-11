@@ -107,6 +107,30 @@ def _guard(app, exported, cfg, rules, *, daily=False):
     return guard
 
 
+def _carry_review(root, baseline):
+    """Drop a hold only when its recorded origin was solely an unpriced set effect."""
+    inherited = set(baseline['review'])
+    candidates = inherited - set(baseline['protected'])
+    while candidates and baseline.get('parentStartedNs'):
+        directory = root/'mark-actions'/str(baseline['startedNs'])
+        previous = read(directory/'parent-checkpoint.json', {})
+        plan = read(directory/'plan.json', {})
+        if (previous.get('startedNs') != baseline['parentStartedNs']
+                or previous.get('account') != root.name or previous['startedNs'] >= baseline['startedNs']
+                or plan.get('inventory') != baseline['inventory']):
+            break
+        candidates = {row['exportUid'] for row in plan['discs'] if row.get('exportUid') in candidates
+                      and row.get('lineupReviewOnly') and row.get('review')
+                      and all(note.startswith('四件套收益待核 · ') for note in row['review'])
+                      and not (row.get('ambiguous') or row.get('manualKeep') or row.get('manualUnlock'))
+                      and not (directory/f"uid-{row['exportUid']}.json").exists()}
+        previous_review = set(previous['review'])
+        inherited.difference_update(candidates - previous_review)
+        candidates.intersection_update(previous_review - set(previous['protected']))
+        baseline = previous
+    return inherited
+
+
 def _open_round(root, baseline, exported, planned, rules, field, *, daily_ranks=None, carry=None):
     previous = baseline.get('version') == 2 and baseline.get('account') == root.name
     same = previous and _same_export(baseline, exported)
@@ -126,7 +150,7 @@ def _open_round(root, baseline, exported, planned, rules, field, *, daily_ranks=
     review = {r['exportUid'] for r in planned['discs'] if _review(r)}
     if previous and baseline.get('stage') != 'done':
         frozen.update(ids.intersection(baseline['protected']))
-        review.update(ids.intersection(baseline['review']))
+        review.update(ids.intersection(_carry_review(root, baseline)))
     record = dict(version=2, stage='active', account=root.name, startedNs=time_ns(), file=exported['exportFile'],
                   stamp=exported['exportWrittenNs'], exportStamp=list(exported.get('exportStamp', ())),
                   protected=sorted(frozen), review=sorted(review), **inputs)

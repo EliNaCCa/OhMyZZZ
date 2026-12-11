@@ -6,8 +6,7 @@ from itertools import combinations
 from .disc_scoring import ceiling, opening_evidence, opening_pass, score
 from .lineup_cards import DAILY_SCENARIO_REVISION, card_lineups, daily_scenarios
 from .lineup_solver import PROGRESS, build_value, measures, quality, scene_value, team_benefits, total
-from .lineup_stock import (_legal_windows, _replay_selections, _role_for, add_review_only_evidence,
-                           pieces_for, resolve_shares)
+from .lineup_stock import _legal_windows, _replay_selections, _role_for, pieces_for, resolve_shares
 from .lineup_trials import TRIAL_REVISION
 from .optimizer import STATS
 from .store import digest, observed_agents
@@ -117,7 +116,7 @@ def _prepare(instance, card_id, roster, panels, by_suit, rows, only_uid):
         allowed, unknown = _legal_windows(option, instance['profile'], panels)
         allowed_by_pair[pair] = allowed
         for item in unknown:
-            missing[pair[0], item['key']] = dict(item, suit=pair[0], agent=name, mains=role['mains'])
+            missing[pair[0], item['key']] = dict(item, suit=pair[0], agent=name)
     variants = set().union(*allowed_by_pair.values())
     roles, rankings, by_axes = {'OFF':role}, {}, {}
     materialized, by_windows = {}, {}
@@ -404,7 +403,6 @@ def simulate_daily(z, cfg, rules, names, roster, panels, *, wiki, known_owned, o
         if disc['id'] not in pieces:
             rows[disc['id']]['lineupCoverage'] = dict(set=disc['setKey'], agents=[], represented=[],
                                                      unrepresented=[], potential={})
-    add_review_only_evidence(rows, scenes, pieces=pieces)
     return dict(mode='daily', partial=only_uid is not None, dailyRevision=DAILY_REVISION, scenarioRevision=DAILY_SCENARIO_REVISION,
                 inventory=digest(z), config=digest(cfg['profiles']), rules=digest(rules),
                 suitScoreRevision=SUIT_SCORE_REVISION, trialRevision=TRIAL_REVISION, discs=rows, scenarios=scenes)

@@ -501,10 +501,6 @@ def plan(z,cfg,rules,names,fetch_candidates=candidate_pool,*,wiki=None,known_own
         else:
             for row in rows:
                 row.update(studied[row.get('exportUid', row['id'])], lineupMode=mode)
-            if mode == 'exhaustive':
-                # Exhaustive report imports may carry scenes without their derived per-disc review field.
-                from .lineup_stock import add_review_only_evidence
-                add_review_only_evidence(rows, lineup_stock.get('scenarios', []))
     coverage = plan_reserves([row for row in rows if row['rarity'] not in ('A', 'B')], cfg, reverse, stats_only=stats_only)
     hold_fifteen(rows, stock=stock)
     if lineup_stock is not None and error:

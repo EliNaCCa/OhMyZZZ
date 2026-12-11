@@ -99,7 +99,7 @@ def revised_stats(row, after):
 
 
 LINEUP_EVIDENCE = ('lineupAssessed', 'lineupOrigin', 'lineupSelected', 'lineupWindowSelected', 'lineupCeilings',
-                   'lineupTrial', 'lineupReviewOnly', 'lineupCoverage', 'lineupMode')
+                   'lineupTrial', 'lineupCoverage', 'lineupMode')
 LINEUP_READING = (*LINEUP_EVIDENCE, 'decision', 'qualityDecision', 'singleQuality', 'reasons', 'review')
 LINEUP_REVIEW = '当前同场用盘，升档起手或提升空间不足'
 
@@ -200,13 +200,10 @@ def lineup_overlay(revised, evidence, single_advice, single_reason):
         revised.pop('outgrown', None)
     apply_lineup(revised)
     pending = ''
-    if revised.get('lineupMode') != 'daily' and not revised.get('lineupSelected') and not revised.get('lineupTrial'):
-        if revised.get('lineupReviewOnly'):
-            pending = next(note for note in revised['review'] if note.startswith('四件套收益待核 · '))
-        elif single_advice:
-            pending = '单盘试强化达标，尚无同场整套提升见证'
-        if pending:
-            hold_lineup(revised, pending)
+    if (revised.get('lineupMode') != 'daily' and not revised.get('lineupSelected') and not revised.get('lineupTrial')
+            and single_advice):
+        pending = '单盘试强化达标，尚无同场整套提升见证'
+        hold_lineup(revised, pending)
     return revised.get('upgrade'), single_reason if revised.get('outgrown') else '', pending
 
 

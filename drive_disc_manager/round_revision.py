@@ -7,7 +7,7 @@ from time import time_ns
 
 from .disc_order import trusted_ranks
 from .incremental_marks import FILE, check_file
-from .single_pass import _pending_marks, _review, _same_export
+from .single_pass import _carry_review, _pending_marks, _review, _same_export
 from .store import config, digest, equipment_names, fingerprint, inventory, read, save
 from .trial_history import RECEIPT, summary
 from .upgrade import advanced, same_family
@@ -301,7 +301,7 @@ def prepare(root, wiki, out):
                 or plan['inventory'] != digest(physical) or source != source_inputs(root, base, wiki)):
             raise ValueError('配装待复核或换版期间输入有变化 · '+' / '.join(plan['issues']))
         rows = {r['exportUid']:r for r in plan['discs']}
-        review = set(base['review']) | {uid for uid,r in rows.items() if _review(r)}
+        review = _carry_review(root, base) | {uid for uid,r in rows.items() if _review(r)}
         excluded = frozen | review
         queue = sorted((uid for uid,r in rows.items() if uid not in excluded and work_needed(r,cfg)), key=ranks.__getitem__)
         carry = sorted(done - set(queue) - frozen - review, key=ranks.__getitem__)
