@@ -311,19 +311,21 @@ def plan_dismantle(root, cn, cn_ranks, previous, previous_ranks, selected_uids, 
     def unambiguous(uid):
         return survivor_keys[keys[uid]] == 1 and keys[uid] not in selected_keys
     anchors = {}
+    sides = []
     for start, end in blocks:
         before_all = [uid for uid in ordered[:start] if uid not in scope_set]
         after_all = [uid for uid in ordered[end + 1:] if uid not in scope_set]
-        before = [uid for uid in before_all if unambiguous(uid)][-ANCHORS:]
-        after = [uid for uid in after_all if unambiguous(uid)][:ANCHORS]
+        before = [uid for uid in before_all if unambiguous(uid)][-2 * ANCHORS:]
+        after = [uid for uid in after_all if unambiguous(uid)][:2 * ANCHORS]
         if (before_all and not before) or (after_all and not after):
             return dict(base, error='删除位置一侧缺少能与离库盘区分的存活实物锚点')
+        sides.extend([side for side in (before, after) if side])
         for uid in [*before, *after]:
             anchors[uid] = dict(uid=uid, rank=new_ranks[uid], previousRank=previous_ranks[uid], disc=by_id[uid])
     if not anchors:
         return dict(base, error='全选后没有可核对的存活实物锚点')
     return dict(base, survivors=survivors, storedScope=stored_scope, beforeTotal=len(ordered),
-                previousInventory=digest(previous), previousRanks=digest(previous_ranks),
+                previousInventory=digest(previous), previousRanks=digest(previous_ranks), sides=sides,
                 anchors=[anchors[uid] for uid in sorted(anchors, key=new_ranks.get)])
 
 
@@ -349,13 +351,16 @@ def record_dismantle(root, proof, observed, names, at):
     reverse = equipment_keys(names)
     anchors = proof['anchors']
     expected = {anchor['uid'] for anchor in anchors}
-    if set(observed) != expected:
+    if set(observed) - expected or any(len(set(side) & observed.keys()) < min(ANCHORS, len(side))
+                                       for side in proof['sides']):
         return fail('拆解删除位置两侧的实物锚点没有读齐')
 
     def key(disc):
         return attribute_key(disc, 1, names, reverse), disc.get('observedValues')
 
     for anchor in anchors:
+        if anchor['uid'] not in observed:
+            continue
         item = observed[anchor['uid']]
         if not isinstance(item, dict) or item.get('rank') != anchor['rank'] or not isinstance(item.get('disc'), dict):
             return fail(f"存活锚点 {anchor['uid']} 的新排名未核实")
@@ -368,7 +373,7 @@ def record_dismantle(root, proof, observed, names, at):
             return fail(f"存活锚点 {anchor['uid']} 的实物与拆解前位置不符")
     removed = _removed_ids(state, proof['cn']) | set(proof['storedScope'])
     evidence = [dict(uid=a['uid'], rank=a['rank'], previousRank=a['previousRank'],
-                     reading=observed[a['uid']]['disc']) for a in anchors]
+                     reading=observed[a['uid']]['disc']) for a in anchors if a['uid'] in observed]
     receipt = dict(batch=proof['batch'], previousInventory=proof['previousInventory'],
                    previousRanks=proof['previousRanks'], scope=proof['scope'], storedScope=proof['storedScope'],
                    beforeTotal=proof['beforeTotal'], afterTotal=proof['total'], anchors=evidence, at=at)

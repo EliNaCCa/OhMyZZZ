@@ -368,14 +368,14 @@ def collect_daily_working(app, pinned, wiki, cn_ranks, previous=None):
 def collect_dismantle(app, pinned, wiki, cn, cn_ranks, previous, previous_ranks, selected_uids, batch):
     """Verify one native batch's surviving anchors at their compressed ranks, then return the rebased working.
 
-    The durable batch receipt makes a crash/retry idempotent. No missing-total inference is persisted without
-    the requested two-sided physical readings; any failed first proof stalls this CN generation's daily stock.
+    A completed batch replays idempotently. An unreadable frame leaves the previous snapshot available for a
+    fresh read of the already-submitted batch. A confirmed disagreement stalls this CN generation.
     """
-    from .daily_stock import current, plan_dismantle, record_dismantle, working_inventory
+    from .daily_stock import ANCHORS, current, plan_dismantle, record_dismantle, working_inventory
     from .scanner_data import open_scanner
     from .scanner_ocr.adapter import scanner_status
     from .store import equipment_names, read
-    from .uid_reposition import uid_reader
+    from .uid_reposition import UidRepositionFailed, uid_reader
     from .warehouse import enter_warehouse
 
     ctx = app.ctx
@@ -399,15 +399,27 @@ def collect_dismantle(app, pinned, wiki, cn, cn_ranks, previous, previous_ranks,
         raise ValueError(proof['error'])
     if not proof.get('already'):
         observed = {}
-        try:
-            with uid_reader(scanner, total, guard, names) as locate:
-                for anchor in proof['anchors']:
-                    _, sample = locate(anchor['uid'], anchor['rank'], anchor['disc'])
-                    observed[anchor['uid']] = dict(rank=anchor['rank'], disc=sample)
-            guard()
-        except Exception:
-            record_dismantle(app.root, proof, observed, names, time())
-            raise
+        sides = {anchor['uid']:[] for anchor in proof['anchors']}
+        for side in proof['sides']:
+            for uid in side:
+                sides[uid].append(side)
+        last_unreadable = None
+        with uid_reader(scanner, total, guard, names) as locate:
+            for anchor in proof['anchors']:
+                uid = anchor['uid']
+                if all(sum(neighbor in observed for neighbor in side) >= min(ANCHORS, len(side)) for side in sides[uid]):
+                    continue
+                try:
+                    _, sample = locate(uid, anchor['rank'], anchor['disc'])
+                except UidRepositionFailed as exc:
+                    last_unreadable = exc
+                    guard()
+                    continue
+                observed[anchor['uid']] = dict(rank=anchor['rank'], disc=sample)
+        guard()
+        if last_unreadable and any(sum(uid in observed for uid in side) < min(ANCHORS, len(side))
+                                   for side in proof['sides']):
+            raise last_unreadable
         if not record_dismantle(app.root, proof, observed, names, time()):
             state = current(app.root, cn)
             raise ValueError((state or {}).get('stalled') or '拆解存活锚点未通过')

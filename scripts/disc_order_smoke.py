@@ -253,7 +253,8 @@ class FakeGrid:
     def fit(self, detected):
         return [detected[row*9:(row+1)*9] for row in range(4)]
     def click(self, target):
-        row = round((target.y-300)/174)
+        assert (target.y - 256) % 174 == 0
+        row = (target.y - 256)//174
         col = round((target.x-167)/135)
         state['selected'] = (state['top']+row)*9+col+1
         clicks.append(state['selected'])

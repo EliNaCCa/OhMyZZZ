@@ -190,6 +190,7 @@ def find_readings(exported, names, groups, wanted, observations, *, order=None, 
 def ranked_readings(scanner, total, guard):
     """One acquisition-order warehouse visit; scroll between screens, never between individual targets."""
     from time import sleep
+    from one_dragon.base.geometry.point import Point
     from .disc_probe import read_selected
     from .scan_copies import settle_scroll
     from .scanner_ocr.adapter import ensure_areas, guarded
@@ -283,6 +284,7 @@ def ranked_readings(scanner, total, guard):
             point = rows[offset][col]
             if point is None or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points):
                 return None
+            point = Point(point.x, point.y - 44)
             guard()
             if not grid.click(point):
                 return None

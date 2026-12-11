@@ -337,9 +337,14 @@ def working_smoke():
                  ctx=NS(current_instance_idx=9, controller=NS(game_win=NS(is_win_active=True)),
                         run_context=NS(is_context_running=True, get_application=lambda *_: NS(_ensure_screen_areas=lambda: None))))
         calls = []
+        fail_at = proof['anchors'][1]['uid']
+        from drive_disc_manager.uid_reposition import UidRepositionFailed
+        before_audit = (root/daily_stock.FILE).read_bytes()
         @contextmanager
         def fake_reader(*args):
             def locate(uid, rank, expected):
+                if uid == fail_at:
+                    raise UidRepositionFailed('选中框未读清')
                 calls.append((uid, rank))
                 return None, shown_disc(expected)
             yield locate
@@ -348,11 +353,21 @@ def working_smoke():
               patch('drive_disc_manager.scanner_data.prepare'),
               patch('drive_disc_manager.warehouse.enter_warehouse', side_effect=lambda *_: 6),
               patch('drive_disc_manager.uid_reposition.uid_reader', fake_reader)):
+            try:
+                collect_dismantle(app, (cfg, {}), root/'no-wiki.json', cn, cn_ranks(root),
+                                  previous, previous_ranks, selected, 'native-1')
+            except ValueError as exc:
+                assert str(exc) == '选中框未读清'
+            else:
+                raise AssertionError('部分锚点读数通过了拆解核对')
+            assert (root/daily_stock.FILE).read_bytes() == before_audit
+            fail_at = None
+            calls.clear()
             after, after_ranks = collect_dismantle(app, (cfg, {}), root/'no-wiki.json', cn, cn_ranks(root),
                                                    previous, previous_ranks, selected, 'native-1')
         assert set(after_ranks) == set(expected_order) and len(after['discs']) == 6
         assert [after_ranks[uid] for uid in expected_order] == list(range(1, 7))
-        assert calls == [(a['uid'], a['rank']) for a in proof['anchors']]
+        assert len(calls) == len({uid for uid, _ in calls}) and dict(calls).items() <= after_ranks.items()
         dismantled = read(root/daily_stock.FILE)
         assert dismantled['removed'] == ['104', 'ocr-new/1', 'ocr-new/4'] and len(dismantled['discs']) == 4
         assert len(dismantled['dismantles']) == 1 and dismantled['dismantles'][0]['batch'] == 'native-1'
