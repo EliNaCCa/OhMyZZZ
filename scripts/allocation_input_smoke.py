@@ -77,7 +77,9 @@ def smoke():
     assert not report['issues'] and '强化档数与等级不符' in report['discs'][-1]['review']
     extra.update(trash=True, markState='marked')
     row = calculate(cfg)['discs'][-1]
-    assert row['decision'] == '已弃置' and not row['review']
+    # An existing mark does not resolve an inconsistent panel on a protected +15 disc.
+    assert row['marked'] and row['frozenFifteen'] and row['decision'] == '待复核'
+    assert '强化档数与等级不符' in row['review'] and not row.get('checkForDiscard') and not row.get('upgrade')
 
 
 if __name__ == '__main__':
