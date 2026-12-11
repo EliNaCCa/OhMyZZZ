@@ -351,6 +351,25 @@ with TemporaryDirectory() as tmp:
     assert read(account.root/delta.FILE)['stage'] == 'active'
     progress = read(account.root/delta.INSPECT_PROGRESS)
     assert progress['stage'] == 'materials-deferred' and progress['native'] == 'handoff'
+    # An earlier verified tier can leave a UID held for review before this invocation.
+    root = account.root
+    checkpoint = read(root/delta.FILE)
+    directory = root/'mark-actions'/str(checkpoint['startedNs'])
+    uid = '201'
+    current = account.physical[uid]
+    subs = [*current['substats'], dict(key='pen', upgrades=1)]
+    account.physical[uid] = dict(disc(uid, 3, subs, True), ownerState='bag', observedGrade='S', exportUid=uid)
+    receipt = account.receipts()[uid]
+    panel = account.physical[uid]
+    row = dict(receipt['row'], level=3, fp=fingerprint(panel), observedValues=panel['observedValues'],
+               review=['强化后待核'], qualityDecision='待复核', upgrade=None)
+    save(directory/f'uid-{uid}.json', dict(receipt, disc=panel, row=row, stage='done'))
+    save(root/delta.FILE, dict(checkpoint, review=[uid]))
+    ran, stops, statuses, failed = group_run(account)
+    handoff = read(root/'dismantle-preview.json')
+    assert ran == ['drive_disc_manager', 'drive_disc_dismantle', 'later'] and not stops and not failed
+    assert handoff['nativeAllowed'] and uid not in handoff['nativeScopeUids']
+    assert handoff['operationInventory'] == checkpoint['inventory']
 print('PASS group shortage: marks finish, the native dismantle takes only verified discards, later tasks run, the record stays open')
 
 with TemporaryDirectory() as tmp:

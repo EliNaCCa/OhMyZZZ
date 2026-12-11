@@ -138,7 +138,7 @@ def _open_round(root, baseline, exported, planned, rules, field):
 
 def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, ranks):
     from .current_actions import CurrentActions, work_needed
-    from .dismantle import start_single_pass, finalize_single_pass
+    from .dismantle import _merged_final_snapshot, start_single_pass, finalize_single_pass
     from .marks import reconcile_scan
     from .salvage_audit import needs_review
     from .uid_reposition import uid_reader
@@ -226,6 +226,7 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
         record, directory, report = _open_round(root, baseline, exported, planned, rules, field)
     frozen, review = set(record['protected']), set(record['review'])
     rows = {r['exportUid']:r for r in report['discs']}
+    plan_review = {uid for uid, row in rows.items() if _review(row)}
     names = equipment_names(read(wiki, {})) | cfg.get('aliases', {})
     discs = [dict(d, exportUid=d['id'], exportSet=d['setKey']) for d in exported['discs']]
     expected = {d['id']:d for d in discs}
@@ -323,7 +324,13 @@ def run_ranked(app, scanner, exported, planned, pinned, wiki, field, baseline, r
             expected[uid] = disc
         deferred[uid] = reason
         waiting.remove(uid)
-    handoff = start_single_pass(app, report, exported, protected_uids=frozen, review_uids=review)
+    # A UID can enter review after a verified tier. On resume its saved current panel is the
+    # read-only baseline for this invocation, while original plan reviews and +15 stay frozen.
+    handoff_snapshot, _ = _merged_final_snapshot(
+        {'_snapshot': exported}, (r['disc'] for r in restored.values() if r.get('disc')), set(),
+        frozen, plan_review)
+    handoff = start_single_pass(app, report, handoff_snapshot,
+                               protected_uids=frozen, review_uids=review)
     try:
         progress('processing')
         if not waiting:

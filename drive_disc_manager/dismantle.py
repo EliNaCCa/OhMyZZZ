@@ -88,10 +88,12 @@ def _start_single_pass(app, report, snapshot, *, protected_uids, review_uids):
         raise ValueError('请先到「库存记录」核对上次的盘')
     native, day = upcoming
     receipt = prepare_single_pass_batch(
-        snapshot, report, {}, native.dismantle_level, protected_uids=protected_uids, review_uids=review_uids,
+        snapshot, dict(report, inventory=digest(snapshot)), {}, native.dismantle_level,
+        protected_uids=protected_uids, review_uids=review_uids,
         include_marked=native.dismantle_abandon, before_marking=True, enforce_native=False)
     receipt.update(account=app.account, nativeAtPreview=native_run(Path(os_utils.get_work_dir()), app.account),
                    nativeDay=day, nativePending=True, singlePass=True)
+    receipt['operationInventory'] = report['inventory']
     save(app.root/'dismantle-preview.json', receipt)
     # The working CN view is not published as inventory.json. Keep it only in this in-memory token.
     receipt.update(_snapshot=snapshot, _report=report)
@@ -163,7 +165,8 @@ def _closing_receipt(app, handoff, final_discs, unfinished_uids, protected_uids,
             or initial.get('nativeAtPreview') != native_state or initial.get('nativeDay') != day
             or native_state != handoff.get('nativeAtPreview') or day != handoff.get('nativeDay')):
         raise ValueError('执行期间拆解任务、库存或原生记录变化，已阻止原生拆解')
-    snapshot, original = _merged_final_snapshot(handoff, final_discs, unfinished_uids, protected_uids, review_uids)
+    snapshot, original = _merged_final_snapshot(handoff, final_discs, unfinished_uids,
+                                                protected_uids, set(handoff['reviewUids']))
     report = dict(handoff['_report'], inventory=digest(snapshot))
     # A deferred UID keeps its verified controls but still waits for a tier: it is never in the native scope.
     receipt = prepare_single_pass_batch(
@@ -172,7 +175,7 @@ def _closing_receipt(app, handoff, final_discs, unfinished_uids, protected_uids,
     after_review = receipt.pop('reviewStateBefore')
     receipt.update(batch=handoff['batch'], started=handoff['started'], account=app.account,
                    nativeAtPreview=handoff['nativeAtPreview'], nativeDay=day, nativePending=True, singlePass=True,
-                   operationInventory=handoff['inventory'], executionInventory=receipt['inventory'],
+                   operationInventory=handoff['operationInventory'], executionInventory=receipt['inventory'],
                    reviewStateBefore={uid:handoff.get('reviewStateBefore', {}).get(uid) or uid_control_state(original[uid])
                                       for uid in sorted(review_uids)}, reviewStateAfter=after_review)
     if deferred_uids:
