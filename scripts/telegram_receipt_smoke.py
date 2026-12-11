@@ -118,17 +118,16 @@ with TemporaryDirectory() as tmp:
         '103': dict(uid='103', state='marked', action='mark', result=dict(mark='marked'), inventory=INVENTORY,
                     time=(INVOKED + 5_500)/1e9, decision='弃置候选', reasons=[]),
     }
-    extra_reason = '逐盘理由不得截断-' + '很长' * 90
-    for number in range(30):
+    for number in range(100):
         uid = str(200 + number)
-        marked_disc = disc(uid, marked=True)
-        marked_row = row(uid, decision='已弃置', reasons=[f'{extra_reason}{number}'], marked=True)
+        marked_disc = dict(disc(uid, marked=True), rarity='A' if number == 0 else 'S')
+        marked_row = row(uid, decision='已弃置', marked=True)
         rows[uid] = marked_row
-        plan['discs'].append(row(uid, decision='弃置候选', reasons=[f'{extra_reason}{number}']))
+        plan['discs'].append(row(uid, decision='弃置候选'))
         save(round_dir/f'uid-{uid}.json', dict(uid=uid, rank=10 + number, stage='done',
                                                updatedNs=INVOKED + 10_000 + number, disc=marked_disc, row=marked_row))
         markers[uid] = dict(uid=uid, state='marked', action='mark', result=dict(mark='marked'), inventory=INVENTORY,
-                            time=(INVOKED + 9_000 + number)/1e9, decision='弃置候选', reasons=[extra_reason])
+                            time=(INVOKED + 9_000 + number)/1e9)
     # Re-save after adding the unbounded marked set; checkpoint.inventory remains the original inventory digest.
     save(round_dir/'plan.json', plan)
     save(root/'markers.json', markers)
@@ -140,19 +139,17 @@ with TemporaryDirectory() as tmp:
     receipt = build_round_receipt(root, INVOKED)
     assert receipt is not None
     text = receipt.body
-    assert (receipt.upgraded_discs, receipt.upgraded_tiers, receipt.newly_marked, receipt.deferred) == (2, 3, 32, 1)
-    assert '实际强化：2 张 / 3 档' in text and '新标弃置：32 张' in text
-    assert '+0 → +3：新增暴击率 2.4%' in text
-    assert '+3 → +6：暴击率 2.4% → 4.8%' in text
-    assert '建议弃置，升满上界不足' in text
-    assert '旧档不得出现' not in text and '【UID 105】' not in text and '【UID 106】' not in text
-    assert '【UID 101】' in text and 'crit_×3' in text and 'atk_ 46' in text
-    assert '当前实得 3.0 / +15 上界 6.0 / 同类末位 2.0' in text
-    assert '权重来源 测试订阅' in text and '理论极限 6.0' in text
-    assert 'UID 104：+6 → +9' in text and '镀剂不足，本档未扣料' in text
-    assert '本轮跳过，后续日常照常' in text and '本轮有一张需复核的已标弃置盘' in text
-    assert '候拆，不记为已拆解' in text
-    assert extra_reason + '29' in text
+    assert (receipt.upgraded_discs, receipt.upgraded_tiers, receipt.newly_marked, receipt.deferred) == (2, 3, 101, 1)
+    assert '实际强化 2 张 · 新标弃置 101 张' in text
+    assert '逐档' not in text and '备盘' not in text and '升满上界' not in text
+    assert all(f'UID {number} ·' in text for number in range(201, 300))
+    assert all(f'UID {uid} ·' not in text for uid in (104, 105, 106, 200))
+    first_line = next(line for line in text.splitlines() if line.startswith('UID 101 ·'))
+    assert '4号位 +6' in first_line and 'atk_ 46%' in first_line and 'crit_ 7.2%' in first_line
+    assert first_line.endswith('未标弃置 · 已锁')
+    assert next(line for line in text.splitlines() if line.startswith('UID 103 ·')).endswith('已标弃置 · 未锁')
+    assert '待升 1 张 · 镀剂不足，本档未扣料' in text
+    assert '本轮跳过，后续日常照常' in text
 
     service = FakePush(fail_call=2)
     app = NS(root=root, account=1, group='one_dragon', ctx=NS(push_service=service))
@@ -198,4 +195,4 @@ with TemporaryDirectory() as tmp:
     pieces = _chunks(sample, 137)
     assert ''.join(pieces) == sample and all(_units(piece) <= 137 for piece in pieces)
 
-print('PASS Telegram receipt: live-only tiers/marks, final stats/reasons/floors, shortages, TG-only bounded delivery and retry dedupe')
+print('PASS Telegram receipt: one final-state line per processed disc, shortages, TG-only bounded delivery and retry dedupe')

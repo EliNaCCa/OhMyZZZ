@@ -12,7 +12,6 @@ from pathlib import Path
 from time import time_ns
 from typing import Any, Mapping
 
-from .disc_scoring import ceiling, score
 from .game_data import set_names, stat_label
 from .store import digest, read, save
 from .trial_history import summary as trial_summary
@@ -260,8 +259,8 @@ def _mark_ns(value: Any) -> int | None:
     return int(value * 1e9)
 
 
-def _new_marks(root: Path, plan: Mapping[str, Any], plan_uids: set[str], invoked: int, end: int,
-               uid_receipts: Mapping[str, Mapping[str, Any]], warnings: list[str]) -> dict[str, Mapping[str, Any]]:
+def _control_changes(root: Path, inventory: str, plan_uids: set[str], invoked: int, end: int,
+                     uid_receipts: Mapping[str, Mapping[str, Any]], warnings: list[str]) -> dict[str, Mapping[str, Any]]:
     history = read(root/'markers.json', {})
     if not isinstance(history, Mapping):
         raise ValueError('标记回执不是对象')
@@ -280,49 +279,32 @@ def _new_marks(root: Path, plan: Mapping[str, Any], plan_uids: set[str], invoked
     for uid, (stamp, entry) in latest.items():
         if stamp < invoked:
             continue
-        if not (entry.get('state') == 'marked' and entry.get('action') == 'mark'
-                and (entry.get('result') or {}).get('mark') == 'marked'):
+        action = entry.get('action')
+        observed = entry.get('result') or {}
+        expected = {'mark': ('mark', 'marked'), 'unmark': ('mark', 'unmarked'),
+                    'lock': ('lock', 'locked'), 'release': ('lock', 'unlocked')}.get(action)
+        if expected is None or entry.get('state') == 'pending' or observed.get(expected[0]) != expected[1]:
             continue
-        if entry.get('inventory') != plan.get('inventory'):
-            warnings.append(f'UID {uid} 的新标弃置与本轮库存摘要不同，未采用')
+        if entry.get('inventory') != inventory:
+            warnings.append(f'UID {uid} 的操作未匹配本轮库存')
             continue
         receipt = uid_receipts.get(uid)
         if receipt and receipt['updatedNs'] >= stamp and isinstance(receipt.get('disc'), Mapping):
             disc = receipt['disc']
-            if disc.get('markState') != 'marked' or disc.get('trash') is not True:
-                warnings.append(f'UID {uid} 的新标弃置与同轮最终盘面冲突，未采用')
+            if disc.get(expected[0] + 'State') != expected[1]:
+                warnings.append(f'UID {uid} 的操作与最终盘面冲突')
                 continue
         result[uid] = entry
     return result
 
 
-def _deferred(progress: Mapping[str, Any], rows: Mapping[str, Mapping[str, Any]],
-              uid_receipts: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+def _shortage(progress, uid_receipts):
     if progress.get('stage') != 'materials-deferred':
-        return [], ''
-    entries = {}
-    for item in progress.get('deferredUids') or ():
-        if not isinstance(item, Mapping):
-            continue
-        uid = str(item.get('uid') or '')
-        if uid in rows:
-            entries[uid] = dict(item)
-    for uid, receipt in uid_receipts.items():
-        if receipt.get('stage') != 'deferred' or uid not in rows:
-            continue
-        row = receipt.get('row') if isinstance(receipt.get('row'), Mapping) else rows[uid]
-        disc = receipt.get('disc') if isinstance(receipt.get('disc'), Mapping) else row
-        entries.setdefault(uid, {})['uid'] = uid
-        entries[uid].setdefault('rank', receipt.get('rank'))
-        entries[uid].setdefault('level', disc.get('level'))
-        entries[uid].setdefault('target', (row.get('upgrade') or {}).get('target'))
-        entries[uid]['reason'] = receipt.get('reason') or entries[uid].get('reason')
-    listed = sorted(entries.values(), key=lambda item: (item.get('rank') is None, item.get('rank') or 0,
-                                                       _uid_key(str(item['uid']))))
-    reasons = sorted({str(item['reason']) for item in listed if item.get('reason')})
-    fallback = str(progress.get('error') or '').split('：本轮', 1)[0]
-    reason = reasons[0] if len(reasons) == 1 else fallback
-    return listed, reason or '镀剂不足，下一档未扣料'
+        return 0, ''
+    count = len(progress.get('deferredUids') or ())
+    reason = next((entry['reason'] for entry in uid_receipts.values()
+                   if entry.get('stage') == 'deferred' and entry.get('reason')), '')
+    return count, reason or str(progress.get('error') or '').split('：本轮', 1)[0] or '镀剂不足'
 
 
 def _rolls(disc: Mapping[str, Any] | None, row: Mapping[str, Any]) -> dict[str, int]:
@@ -351,72 +333,6 @@ def _final_disc(uid: str, tiers: Mapping[str, list[Mapping[str, Any]]],
     return final
 
 
-def _score(value: Any) -> str:
-    return f'{value/10:.1f}' if type(value) in (int, float) else '未记录'
-
-
-def _quality_lines(row: Mapping[str, Any], disc: Mapping[str, Any] | None) -> list[str]:
-    rolls = _rolls(disc, row)
-    level = disc.get('level') if disc else row.get('level')
-    main = str((disc or {}).get('mainStatKey') or row.get('main') or '')
-    lines = []
-    for floor in row.get('upgradeFloor') or ():
-        if not isinstance(floor, Mapping):
-            continue
-        label = str(floor.get('label') or '用途')
-        weights = floor.get('weights')
-        minimum = floor.get('minimum')
-        bar = ('同类末位' if floor.get('full') else '质量下限') + f' {_score(minimum)}'
-        if isinstance(weights, Mapping) and weights and type(level) is int:
-            actual, top = score(rolls, weights), ceiling(level, rolls, main, weights)
-            detail = f'{label}：当前实得 {_score(actual)} / +15 上界 {_score(top)} / {bar}'
-        else:
-            detail = f'{label}：{bar}；完整权重未记录，未重算当前分数'
-        if floor.get('perfect') is not None:
-            detail += f'；理论极限 {_score(floor.get("perfect"))}'
-        detail += f'；权重来源 {floor.get("weightSource") or "未记录"}'
-        lines.append(detail)
-    advice = row.get('upgrade') or {}
-    if not lines and advice:
-        detail = f'下一档判断：{advice.get("reason") or "未记录文字理由"}'
-        if advice.get('score') is not None or advice.get('ceiling') is not None:
-            detail += f'；当时实得 {_score(advice.get("score"))} / +15 上界 {_score(advice.get("ceiling"))}'
-        lines.append(detail)
-    if not lines and isinstance(row.get('ownedUses'), Mapping):
-        for use in row['ownedUses'].values():
-            if not isinstance(use, Mapping) or not isinstance(use.get('weights'), Mapping) or type(level) is not int:
-                continue
-            weights = use['weights']
-            lines.append(f'{use.get("label") or "用途"}：当前实得 {_score(score(rolls, weights))} / '
-                         f'+15 上界 {_score(ceiling(level, rolls, main, weights))}；门槛未随该行保存')
-    try:
-        from .disc_trace import opening_explanation
-        lines.extend(opening_explanation(dict(row, level=level if type(level) is int else row.get('level'))))
-    except (KeyError, TypeError, ValueError) as exc:
-        lines.append(f'起手门槛证据显示不全：{exc}')
-    return lines
-
-
-def _reason_lines(row: Mapping[str, Any], mark: Mapping[str, Any] | None) -> list[str]:
-    decision = row.get('decision') or (mark or {}).get('decision') or '未记录'
-    reasons = list(row.get('reasons') or (mark or {}).get('reasons') or ())
-    lines = [f'留弃结论：{decision}', '依据：' + ('；'.join(map(str, reasons)) if reasons else '未记录额外文字理由')]
-    explanation = [str(item) for item in row.get('explanation') or ()]
-    if explanation:
-        lines.append('评分说明：' + '；'.join(explanation))
-    outcomes = []
-    for use in row.get('ruleUses') or ():
-        if isinstance(use, (list, tuple)) and len(use) >= 3:
-            text = f'{use[1] or "套装规则"}：{use[2]}'
-            if text not in outcomes:
-                outcomes.append(text)
-    if outcomes:
-        lines.append('规则核对：' + '；'.join(outcomes))
-    if row.get('review'):
-        lines.append('待复核：' + '；'.join(map(str, row['review'])))
-    return lines
-
-
 def _main_and_subs(row: Mapping[str, Any], disc: Mapping[str, Any] | None) -> tuple[str, str]:
     main_key = str((disc or {}).get('mainStatKey') or row.get('main') or '未记录')
     main = stat_label(main_key)
@@ -429,10 +345,12 @@ def _main_and_subs(row: Mapping[str, Any], disc: Mapping[str, Any] | None) -> tu
     values = observed.get('subs') or {}
     parts = []
     for key, count in rolls.items():
-        text = f'{stat_label(key)}×{count}'
-        if type(values.get(key)) in (int, float):
+        value = values.get(key)
+        if type(value) in (int, float):
             unit = '%' if key.endswith('_') or key == 'impact' else ''
-            text += f'（{values[key]:g}{unit}）'
+            text = f'{stat_label(key)} {value:g}{unit}'
+        else:
+            text = f'{stat_label(key)}×{count}'
         parts.append(text)
     return main, '、'.join(parts) or '副词条未记录'
 
@@ -450,57 +368,46 @@ def build_round_receipt(root: Path | str, invoked_ns: int) -> RoundReceipt | Non
     warnings: list[str] = []
     uid_receipts = _uid_receipts(round_dir, plan_uids, started, end, warnings)
     tiers = _tiers(root, plan_uids, invoked_ns, end, warnings)
-    marks = _new_marks(root, plan, plan_uids, invoked_ns, end, uid_receipts, warnings)
-    deferred, shortage = _deferred(progress, rows, uid_receipts)
+    controls = _control_changes(root, plan['inventory'], plan_uids, invoked_ns, end, uid_receipts, warnings)
+    deferred, shortage = _shortage(progress, uid_receipts)
+    upgraded = tier_count = marked = 0
     names = set_names() | (plan.get('names') or {})
 
-    lines = ['OhMyZZZ 整理回执', f'账号 {root.name} · 轮次 {started} · 回执 {end}',
-             f'实际强化：{len(tiers)} 张 / {sum(map(len, tiers.values()))} 档',
-             f'新标弃置：{len(marks)} 张', f'缺料待强化：{len(deferred)} 张']
+    lines = []
     native = progress.get('native')
     if native == 'handoff':
         lines.append('内置拆解：本轮范围已核对，交给一条龙执行。')
     elif native == 'skipped':
         lines.append('内置拆解：本轮跳过，后续日常照常。')
-        if progress.get('nativeReason'):
-            lines.append(str(progress['nativeReason']))
-    relevant = sorted(set(tiers) | set(marks), key=_uid_key)
+    relevant = sorted(tiers.keys() | controls.keys(), key=_uid_key)
     for uid in relevant:
         receipt = uid_receipts.get(uid, {})
         row = receipt.get('row') if isinstance(receipt.get('row'), Mapping) else rows[uid]
         final = _final_disc(uid, tiers, uid_receipts, warnings)
+        if (final or {}).get('rarity', row.get('rarity')) != 'S':
+            continue
+        if uid in tiers:
+            upgraded += 1
+            tier_count += len(tiers[uid])
+        marked += (controls.get(uid) or {}).get('action') == 'mark'
         level = final.get('level') if final else row.get('level', '?')
         suit_key = row.get('set') or (final or {}).get('exportSet') or (final or {}).get('setKey') or '未记录'
         suit = names.get(suit_key, suit_key)
         slot = row.get('slot') or (final or {}).get('slotKey') or '?'
         main, substats = _main_and_subs(row, final)
-        lines.extend(['', f'【UID {uid}】{suit} · {slot}号位 · {main} · +{level}',
-                      f'最终副词条：{substats}'])
-        values = tiers.get(uid) or ()
-        if values:
-            lines.append(f'实机逐档强化（{len(values)} 档）：')
-            for tier in values:
-                conclusion = '。'.join(dict.fromkeys(tier[key] for key in ('decision', 'note') if tier.get(key)))
-                lines.append(f'  +{tier["before"]} → +{tier["level"]}：{tier["change"]}；'
-                             f'{conclusion or "结果已复读"}')
-        if uid in marks:
-            lines.append('新标弃置：已复读为已标记（候拆，不记为已拆解）')
-        lines.extend(_reason_lines(row, marks.get(uid)))
-        quality = _quality_lines(row, final)
-        if quality:
-            lines.append('质量门槛 / 当前实得 / 上界：')
-            lines.extend('  ' + line for line in quality)
+        control = (controls.get(uid) or {}).get('result') or {}
+        mark = (final or {}).get('markState', control.get('mark'))
+        lock = (final or {}).get('lockState', control.get('lock'))
+        status = {'marked': '已标弃置', 'unmarked': '未标弃置'}.get(mark, '弃置状态待核')
+        status += ' · ' + {'locked': '已锁', 'unlocked': '未锁'}.get(lock, '锁定状态待核')
+        lines.append(f'UID {uid} · {suit} {slot}号位 +{level} · 主 {main} · 副 {substats} · {status}')
+    header = [f'金盘 实际强化 {upgraded} 张 · 新标弃置 {marked} 张']
     if deferred:
-        lines.extend(['', '缺料原因：' + shortage, '以下盘面保留当前等级，本档未扣料；补料后按 UID 续升：'])
-        for item in deferred:
-            uid = str(item['uid'])
-            reason = item.get('reason')
-            suffix = f'；{reason}' if reason and reason != shortage else ''
-            lines.append(f'  UID {uid}：+{item.get("level", "?")} → +{item.get("target", "?")}{suffix}')
+        header.append(f'待升 {deferred} 张 · {shortage}')
     if warnings:
         lines.extend(['', '回执警示：'] + ['  ' + warning for warning in dict.fromkeys(warnings)])
-    return RoundReceipt(root.name, started, invoked_ns, end, digest(plan), '\n'.join(lines).rstrip() + '\n',
-                        len(tiers), sum(map(len, tiers.values())), len(marks), len(deferred))
+    return RoundReceipt(root.name, started, invoked_ns, end, digest(plan), '\n'.join(header + lines) + '\n',
+                        upgraded, tier_count, marked, deferred)
 
 
 def _state_path(round_dir: Path, invoked_ns: int) -> Path:
