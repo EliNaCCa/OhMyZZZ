@@ -190,7 +190,6 @@ def find_readings(exported, names, groups, wanted, observations, *, order=None, 
 def ranked_readings(scanner, total, guard):
     """One acquisition-order warehouse visit; scroll between screens, never between individual targets."""
     from time import sleep
-    from one_dragon.base.geometry.point import Point
     from .disc_probe import read_selected
     from .scan_copies import settle_scroll
     from .scanner_ocr.adapter import ensure_areas, guarded
@@ -284,7 +283,7 @@ def ranked_readings(scanner, total, guard):
             point = rows[offset][col]
             if point is None or not any(abs(hit.x-point.x) < 20 and abs(hit.y-point.y) < 20 for hit in points):
                 return None
-            point = Point(point.x, point.y - 44)
+            point = type(point)(point.x, point.y - 44)
             guard()
             if not grid.click(point):
                 return None
@@ -387,6 +386,15 @@ def _native_departures(app, pinned, wiki, cn, cn_ranks, base, previous, old_rank
     return scope
 
 
+def _may_have_departed(disc, protected, marker):
+    """Only for a local disc with no matching panel in a verified later login."""
+    from .marks import PROTECTIONS
+    return ((disc['rarity'] in ('A', 'B') or disc.get('markState') == 'marked')
+            and disc['id'] not in protected and disc.get('lockState') == 'unlocked'
+            and disc.get('ownerState') == 'bag' and not disc.get('location')
+            and not marker.get('conflict') and marker.get('state') not in PROTECTIONS)
+
+
 def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
     """Bind local receipts to the new login while the prior CN and its ranks are still available."""
     from .cn_export import file_stamp
@@ -428,7 +436,7 @@ def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
     for disc in additions:
         by_panel.setdefault(attribute_key(disc, 1, names, reverse), []).append(disc)
     mapped = {}
-    from .marks import PROTECTIONS, marker_for, uid_index
+    from .marks import marker_for, uid_index
     history = read(root/'markers.json', {})
     markers_by_uid = uid_index(history)
     protected = set(base['protected']) | set(base['review']) | set(carry['unfinished'])
@@ -440,10 +448,7 @@ def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
                 # A native dismantle can happen before the plugin has published its own selection.
                 # A verified login may omit only local discs that were already safe to dismantle.
                 marker = marker_for(history, [fingerprint(disc)], uid, markers_by_uid)
-                selectable = (disc['rarity'] in ('A', 'B') or disc.get('markState') == 'marked')
-                if (selectable and uid not in protected and disc.get('lockState') == 'unlocked'
-                        and disc.get('ownerState') == 'bag' and not disc.get('location')
-                        and not marker.get('conflict') and marker.get('state') not in PROTECTIONS):
+                if _may_have_departed(disc, protected, marker):
                     departed_local.append(uid)
                     continue
             matches = [candidate['id'] for candidate in candidates if same_reading(disc, candidate, names, reverse)]

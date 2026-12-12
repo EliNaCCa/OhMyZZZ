@@ -26,6 +26,7 @@ jobs:
       - run: python scripts/cn_tables_smoke.py .
       - run: python scripts/game_data_smoke.py .
       - run: python scripts/warehouse_seats_smoke.py
+      - run: python scripts/warehouse_properties.py
       - run: python scripts/telegram_receipt_smoke.py
       - name: Compare the manager's decisions on six sample discs
         if: github.event_name == 'pull_request'

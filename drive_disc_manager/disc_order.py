@@ -196,21 +196,24 @@ class PageRanks:
         return known
 
 
+def complete_ranks(discs, ranks):
+    """Every physical UID occurs once and names one distinct integer place in 1..N."""
+    return (isinstance(ranks, dict) and len(ranks) == len(discs) and ranks.keys() == {d['id'] for d in discs}
+            and all(type(rank) is int for rank in ranks.values())
+            and set(ranks.values()) == set(range(1, len(discs) + 1)))
+
+
 def snapshot_ranks(state, snapshot):
     """UID -> current warehouse place, only for a successful binding of this exact export."""
-    ids = {d['id'] for d in snapshot['discs']}
     live = state.get('live', {})
     bound = state.get('bound', '')
-    if (not ids or set(live) != ids or state.get('source') != snapshot.get('exportFile')
+    if (not live or state.get('source') != snapshot.get('exportFile')
             or state.get('stamp') != snapshot.get('exportWrittenNs')
             or ('exportStamp' in snapshot and state.get('exportStamp') != snapshot['exportStamp'])
             or '都和网络库存对上了' not in bound or state.get('order')):
         return None
     ranks = {uid:item.get('number') for uid,item in live.items()}
-    if (any(type(number) is not int for number in ranks.values())
-            or set(ranks.values()) != set(range(1, len(ids)+1))):
-        return None
-    return ranks
+    return ranks if complete_ranks(snapshot['discs'], ranks) else None
 
 
 def trusted_ranks(root, snapshot):

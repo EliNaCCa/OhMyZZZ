@@ -1,7 +1,27 @@
 """Pure position bookkeeping for an acquisition-order warehouse pass. Nothing here touches the game."""
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from .store import fingerprint
+from .warehouse_seats import screen_start
+
+
+class Positions:
+    """One pass's readings and their inverse index. A reread replaces just one vote."""
+    def __init__(self, seed):
+        self.rows = dict(seed)
+        self.where = defaultdict(set)
+        for rank, disc in self.rows.items():
+            self.where[fingerprint(disc)].add(rank)
+
+    def put(self, rank, disc):
+        if rank in self.rows:
+            self.where[fingerprint(self.rows[rank])].remove(rank)
+        self.rows[rank] = disc
+        self.where[fingerprint(disc)].add(rank)
+
+    def locate(self, seen):
+        first = screen_start(((offset, fingerprint(d)) for offset, d in seen.items()), self.where)
+        return None if first is None else first - 1
 
 
 def locate(seen, known):
@@ -13,16 +33,7 @@ def locate(seen, known):
     votes for a start of q - o - 1. Returns the start, or None when nothing on screen is known yet or two
     starts are equally supported.
     """
-    index = defaultdict(list)
-    for rank, disc in known.items():
-        index[fingerprint(disc)].append(rank)
-    votes = Counter(rank - offset - 1 for offset, disc in seen.items() for rank in index.get(fingerprint(disc), ()))
-    if not votes:
-        return None
-    start, best = votes.most_common(1)[0]
-    if sum(1 for _, n in votes.items() if n == best) != 1:
-        return None
-    return start
+    return Positions(known).locate(seen)
 
 
 def wanted(start, offsets, holes, total):

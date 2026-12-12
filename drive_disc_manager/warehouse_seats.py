@@ -41,10 +41,10 @@ def screens(positions, total):
     Far end first: marking does not move discs, but if the plan leads to dismantling, seats behind a dismantled
     disc move up. Working back towards the top keeps every seat not yet visited where it was.
     """
-    if not positions:
-        return []
     wanted = set()
     for p in positions:
+        if not 1 <= p <= total:
+            continue
         for screen in ((p - 1) // STEP, (p - 1 - OVERLAP) // STEP):
             if 0 <= screen <= last_screen(total):
                 wanted.add(screen)

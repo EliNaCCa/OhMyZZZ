@@ -69,45 +69,19 @@ def _units(text: str) -> int:
 
 
 def _chunks(text: str, limit: int = CHUNK_CONTENT_LIMIT) -> list[str]:
-    """Split without dropping or rewording anything, preferring line boundaries."""
+    """Pack complete Unicode characters greedily, as counted by _units."""
     if limit <= 0:
         raise ValueError('消息分段上限必须为正数')
-    chunks, current, used = [], [], 0
-    for line in text.splitlines(keepends=True):
-        while line:
-            remaining = limit - used
-            if remaining <= 0:
-                chunks.append(''.join(current))
-                current, used = [], 0
-                remaining = limit
-            take = 0
-            width = 0
-            # Usually the whole line fits. Character stepping is only needed for an oversized line
-            # or the tail of a chunk; no unbounded reason/list is ever truncated.
-            if used + _units(line) <= limit:
-                take = len(line)
-                width = _units(line)
-            else:
-                for char in line:
-                    amount = _units(char)
-                    if width + amount > remaining:
-                        break
-                    take += 1
-                    width += amount
-                if take == 0:
-                    chunks.append(''.join(current))
-                    current, used = [], 0
-                    continue
-            piece = line[:take]
-            # Prefer a newline already inside the fitting portion. splitlines supplies one in most cases.
-            current.append(piece)
-            used += width
-            line = line[take:]
-            if used == limit or line:
-                chunks.append(''.join(current))
-                current, used = [], 0
-    if current or not chunks:
-        chunks.append(''.join(current))
+    chunks, start, used = [], 0, 0
+    for i, char in enumerate(text):
+        width = 2 if ord(char) > 0xffff else 1
+        if width > limit:
+            raise ValueError('消息分段上限不足以容纳单个字符')
+        if used + width > limit:
+            chunks.append(text[start:i])
+            start, used = i, 0
+        used += width
+    chunks.append(text[start:])
     return chunks
 
 

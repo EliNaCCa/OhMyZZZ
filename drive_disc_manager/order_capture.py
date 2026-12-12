@@ -10,7 +10,7 @@ import time
 
 import cv2
 
-from .order_positions import locate
+from .order_positions import Positions, wanted
 from .store import save
 
 
@@ -88,7 +88,8 @@ def capture(scanner, total, guard, run, root, seed):
     ensure_areas(scanner)
     if scanner.ctx.screen_loader.get_area('仓库-驱动仓库', '驱动盘属性') is None:
         raise ValueError('扫描器缺少驱动盘属性区域')
-    rows = dict(seed)
+    positions = Positions(seed)
+    rows = positions.rows
     # A position is a hole until a reading of it has checked values. One filed by its lines alone, because a
     # value could not be read with enough confidence, is tried again on every pass: the order record is
     # complete as far as placing discs goes, but the disc itself is not verified.
@@ -146,7 +147,7 @@ def capture(scanner, total, guard, run, root, seed):
                     disc, _crop = read_disc(scanner, frame(), point, page)
                     if disc:
                         seen[offset] = disc
-                        start = locate(seen, rows)
+                        start = positions.locate(seen)
                         if start is not None:
                             break
             if start is None:
@@ -157,7 +158,7 @@ def capture(scanner, total, guard, run, root, seed):
             previous = start
             # Which holes this screen shows. If reading them again settles none of them, another pass over this
             # screen would do no better, so the pass ends and reports what is still unverified.
-            on_screen = [offset for offset, _point in cells if start + offset + 1 in holes and 1 <= start + offset + 1 <= total]
+            on_screen = wanted(start, (offset for offset, _ in cells), holes, total)
             for offset, point in cells:
                 rank = start + offset + 1
                 if not 1 <= rank <= total or rank not in holes:
@@ -172,20 +173,14 @@ def capture(scanner, total, guard, run, root, seed):
                     if not cv2.imwrite(str(images/f'{rank}.png'), image):
                         raise OSError('驱动盘详情图保存失败')
                     save(images/f'{rank}.json', dict(rank=rank, parsed=disc))
-                if usable(disc):
-                    rows[rank] = disc
+                checked = usable(disc)
+                if checked or placed(disc):
+                    positions.put(rank, disc)
+                if checked:
                     holes.discard(rank)
                     unread.discard(rank)
-                elif placed(disc):
-                    # Every stat is named, so the disc can be matched against the network inventory by its lines;
-                    # only a value was read with too little confidence to check against the game's legal values.
-                    # File it with that value left unverified: later checks against the physical disc reject it.
-                    # It stays a hole, to be read again on the next pass until its values are checked.
-                    rows[rank] = disc
-                    unread.add(rank)
                 else:
-                    # Nothing usable was read from this slot. It stays a hole for the next pass, and is reported
-                    # even when no panel could be saved (the card's selection was not confirmed).
+                    # A named but unchecked disc can locate a page, never close a hole.
                     unread.add(rank)
             persist(page)
             if on_screen and all(start + offset + 1 in holes for offset in on_screen):

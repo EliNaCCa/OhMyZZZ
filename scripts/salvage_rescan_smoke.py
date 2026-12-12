@@ -176,26 +176,23 @@ def frozen_fifteen():
 
 def single_pass_handoff():
     """The all-marked native selector is stopped, while a precise manual UID white list survives."""
-    from types import ModuleType, SimpleNamespace
+    from types import SimpleNamespace
     from time import time_ns
     from unittest.mock import patch
     from drive_disc_manager.salvage_audit import ProtectedDismantle
     from drive_disc_manager.store import config
 
-    utils = ModuleType('one_dragon.utils')
+    from drive_disc_manager import dismantle
     with TemporaryDirectory() as temp:
         home = Path(temp)
-        utils.os_utils = SimpleNamespace(get_work_dir=lambda:str(home))
-        modules = {'one_dragon':ModuleType('one_dragon'), 'one_dragon.utils':utils}
-        with patch.dict(sys.modules, modules):
-            from drive_disc_manager import dismantle
+        native_state = dict(account=1, updated=10, status=0, day='day')
+        with patch.object(dismantle, '_native_state', return_value=native_state):
             root = home/'1'
             stopped = []
             run = SimpleNamespace(is_context_running=True, stop_running=lambda:stopped.append(True))
             app = SimpleNamespace(root=root, account=1, group='one_dragon',
                                   ctx=SimpleNamespace(current_instance_idx=1, run_context=run))
             native = SimpleNamespace(dismantle_level='A及以下', dismantle_abandon=True)
-            native_state = dict(account=1, updated=10, status=0, day='day')
             full = dict(disc('326', 'SwingJazz', 'hp_', {'crit_':2.4, 'hp':112, 'pen':9, 'def':15}), level=15)
             review = disc('12', 'PolarMetal', 'hp_', {'crit_':2.4, 'atk':19, 'pen':9}, marked=True)
             trash = disc('100', 'AstralVoice', 'hp_', {'atk_':3, 'def':15, 'pen':9}, marked=True)
@@ -209,8 +206,7 @@ def single_pass_handoff():
             rows = [dict(fp=fingerprint(d), exportUid=d['id'], decision='弃置候选' if d in (trash, pending) else '待复核',
                          frozenFifteen=d is full) for d in snapshot['discs']]
             report = dict(inventory=digest(snapshot), configuration=digest(config(root)), discs=rows)
-            with patch.object(dismantle, 'following_native', return_value=(native, 'day')), \
-                    patch.object(dismantle, 'native_run', return_value=native_state):
+            with patch.object(dismantle, 'following_native', return_value=(native, 'day')):
                 token = dismantle.start_single_pass(app, report, snapshot, protected_uids={'326'}, review_uids={'12'})
                 assert token['nativePending'] and not token['nativeAllowed'] and not stopped
                 assert token['reviewStateBefore']['12']['mark'] == 'marked'

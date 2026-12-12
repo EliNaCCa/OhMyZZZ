@@ -9,8 +9,10 @@ The CN file is never written here. overlay() retains the original preview-only i
 instead returns a separately identified execution snapshot and acquisition ranks after the same proof. Its
 local IDs belong only to this account and CN generation; persisted ocr-new/N IDs never become game UIDs.
 """
+from bisect import bisect_left
 from collections import Counter
 
+from .disc_order import complete_ranks
 from .inventory_comparison import attribute_key
 from .store import digest, equipment_key, equipment_keys, inventory as check_inventory, read, save
 
@@ -105,14 +107,11 @@ def working_inventory(root, cn, cn_ranks):
     filtered before every survivor is renumbered. No field of cn or cn_ranks is mutated.
     """
     state = current(root, cn)
-    if not state or state.get('stalled') or not isinstance(cn_ranks, dict) or 'dailyOcrCount' in cn:
+    if not state or state.get('stalled') or 'dailyOcrCount' in cn:
         return None
     added = state['discs']
     base = cn['discs']
-    ids = {d['id'] for d in base}
-    if (len(ids) != len(base) or set(cn_ranks) != ids
-            or any(type(rank) is not int for rank in cn_ranks.values())
-            or set(cn_ranks.values()) != set(range(1, len(base) + 1))):
+    if not complete_ranks(base, cn_ranks):
         return None
     try:
         removed = _removed_ids(state, cn)
@@ -260,16 +259,13 @@ def plan_dismantle(root, cn, cn_ranks, previous, previous_ranks, selected_uids, 
     if state is None or not isinstance(batch, str) or not batch:
         raise ValueError('拆解核实缺少当前增量或有效批号')
     discs = previous.get('discs') if isinstance(previous, dict) else None
-    if not isinstance(discs, list) or any(not isinstance(d, dict) for d in discs):
+    if not isinstance(discs, list) or any(not isinstance(d, dict) or 'id' not in d for d in discs):
         raise ValueError('拆解前工作库存无效')
-    previous_ids = [d.get('id') for d in discs]
-    if (len(set(previous_ids)) != len(previous_ids) or set(previous_ranks) != set(previous_ids)
-            or any(type(rank) is not int for rank in previous_ranks.values())
-            or set(previous_ranks.values()) != set(range(1, len(previous_ids) + 1))):
+    if not complete_ranks(discs, previous_ranks):
         raise ValueError('拆解前工作库存或排名不完整')
     selection = tuple(selected_uids)
     scope_set = set(selection)
-    if len(scope_set) != len(selection) or not scope_set or not scope_set <= set(previous_ids):
+    if len(scope_set) != len(selection) or not scope_set or not scope_set <= previous_ranks.keys():
         raise ValueError('原生拆解全选范围不属于拆解前工作库存')
     scope = sorted(scope_set, key=previous_ranks.get)
     batches = state.get('dismantles', [])
@@ -290,39 +286,27 @@ def plan_dismantle(root, cn, cn_ranks, previous, previous_ranks, selected_uids, 
     tag = digest(state['generation'])
     by_id = _previous_discs(cn, state, previous, tag)
     proven = working_inventory(root, cn, cn_ranks)
-    if proven is None or set(by_id) != set(previous_ids) or previous_ranks != proven[1]:
+    if proven is None or by_id.keys() != previous_ranks.keys() or previous_ranks != proven[1]:
         raise ValueError('拆解前工作库存不是当前已证明的完整库存')
-    survivors = [uid for uid in sorted(previous_ids, key=previous_ranks.get) if uid not in scope_set]
+    ordered = sorted(previous_ranks, key=previous_ranks.get)
+    survivors = [uid for uid in ordered if uid not in scope_set]
     if len(survivors) != total:
         return dict(base, error=f'全选范围外候选存活 {len(survivors)} 张，现场为 {total} 张，不能据此判定离库实物')
     stored = {_working_uid(tag, d):d['id'] for d in state['discs']}
     stored_scope = [stored.get(uid, uid) for uid in scope]
-    ordered = sorted(previous_ids, key=previous_ranks.get)
     new_ranks = {uid:rank for rank, uid in enumerate(survivors, 1)}
-    blocks = []
-    index = 0
-    while index < len(ordered):
-        if ordered[index] not in scope_set:
-            index += 1
-            continue
-        start = index
-        while index + 1 < len(ordered) and ordered[index + 1] in scope_set:
-            index += 1
-        blocks.append((start, index))
-        index += 1
-    keys = {uid:attribute_key(by_id[uid], 1, {}, {}) for uid in previous_ids}
-    survivor_keys = Counter(keys[uid] for uid in survivors)
-    selected_keys = {keys[uid] for uid in scope}
-    def unambiguous(uid):
-        return survivor_keys[keys[uid]] == 1 and keys[uid] not in selected_keys
+    keys = {uid:attribute_key(d, 1, {}, {}) for uid,d in by_id.items()}
+    counts = Counter(keys.values())
+    unique = [uid for uid in survivors if counts[keys[uid]] == 1]
     anchors = {}
     sides = []
-    for start, end in blocks:
-        before_all = [uid for uid in ordered[:start] if uid not in scope_set]
-        after_all = [uid for uid in ordered[end + 1:] if uid not in scope_set]
-        before = [uid for uid in before_all if unambiguous(uid)][-2 * ANCHORS:]
-        after = [uid for uid in after_all if unambiguous(uid)][:2 * ANCHORS]
-        if (before_all and not before) or (after_all and not after):
+    # The i-th deletion has rank - 1 - i survivors before it. Equal gaps form one block.
+    gaps = dict.fromkeys(previous_ranks[uid] - 1 - i for i,uid in enumerate(scope))
+    for gap in gaps:
+        cut = bisect_left(unique, gap + 1, key=new_ranks.get)
+        before = unique[max(0, cut - 2 * ANCHORS):cut]
+        after = unique[cut:cut + 2 * ANCHORS]
+        if (gap and not before) or (gap < total and not after):
             return dict(base, error='删除位置一侧缺少能与离库盘区分的存活实物锚点')
         sides.extend([side for side in (before, after) if side])
         for uid in [*before, *after]:

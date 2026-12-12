@@ -1,10 +1,14 @@
 """Preview the scope of the account's independently enabled native dismantler."""
 from pathlib import Path
-from one_dragon.utils import os_utils
 from .store import config, digest, read, save
 from .salvage_audit import (ProtectedDismantle, native_block_reason, native_run, needs_review,
                             prepare_batch, prepare_single_pass_batch, uid_control_state, uid_item)
 from .task_order import following_native, skip_following_native
+
+
+def _native_state(app):
+    from one_dragon.utils import os_utils
+    return native_run(Path(os_utils.get_work_dir()), app.account)
 
 
 def handoff(app, report, observed=None, *, batch=None, snapshot=None, confirmed_locks=None):
@@ -26,7 +30,7 @@ def handoff(app, report, observed=None, *, batch=None, snapshot=None, confirmed_
     receipt = prepare_batch(snapshot, report, observed or {}, native.dismantle_level,
                             include_marked=native.dismantle_abandon, before_marking=observed is None,
                             confirmed_locks=confirmed_locks)
-    native_state = native_run(Path(os_utils.get_work_dir()), app.account)
+    native_state = _native_state(app)
     if batch is not None:
         initial = read(app.root/'dismantle-preview.json')
         if (initial['batch'] != batch or initial['nativeAtPreview'] != native_state or initial.get('nativeDay') != day
@@ -46,7 +50,7 @@ def note_existing_marks(app, snapshot, scan_started):
     if not next_task or needs_review(read(app.root/'dismantle-result.json', {})):
         return
     native, day = next_task
-    state = native_run(Path(os_utils.get_work_dir()), app.account)
+    state = _native_state(app)
     if state and state['updated'] > scan_started:
         return
     if app.ctx.current_instance_idx != app.account or not app.ctx.run_context.is_context_running:
@@ -91,7 +95,7 @@ def _start_single_pass(app, report, snapshot, *, protected_uids, review_uids):
         snapshot, dict(report, inventory=digest(snapshot)), {}, native.dismantle_level,
         protected_uids=protected_uids, review_uids=review_uids,
         include_marked=native.dismantle_abandon, before_marking=True, enforce_native=False)
-    receipt.update(account=app.account, nativeAtPreview=native_run(Path(os_utils.get_work_dir()), app.account),
+    receipt.update(account=app.account, nativeAtPreview=_native_state(app),
                    nativeDay=day, nativePending=True, singlePass=True)
     receipt['operationInventory'] = report['inventory']
     save(app.root/'dismantle-preview.json', receipt)
@@ -159,7 +163,7 @@ def _closing_receipt(app, handoff, final_discs, unfinished_uids, protected_uids,
     if upcoming is None:
         raise ValueError('执行期间原生拆解任务或运行状态变化，已阻止原生拆解')
     native, day = upcoming
-    native_state = native_run(Path(os_utils.get_work_dir()), app.account)
+    native_state = _native_state(app)
     initial = read(app.root/'dismantle-preview.json', {})
     if (initial.get('batch') != handoff.get('batch') or initial.get('inventory') != handoff.get('inventory')
             or initial.get('nativeAtPreview') != native_state or initial.get('nativeDay') != day

@@ -282,7 +282,6 @@ def fake_settle_scroll(view, guard):
     shot = scanner.screenshot()
     return shot, shot['thumb'], view.detect(shot)
 modules = {
-    'one_dragon.base.geometry.point':module('one_dragon.base.geometry.point', Point=FakePoint),
     'drive_disc_manager.disc_probe':module('drive_disc_manager.disc_probe', read_selected=fake_read),
     'drive_disc_manager.scan_copies':module('drive_disc_manager.scan_copies', scroll_thumb=lambda shot:shot['thumb'],
                                             settle_scroll=fake_settle_scroll),
