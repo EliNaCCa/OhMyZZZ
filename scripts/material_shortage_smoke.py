@@ -300,7 +300,7 @@ with TemporaryDirectory() as tmp:
 print('PASS post-salvage export uses new ranks and resumes only old deferred UIDs; vanished/new discs are not re-read')
 
 
-def group_run(account, *, grade='B'):
+def group_run(account, *, grade='B', native_first=False):
     """Dispatch OhMyZZZ, the native dismantle and a later task through the host's own GroupApplication.run_app."""
     from one_dragon.base.operation.application.application_group_config import ApplicationGroupConfigItem
     from one_dragon.base.operation.application.group_application import GroupApplication
@@ -308,7 +308,8 @@ def group_run(account, *, grade='B'):
     from drive_disc_manager.manager_app import ManagerApp
     from drive_disc_manager.task_order import NATIVE_ID
 
-    saved = NS(group_id='one_dragon', app_list=[ApplicationGroupConfigItem(a, True) for a in (APP_ID, NATIVE_ID, 'later')])
+    order = (NATIVE_ID, APP_ID, 'later') if native_first else (APP_ID, NATIVE_ID, 'later')
+    saved = NS(group_id='one_dragon', app_list=[ApplicationGroupConfigItem(a, True) for a in order])
     native_record = NS(STATUS_SUCCESS=1, run_status_under_now=0, is_done=False, check_and_update_status=lambda:None,
                        get_current_dt=lambda:'20261211')
     ran, stops, statuses = [], [], []
@@ -338,6 +339,7 @@ def group_run(account, *, grade='B'):
     while host.run_app().status != GroupApplication.STATUS_ALL_DONE:
         pass
     assert all(item.enabled for item in saved.app_list), 'the saved group configuration is never changed'
+    assert tuple(item.app_id for item in saved.app_list) == order
     return ran, stops, statuses, host._fail_app_idx_list
 
 
@@ -351,6 +353,16 @@ with TemporaryDirectory() as tmp:
     assert read(account.root/delta.FILE)['stage'] == 'active'
     progress = read(account.root/delta.INSPECT_PROGRESS)
     assert progress['stage'] == 'materials-deferred' and progress['native'] == 'handoff'
+    # A preceding task that leaves the same inventory must not change the manager's decisions.
+    with TemporaryDirectory() as other:
+        first = Account(Path(other)/'1')
+        ran, stops, statuses, failed = group_run(first, native_first=True)
+        assert ran == ['drive_disc_dismantle', 'drive_disc_manager', 'later'] and not stops and not failed
+        assert statuses == [0] and first.events == account.events and first.physical == account.physical
+        earlier = read(first.root/delta.INSPECT_PROGRESS)
+        assert earlier['native'] == 'absent' and earlier['deferredUids'] == progress['deferredUids']
+        assert not (first.root/'dismantle-preview.json').exists()
+    print('PASS identical inventory yields the same actions and deferrals in either order, without a retroactive handoff')
     # An earlier verified tier can leave a UID held for review before this invocation.
     root = account.root
     checkpoint = read(root/delta.FILE)
