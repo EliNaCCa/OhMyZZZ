@@ -2,7 +2,7 @@
 
 **绝区零一条龙的驱动盘管理插件。** 读取仓库，查看每张盘的留弃理由，再按需要计算配装或开启整理。
 
-**[下载插件](https://github.com/EliNaCCa/OhMyZZZ/releases/tag/manager-v0.4.3)** · **[快速开始](#玩家快速开始)** · **[使用指南](docs/configuration.md)** · **[更新日志](drive_disc_manager/CHANGELOG.md)**
+**[下载插件](https://github.com/EliNaCCa/OhMyZZZ/releases/tag/manager-v0.4.4)** · **[快速开始](#玩家快速开始)** · **[使用指南](docs/configuration.md)** · **[更新日志](drive_disc_manager/CHANGELOG.md)**
 
 ![OhMyZZZ 仓库界面示例，逐盘显示词条、留弃建议和理由](docs/images/warehouse.png)
 
@@ -10,7 +10,7 @@
 
 ## 玩家快速开始
 
-1. **安装。** 在一条龙插件管理中安装仓库扫描器，再导入 `OhMyZZZ-版本号.zip`。[仓库扫描器](https://github.com/idk500/zzzod-plugin-inventory-scan) · [插件发布](https://github.com/EliNaCCa/OhMyZZZ/releases/tag/manager-v0.4.3)
+1. **安装。** 在一条龙插件管理中安装仓库扫描器，再导入 `OhMyZZZ-版本号.zip`。[仓库扫描器](https://github.com/idk500/zzzod-plugin-inventory-scan) · [插件发布](https://github.com/EliNaCCa/OhMyZZZ/releases/tag/manager-v0.4.4)
 2. **读库存。** 打开 OhMyZZZ 的「设置 → 运行设置」，选择下表中对应的方式。
 3. **看建议。** 在「规则」更新订阅并核对角色、备用数量，再回「仓库」查看保留、弃置候选和待复核的盘。新账号默认只预览。
 
