@@ -1,4 +1,4 @@
-"""Arm the managed CN reader before OneDragon logs in, when this week's calibration is due.
+"""Arm the managed CN reader before a scheduled or requested OneDragon login.
 
 OneDragon calls the factory's before_enter_game in its run thread once per login, and waits for it: before it
 starts the game process when it opens and logs in, and before it logs out when it switches to this account. The
@@ -51,10 +51,11 @@ def arm(ctx):
     cfg = config(root)
     if cfg['inventorySource'] != 'cn_export' or not cfg['run_scanner']:
         return
-    from .frequency import calibrated_logins, network_week
+    from .frequency import calibrated_logins, calibration_request, network_week
 
     week = network_week(time.time(), ctx.game_account_config.game_refresh_hour_offset)
-    if len(calibrated_logins(root, week)) >= cfg['networkWeeklyLimit']:
+    limit = cfg['networkWeeklyLimit']
+    if not limit or (not calibration_request(root) and len(calibrated_logins(root, week)) >= limit):
         return
     from . import cn_reader
     from .maintenance import Deferred

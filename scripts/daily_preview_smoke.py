@@ -222,6 +222,17 @@ def ui_smoke(home, combined):
             assert ranked.call_args.args[:2] == (manager, canonical)
             (root/CHECKPOINT).unlink()
             assert ManagerApp.manage_inventory(manager) == '增量整理完成'
+        from drive_disc_manager.cn_export import InventoryConflict
+        from drive_disc_manager.frequency import calibration_request
+
+        with (patch('drive_disc_manager.reader_region.align_source'),
+              patch('drive_disc_manager.cn_reader.current_status', return_value=(None, '')),
+              patch('drive_disc_manager.incremental_marks.daily_ranked', side_effect=ValueError('选中框没读清')) as ranked):
+            assert ManagerApp.manage_inventory(manager) == 'FAIL 选中框没读清'
+            assert calibration_request(root) == 0
+            ranked.side_effect = InventoryConflict('重新定位后旧盘未对上')
+            assert '已安排下次登录校准国服库存' in ManagerApp.manage_inventory(manager)
+            assert calibration_request(root) > 0
         daily_report = preview(root, refresh=False, daily=True)
         assert daily_report['dailyOcrCount'] == 1 and len(daily_report['discs']) == 7
         widget = ManagerInterface(ctx)

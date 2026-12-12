@@ -99,4 +99,24 @@ with TemporaryDirectory() as tmp, \
     cn_reader.retire(two)
     assert len(stopped) == count and 70099 in alive
     settle(lambda: second['pid'] not in cn_reader._followed)
+
+    # A confirmed inventory conflict requests a fresh login even after this week's quota is filled.
+    from drive_disc_manager.frequency import calibration_request, record_calibration, request_calibration
+    with patch.object(frequency, 'calibrated_logins', return_value=['weekly']):
+        arm(ctx_for(1))
+        assert started == ['1','2']
+        request_calibration(one)
+        requested = calibration_request(one)
+        assert requested and calibration_request(two) == 0
+        record_calibration(one, dict(login='old', started=requested-5), 4)
+        assert calibration_request(one) == requested
+        arm(ctx_for(1))
+        assert started == ['1','2','1']
+        third = cn_reader.saved(one)
+        record_calibration(one, dict(login='fresh', started=third['started']), 4)
+        assert calibration_request(one) == 0
+        arm(ctx_for(1))
+        assert started == ['1','2','1']
+        save(state, {})
+        settle(lambda: third['pid'] not in cn_reader._followed)
 print('PASS prelogin arms one reader per login, keeps it on a repeated call, retires the one of an earlier login')

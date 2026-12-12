@@ -273,6 +273,48 @@ def smoke():
         print('PASS unverified inventory and other sources keep the existing preview')
 
 
+def alignment_retry_smoke():
+    from drive_disc_manager.cn_export import InventoryConflict
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)/'1'
+        shelf = calibrate(root, ROWS, 'week1')
+        cn = read(root/'cn-inventory.json')
+        cfg = dict(inventorySource='cn_export', aliases=NAMES)
+        app = NS(root=root, account=1, group='one_dragon',
+                 ctx=NS(current_instance_idx=1, controller=NS(game_win=NS(is_win_active=True)),
+                        run_context=NS(is_context_running=True)))
+        good = [reading(DROPS[0]), *shelf[:3]]
+        bad = [good[0], good[3], *good[2:]]
+        with (patch('drive_disc_manager.recent_discs.leave_disc_detail'),
+              patch('drive_disc_manager.recent_discs.describe', return_value=[]),
+              patch('drive_disc_manager.scanner_ocr.adapter.scanner_status', return_value=(True, '')),
+              patch('drive_disc_manager.scanner_data.open_scanner', return_value=object()),
+              patch('drive_disc_manager.warehouse.enter_warehouse', return_value=6) as enter,
+              patch('drive_disc_manager.recent_discs.read_front_row', side_effect=[bad, good]) as scan):
+            snapshot, ranks = collect_daily_working(app, (cfg, {}), root/'wiki.json', cn_ranks(root))
+            assert enter.call_count == scan.call_count == 2
+            assert len(snapshot['discs']) == len(ranks) == 6
+            prior = read(root/daily_stock.FILE)
+            bad = [good[2], *good[1:3]]
+            scan.side_effect = [bad, bad]
+            enter.reset_mock()
+            scan.reset_mock()
+            try:
+                collect_daily_working(app, (cfg, {}), root/'wiki.json', cn_ranks(root))
+            except InventoryConflict:
+                pass
+            else:
+                raise AssertionError('反复读到位置变化时仍接受了旧库存')
+            assert enter.call_count == scan.call_count == 2
+            assert read(root/daily_stock.FILE)['discs'] == prior['discs']
+            assert read(root/'cn-inventory.json') == cn
+    print('PASS a fresh position read recovers a transient anchor miss, while a repeated miss preserves stock')
+
+
+alignment_retry_smoke()
+
+
 def working_smoke():
     """Receipt-refreshed anchors and native dismantles, replayed without a scanner or game."""
     with TemporaryDirectory() as directory:

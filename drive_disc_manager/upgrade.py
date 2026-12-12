@@ -264,9 +264,12 @@ def finalize(root, receipt, after, *, copy_verified=False, lineup=None, lineup_s
             save(root/'dismantle-preview.json', batch)
     history = read(root/'markers.json', {})
     from .marks import marker_record, owns_spare, refile
-    held, entry = marker_record(history, saved_keys(receipt['row']), receipt.get('uid'))
-    if (owns_spare(entry, before['observedValues'], uid=receipt.get('uid')) and new_fp not in history
-            and not duplicate):
+    uid = receipt.get('uid')
+    held, entry = marker_record(history, saved_keys(receipt['row']), uid)
+    # A lookalike's marker under the new fingerprint stays; one naming another UID moves this lock to the twin key.
+    occupant = history.get(new_fp)
+    if (owns_spare(entry, before['observedValues'], uid=uid) and not duplicate and
+            (occupant is None or new_fp in held or uid and occupant.get('uid') not in (None, uid))):
         refile(history, held, new_fp, dict(entry, spareLock=dict(entry['spareLock'], values=after['observedValues'])))
         save(root/'markers.json', history)
     row = receipt['row']

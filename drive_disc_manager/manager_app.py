@@ -125,17 +125,20 @@ class ManagerApp(ZApplication):
                 saved_login = inventory.get('verifiedLogin')
                 if candidate is not None or saved_login:
                     from time import time
-                    from .frequency import calibrated_logins, network_week
+                    from .frequency import calibrated_logins, calibration_request, network_week
 
                     offset = self.ctx.game_account_config.game_refresh_hour_offset
                     week = network_week(time(), offset)
                     logins = calibrated_logins(self.root, week)
-                    due = len(logins) < cfg['networkWeeklyLimit']
+                    requested = calibration_request(self.root)
+                    periodic = len(logins) < cfg['networkWeeklyLimit']
+                    due = periodic or bool(cfg['networkWeeklyLimit'] and requested)
                     already_counted = (saved_login and str(candidate) == inventory.get('exportFile')
                                        and saved_login['login'] in logins)
                     run = saved(self.root) if due and candidate is not None else {}
                     this_week = run and network_week(run['started'], offset) == week
-                    if this_week and run.get('automatic') and not already_counted and not reason:
+                    due_for_run = this_week and (periodic or run['started'] >= requested)
+                    if due_for_run and run.get('automatic') and not already_counted and not reason:
                         from time import monotonic, sleep
 
                         deadline = monotonic() + 60
@@ -149,16 +152,21 @@ class ManagerApp(ZApplication):
                         if not reason and not candidate.is_file():
                             reason = '等待本轮登录库存超时'
                     weekly = bool(due and candidate and not reason and candidate.is_file()
-                                  and this_week and not already_counted)
+                                  and due_for_run and not already_counted)
                     ocr_only = not (cfg['applyMarkers'] or cfg['autoUpgrade'])
                     if not weekly and not ocr_only and saved_login:
                         from .incremental_marks import daily_ranked
                         from .task_order import following_native, skip_following_native
                         try:
                             return daily_ranked(self, inventory, pinned, wiki_path())
-                        except Exception:
+                        except Exception as exc:
                             if following_native(self.ctx, self.account, self.group) and not skip_following_native(self.group):
                                 self.ctx.run_context.stop_running()
+                            from .cn_export import InventoryConflict
+                            if isinstance(exc, InventoryConflict) and cfg['networkWeeklyLimit']:
+                                from .frequency import request_calibration
+                                request_calibration(self.root)
+                                raise ValueError(f'{exc} · 已安排下次登录校准国服库存') from exc
                             raise
                     if not weekly and ocr_only:
                         count, report = daily_read_preview(self, pinned)

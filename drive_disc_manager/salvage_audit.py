@@ -274,7 +274,9 @@ def observe_native(root, account, native, scan_started):
         return  # A confirmed upgrade moves the old fingerprint before this batch is audited.
     candidates = before.pop('markCandidates', {})
     if candidates:
-        for fp, entry in read(root/'markers.json', {}).items():
+        from .marks import marker_fp
+        for key, entry in read(root/'markers.json', {}).items():
+            fp = marker_fp(key)
             if fp not in candidates or entry.get('batch') != before['batch'] or entry.get('inventory') != before['inventory']:
                 continue
             if entry.get('uid') and entry['uid'] != candidates[fp].get('uid'):
@@ -346,9 +348,10 @@ def stock_changes(root, previous, remaining, counts, by_fp, base):
 def retire_departed_marks(root, receipt, surviving_shapes=()):
     path = root / 'markers.json'
     history = read(path, {})
+    from .marks import filed_key
     retired = False
     for disc in receipt['entries']:
-        entry = history.get(disc['fp'], {})
+        entry = history.get(filed_key(history, disc['fp'], disc.get('uid')), {})
         if disc.get('uid'):
             if entry.get('uid') and entry['uid'] != disc['uid']:
                 continue

@@ -20,13 +20,31 @@ def calibrated_logins(root, week):
     return state.get('logins', []) if state.get('week') == week else []
 
 
-def record_calibration(root, login, offset):
-    from .store import save
+def calibration_request(root):
+    from .store import read
+    return read(root/'cn-calibration.json', {}).get('requestedAt', 0)
 
+
+def request_calibration(root):
+    from time import time
+    from .store import read, save
+    path = root/'cn-calibration.json'
+    state = read(path, {})
+    if not state.get('requestedAt'):
+        save(path, dict(state, requestedAt=time()))
+
+
+def record_calibration(root, login, offset):
+    from .store import read, save
+
+    path = root/'cn-calibration.json'
+    requested = read(path, {}).get('requestedAt', 0)
     week = network_week(login['started'], offset)
     logins = calibrated_logins(root, week)
-    if login['login'] not in logins:
-        save(root/'cn-calibration.json', dict(week=week, logins=[*logins, login['login']]))
+    state = dict(week=week, logins=logins if login['login'] in logins else [*logins, login['login']])
+    if requested > login['started']:
+        state['requestedAt'] = requested
+    save(path, state)
 
 
 class ManagerRunRecord(AppRunRecord):

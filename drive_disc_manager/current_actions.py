@@ -193,8 +193,6 @@ class CurrentActions:
                 (disc['ownerState'], bool(disc.get('location'))) not in (('bag', False), ('worn', True))):
             raise ValueError('这张盘的锁定、弃置或穿戴状态未读清')
         fp = fingerprint(disc)
-        if self.marker.history.get(fp, {}).get('uid') not in (None, uid):
-            raise ValueError('同盘面标记回执属于另一张实物，已保留旧回执，请复核')
         row.update(fp=fp, exportUid=uid, observedValues=disc['observedValues'], location=disc.get('location', ''),
                    ownerState=disc['ownerState'], marked=mark == 'marked', scannedLock=lock)
         if row.get('checkForDiscard') and not row['review']:

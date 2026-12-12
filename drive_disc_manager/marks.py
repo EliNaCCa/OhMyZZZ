@@ -3,10 +3,45 @@
 markers.json files each disc's marker under the disc's fingerprint. An older reader spelled the suit another way
 (the Chinese title, the English name without punctuation), so a disc's marker can sit under any of its keys
 (store.pin_keys), and a marker that names the disc's export UID is that disc's under any key.
+
+Two physical discs can share a panel. When the fingerprint already holds another export UID's marker (a lookalike
+still in the warehouse, or one that has left it), the disc's own marker goes under `<fingerprint>@<its UID>`
+(twin_key), so neither receipt overwrites the other.
 """
 
 # States that keep a disc or hold a game operation for reconciliation; a disagreement never drops them.
 PROTECTIONS = ('manual-keep', 'manual-unlock', 'pending', 'released')
+
+
+def twin_key(fp, uid):
+    """The key of export UID `uid`'s marker while another UID's marker holds the fingerprint `fp`."""
+    return f'{fp}@{uid}'
+
+
+def marker_fp(key):
+    """The fingerprint a markers.json key files its marker under."""
+    return key.partition('@')[0]
+
+
+def filed_key(history, fp, uid):
+    """The key export UID `uid`'s marker at fingerprint `fp` is filed under, or goes under when written."""
+    if uid and (twin_key(fp, uid) in history or history.get(fp, {}).get('uid') not in (None, uid)):
+        return twin_key(fp, uid)
+    return fp
+
+
+def remap_uids(history, mapping):
+    """Rename local export UIDs to the game's own, keeping each twin key named after its marker's UID."""
+    renamed = {}
+    for key, entry in history.items():
+        if entry.get('uid') in mapping:
+            if key != marker_fp(key):
+                key = twin_key(marker_fp(key), mapping[entry['uid']])
+            entry = dict(entry, uid=mapping[entry['uid']], ocrOrigin=entry['uid'])
+        if key in renamed:
+            raise ValueError('本地编号换成实物编号后，同盘面标记回执重名，请复核')
+        renamed[key] = entry
+    return renamed
 
 
 def uid_index(history):
@@ -46,10 +81,15 @@ def marker_for(history, keys, uid, index=None):
 
 
 def refile(history, held, fp, entry):
-    """Write one disc's marker under its fingerprint, retiring the records it replaces."""
+    """Write one disc's marker under its fingerprint, retiring the records it replaces.
+
+    Another export UID's marker under the fingerprint stays; this one then goes under its twin key. Returns the key.
+    """
     for key in held:
         history.pop(key, None)
-    history[fp] = entry
+    key = filed_key(history, fp, entry.get('uid'))
+    history[key] = entry
+    return key
 
 
 def owns_spare(entry, values, *, uid=None):
@@ -100,6 +140,14 @@ def reconcile_scan(root, inventory, names=None, *, verified_uids=None):
     index = uid_index(history)
     present = {key for keys in keyed.values() for key in keys}
     owned = {key for fp, keys in keyed.items() if counts[fp] == 1 for key in keys}
+    # A twin key names its disc's export UID: it is present with that UID and owned where that disc is unique.
+    for disc in inventory['discs']:
+        uid = disc.get('exportUid')
+        if uid:
+            fp = fingerprint(disc)
+            present.add(twin_key(fp, uid))
+            if counts[fp] == 1:
+                owned.add(twin_key(fp, uid))
     base = roll_base(inventory)
     now = time.time()
     # A later lookalike cannot inherit an absent or ambiguous disc's automatic lock.
@@ -165,14 +213,13 @@ def reconcile_scan(root, inventory, names=None, *, verified_uids=None):
         action = mark_action(live, previous, False)
         if action in ('already-discarded','manual-keep') and action != previous:
             entry = dict(state=action, time=now, **identity)
-            refile(history, held, fp, entry)
-            held = [fp]
+            held = [refile(history, held, fp, entry)]
         if action == 'manual-keep' and clear_controls and not entry.get('values'):
             values = checked_values(disc, base)
             if values:
                 refile(history, held, fp, dict(entry, values=values))
     save(root/'markers.json', history)
-    return {fp for fp,entry in history.items() if entry['state']=='manual-keep'}
+    return {marker_fp(key) for key, entry in history.items() if entry['state']=='manual-keep'}
 
 
 def clear_manual_exception(root, row, inventory_digest, names):

@@ -255,16 +255,17 @@ def _settle_daily_tokens(root, scanner, cn, base, old_ranks, ranks, physical, na
                 else:
                     raise ValueError('上次扣料结果尚未确认')
             if marker:
+                from .marks import filed_key
                 from .store import fingerprint
-                fp = fingerprint(disc)
                 history = read(root/'markers.json', {})
-                if history.get(fp) != marker or marker.get('uid') != uid or marker.get('values') != disc['observedValues']:
+                key = filed_key(history, fingerprint(disc), uid)
+                if history.get(key) != marker or marker.get('uid') != uid or marker.get('values') != disc['observedValues']:
                     raise ValueError('上次标记与实物不符')
                 base['review'] = sorted(set(base['review']) | {uid})
                 save(root/CHECKPOINT, base)
-                history[fp] = dict(state='already-discarded' if disc['trash'] else 'manual-keep', uid=uid,
-                                   action='observed', time=time_ns()/1e9, result=dict(lock=disc['lockState'], mark=disc['markState']),
-                                   values=disc['observedValues'], previous=marker)
+                history[key] = dict(state='already-discarded' if disc['trash'] else 'manual-keep', uid=uid,
+                                    action='observed', time=time_ns()/1e9, result=dict(lock=disc['lockState'], mark=disc['markState']),
+                                    values=disc['observedValues'], previous=marker)
                 save(root/'markers.json', history)
     return True
 

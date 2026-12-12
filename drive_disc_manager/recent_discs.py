@@ -295,8 +295,8 @@ def verify_new_discs(scanner, guard, previous, current, names):
     return [disc['id'] for disc in reversed(wanted)]
 
 
-def _daily_read(app, pinned, wiki, previous=None):
-    from .daily_stock import plan, record as keep_new
+def _daily_read(app, pinned, wiki, previous=None, *, strict=False):
+    from .daily_stock import alignment_issue, plan, record as keep_new
     from .scanner_data import open_scanner
     from .scanner_ocr.adapter import scanner_status
     from .store import equipment_names, read, save
@@ -316,6 +316,8 @@ def _daily_read(app, pinned, wiki, previous=None):
     scanner = open_scanner(ctx, app.account, app.group)
     started = time()
     leave_disc_detail(scanner, guard)
+    dictionary = read(wiki, {})
+    names = equipment_names(dictionary) | pinned[0].get('aliases', {})
     total = enter_warehouse(scanner, guard)
     cfg = pinned[0]
     stock = plan(app.root, cfg, total, previous=previous)
@@ -325,14 +327,35 @@ def _daily_read(app, pinned, wiki, previous=None):
         observed = read_front_row(scanner, total, guard, stock['count'], exact=True, confirm=False, require_controls=True)
         discs = observed[:max(stock['gain'], min(3, total))]
     else:
-        recent = read(app.root/'recent-discs.json', {})
-        if recent.get('status') != 'verified' or str(recent.get('account')) != str(app.account):
-            recent = {'warehouseCount':read(app.root/'scan-observations.json', {}).get('total')}
-        discs = read_front_row(scanner, total, guard, 3, previous=recent)
+        if strict and stock:
+            discs = []
+        else:
+            recent = read(app.root/'recent-discs.json', {})
+            if recent.get('status') != 'verified' or str(recent.get('account')) != str(app.account):
+                recent = {'warehouseCount':read(app.root/'scan-observations.json', {}).get('total')}
+            discs = read_front_row(scanner, total, guard, 3, previous=recent)
     guard()
-    dictionary = read(wiki, {})
+    if strict and stock and (stock['gain'] < 0 or not stock.get('error')):
+        issue = alignment_issue(stock, observed or [], names)
+        if issue:
+            # Start at the newest end again. A single bad OCR frame is not an inventory conflict.
+            retry_total = enter_warehouse(scanner, guard)
+            if retry_total != total:
+                raise ValueError('增量复读期间仓库数量变化，请重新整理')
+            if not stock.get('error'):
+                observed = read_front_row(scanner, total, guard, stock['count'], exact=True,
+                                          confirm=False, require_controls=True)
+                discs = observed[:max(stock['gain'], min(3, total))]
+            guard()
+            confirmed_issue = alignment_issue(stock, observed or [], names)
+            if confirmed_issue == issue:
+                from .cn_export import InventoryConflict
+                keep_new(app.root, stock, observed or [], names, time())
+                raise InventoryConflict(f'增量重新定位复读仍无法核实 · {issue}')
+            if confirmed_issue:
+                raise ValueError(f'两次增量复读结果不同 · {confirmed_issue}')
     if stock:
-        keep_new(app.root, stock, observed or [], equipment_names(dictionary) | cfg.get('aliases', {}), time())
+        keep_new(app.root, stock, observed or [], names, time())
     recent = dict(account=app.account, started=started, finished=time(), status='verified',
                   warehouseCount=total, discs=discs, rules=pinned[1].get('version'))
     recent['rows'] = describe(app.root, recent, dictionary, pinned=pinned)
@@ -355,7 +378,7 @@ def collect_daily_working(app, pinned, wiki, cn_ranks, previous=None):
     from .daily_stock import current, working_inventory
     from .store import read
 
-    _, stock = _daily_read(app, pinned, wiki, previous=previous)
+    _, stock = _daily_read(app, pinned, wiki, previous=previous, strict=True)
     result = working_inventory(app.root, stock['cn'], cn_ranks) if stock else None
     if result is None:
         cn = stock['cn'] if stock else read(app.root/'cn-inventory.json', {})

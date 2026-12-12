@@ -11,6 +11,7 @@ import game_data_fixture
 from drive_disc_manager.cn_export import normalize_disc
 from drive_disc_manager.current_actions import CurrentActions, MaterialShortage, TrialPaused, work_needed
 from drive_disc_manager.live import Marker
+from drive_disc_manager.marks import filed_key, owns_spare
 from drive_disc_manager.owned_stock import STOCK_REVISION
 from drive_disc_manager.store import config, digest, fingerprint, read, save
 from drive_disc_manager.trial_history import RECEIPT, latest_trials
@@ -68,7 +69,8 @@ class Warehouse:
             raise ValueError('窗口失焦')
 
     def toggle(self, point):
-        mode = read(self.root/'markers.json')[fingerprint(self.screen)]['intended']
+        history = read(self.root/'markers.json')
+        mode = history[filed_key(history, fingerprint(self.screen), '1')]['intended']
         self.clicks.append(mode)
         if mode in ('lock', 'release'):
             self.screen.update(lock=mode == 'lock', lockState='locked' if mode == 'lock' else 'unlocked')
@@ -264,6 +266,46 @@ with TemporaryDirectory() as tmp, patch('drive_disc_manager.live.time.sleep'):
         result = actions.apply('1', dict(w.screen))
         assert result['trash'] and not result['lock'] and w.clicks == ['release', 'mark']
         assert not work_needed(actions.rows['1'], w.cfg) and not w.spends
+    # Same panel, another physical disc: UID 99 left the warehouse with its fingerprint-keyed discard receipt.
+    # UID 1 gets its own receipts under the twin key, through an interrupted mark and its recovery; 99's stays.
+    departed = dict(state='marked', intended=None, inventory='old', time=1.0, uid='99')
+    w = Warehouse(root/'twin-mark', levels, interrupt='mark')
+    fp = fingerprint(w.screen)
+    save(w.root/'markers.json', {fp: departed})
+    def twin_discard():
+        actions = w.action()
+        actions.rows['1'].update(decision='待复核', qualityDecision='弃置', reasons=[], checkForDiscard=True, upgrade=None)
+        return actions
+    expect(ValueError, 'toggle interrupted', lambda: twin_discard().apply('1', dict(w.screen)))
+    history = read(w.root/'markers.json')
+    assert history[fp] == departed and history[f'{fp}@1']['state'] == 'pending' and history[f'{fp}@1']['uid'] == '1'
+    result = twin_discard().apply('1', dict(w.screen))
+    history = read(w.root/'markers.json')
+    assert result['trash'] and w.clicks == ['mark'] and history.keys() == {fp, f'{fp}@1'}
+    assert history[fp] == departed and history[f'{fp}@1']['state'] == 'marked' and history[f'{fp}@1']['uid'] == '1'
+    # A tier that grows into a departed twin's fingerprint carries its spare lock to the twin key, then on.
+    w = Warehouse(root/'twin-upgrade', levels, chain=True)
+    grown = fingerprint(levels[1])
+    save(w.root/'markers.json', {grown: departed})
+    owned, recorded = [], w.tier
+    def watched(uid, disc, row):
+        history = read(w.root/'markers.json')
+        owned.append(owns_spare(history.get(filed_key(history, fingerprint(disc), '1'), {}), disc['observedValues'], uid='1'))
+        recorded(uid, disc, row)
+    w.tier = watched
+    result = w.action().apply('1', dict(w.screen))
+    history = read(w.root/'markers.json')
+    assert owned == [True, True] and w.spends == [(0,4),(4,6)] and w.clicks == ['lock','release','mark']
+    assert history.keys() == {grown, fingerprint(levels[2])} and history[grown] == departed
+    assert history[fingerprint(levels[2])]['state'] == 'marked' and result['trash']
+    # An older receipt without a UID still protects the disc filed under its fingerprint, and stays as written.
+    legacy = dict(state='manual-keep', time=1.0)
+    w = Warehouse(root/'legacy', levels)
+    save(w.root/'markers.json', {fingerprint(w.screen): legacy})
+    actions = w.action()
+    actions.apply('1', dict(w.screen))
+    assert not w.clicks and not w.spends and actions.rows['1']['manualKeep']
+    assert read(w.root/'markers.json') == {fingerprint(w.screen): legacy}
     # Within one settle, the readback verified after the last click stands in for the next pre-click or final read.
     # Every click still gets its own readback, and nothing carries past the settle.
     w = Warehouse(root/'reads', levels)
@@ -314,4 +356,5 @@ with TemporaryDirectory() as tmp, patch('drive_disc_manager.live.time.sleep'):
         with patch('drive_disc_manager.upgrade_ui.materials', side_effect=[empty, [(0,3,1,1),(0,0,2,1),(0,0,3,1)]]):
             assert ui._empty_stage([]) is None and ui._empty_stage([]) == (1,1)
 print('PASS two tiers 0→4→6, discard or finished lock, pending and verified receipt recovery, wrong selection, focus loss, protected rows')
+print('PASS a same-panel disc with another UID keeps its own mark, pending recovery and moved spare lock; a departed twin and a UID-less receipt stay')
 print('PASS confirmed shortage keeps the verified tier and defers without a spend; refill resumes with one spend; OCR and step limit stay distinct')

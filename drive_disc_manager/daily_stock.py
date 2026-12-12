@@ -187,11 +187,14 @@ def plan(root, cfg, total, previous=None):
     return dict(result, anchors=anchors, count=gain + anchors, anchorDiscs=known)
 
 
-def record(root, plan, observed, names, at):
-    """Keep the proven new places of one read, newest first. Returns how many were added."""
-    gain, count, state, inventory = plan['gain'], plan['count'], plan['state'], plan['inventory']
-    added, m = state['discs'], plan['anchors']
-    known = plan.get('anchorDiscs') or [*added[:m], *inventory[:-m - 1:-1]][:m]
+def alignment_issue(plan, observed, names):
+    """Check acquisition-position evidence separately from the quality of the new OCR readings."""
+    if plan.get('error'):
+        return plan['error']
+    if len(observed) != plan['count']:
+        return f"只读到 {len(observed)} 张，应读 {plan['count']} 张"
+    gain, m = plan['gain'], plan['anchors']
+    known = plan.get('anchorDiscs') or [*plan['state']['discs'][:m], *plan['inventory'][:-m - 1:-1]][:m]
     reverse = equipment_keys(names)
 
     def key(disc):
@@ -204,26 +207,28 @@ def record(root, plan, observed, names, at):
     def placed(line, offset):
         return all(same(line[offset + k], anchor) for k, anchor in enumerate(anchors))
 
-    reason = plan.get('error')
-    if reason is None:
-        if len(observed) != count:
-            reason = f'只读到 {len(observed)} 张，应读 {count} 张'
-        else:
-            line = [key(d) for d in observed]
-            anchors = [key(d) for d in known]
-            if not placed(line, gain):
-                reason = '新增盘后面的旧盘没有对上' if gain else '等量替换或旧盘位置变化，三个锚点没有对上'
-            elif any(placed(line, offset) for offset in range(gain)):
-                reason = '新增盘里有与旧盘相同的一段，无法确认新增范围'
-            elif any(all(same(anchors[k + shift], anchors[k]) for k in range(len(anchors) - shift))
-                     for shift in range(1, len(anchors))):
-                reason = '最新的旧盘彼此相同，无法确认新增范围'
+    line = [key(d) for d in observed]
+    anchors = [key(d) for d in known]
+    if not placed(line, gain):
+        return '新增盘后面的旧盘没有对上' if gain else '等量替换或旧盘位置变化，三个锚点没有对上'
+    if m and any(placed(line, offset) for offset in range(gain)):
+        return '新增盘里有与旧盘相同的一段，无法确认新增范围'
+    if any(all(same(anchors[k + shift], anchors[k]) for k in range(m - shift)) for shift in range(1, m)):
+        return '最新的旧盘彼此相同，无法确认新增范围'
+    return None
+
+
+def record(root, plan, observed, names, at):
+    """Keep the proven new places of one read, newest first. Returns how many were added."""
+    gain, state = plan['gain'], plan['state']
+    reason = alignment_issue(plan, observed, names)
     state = dict(state, checked=dict(at=at, warehouseCount=plan['total']))
     if reason:
         state['stalled'] = reason
         save(root/FILE, state)
         return 0
     first = state['next']
+    reverse = equipment_keys(names)
     fresh = [stock_disc(disc, f'{PREFIX}{first + gain - 1 - i}', names, reverse) for i, disc in enumerate(observed[:gain])]
     if any(d['lockState'] not in ('locked', 'unlocked') or d['markState'] not in ('marked', 'unmarked')
            for d in fresh):
@@ -238,7 +243,7 @@ def record(root, plan, observed, names, at):
             state['stalled'] = f'新增盘读数不能用于整理：{exc}'
             save(root/FILE, state)
             return 0
-    state.update(discs=fresh + added, next=first + gain, warehouseCount=plan['total'])
+    state.update(discs=fresh + state['discs'], next=first + gain, warehouseCount=plan['total'])
     state.pop('stalled', None)
     save(root/FILE, state)
     return gain

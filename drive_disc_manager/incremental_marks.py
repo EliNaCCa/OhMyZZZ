@@ -501,8 +501,8 @@ def activate_weekly(root, cn, pinned, wiki):
     if any(e.get('uid') in mapping for e in history.values()):
         if not (directory/'weekly-marker-history.json').exists():
             save(directory/'weekly-marker-history.json', history)
-        save(root/'markers.json', {k:dict(e, uid=mapping[e['uid']], ocrOrigin=e['uid']) if e.get('uid') in mapping else e
-                                   for k,e in history.items()})
+        from .marks import remap_uids
+        save(root/'markers.json', remap_uids(history, mapping))
     working = dict(cn, ocrBaseInventory=digest(cn))
     frozen = set(proof['protected']) if base['stage'] == 'active' else None
     plan = preview(root, wiki, snapshot=pinned, triage_only=True, working_inventory=working, fifteen_at_start=frozen)

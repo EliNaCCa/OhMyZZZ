@@ -211,6 +211,7 @@ def reconcile_before_revision(root, scanner, exported, ranks, base, wiki, guard)
     """Observe a submitted action at its original rank, without authorizing its intended next click."""
     from .uid_reposition import uid_reader
     from .upgrade import finalize, pending_trial
+    from .marks import filed_key
     trial = pending_trial(root)
     history = read(root/'markers.json', {})
     parent = root/'mark-actions'/str(base['startedNs'])
@@ -248,16 +249,16 @@ def reconcile_before_revision(root, scanner, exported, ranks, base, wiki, guard)
             if uid not in ranks or not (parent/f'uid-{uid}.json').is_file():
                 raise ValueError('上次标记缺少同轮已定位的 UID 回执')
             disc, _ = locate(uid, ranks[uid], discs[uid], allow_control_change=True)
-            fp = fingerprint(disc)
-            if (history.get(fp) != marker or marker.get('uid') != uid or marker.get('values') != disc['observedValues']
+            key = filed_key(history, fingerprint(disc), uid)
+            if (history.get(key) != marker or marker.get('uid') != uid or marker.get('values') != disc['observedValues']
                     or read(root/'markers.json', {}) != history):
                 raise ValueError(f'UID {uid} 现场标记与上次回执无法唯一对账')
             guard()
             base['review'] = sorted(set(base['review']) | {uid})
             save(root/FILE, base)
-            history[fp] = dict(state='already-discarded' if disc['trash'] else 'manual-keep', uid=uid,
-                               action='observed', time=time_ns()/1e9, result=dict(lock=disc['lockState'], mark=disc['markState']),
-                               values=disc['observedValues'], previous=marker)
+            history[key] = dict(state='already-discarded' if disc['trash'] else 'manual-keep', uid=uid,
+                                action='observed', time=time_ns()/1e9, result=dict(lock=disc['lockState'], mark=disc['markState']),
+                                values=disc['observedValues'], previous=marker)
             save(root/'markers.json',history)
 
 

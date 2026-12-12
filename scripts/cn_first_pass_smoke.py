@@ -336,12 +336,16 @@ with TemporaryDirectory() as tmp:
     weekly = dict(raw, discs=after, exportFile=str(weekly_path.resolve()), exportStamp=list(file_stamp(weekly_path.stat())),
                   exportWrittenNs=weekly_path.stat().st_mtime_ns, verifiedLogin=dict(account='1',login='new-week'))
     save(root/'cn-inventory.json', weekly)
-    save(root/'markers.json', {'mark-key':dict(uid=local, state='manual-keep')})
+    # A same-panel twin of a departed disc keeps its twin key, renamed with the real UID.
+    save(root/'markers.json', {'mark-key':dict(uid=local, state='manual-keep'), 'twin':dict(uid='18570', state='marked'),
+                               'twin@'+local:dict(uid=local, state='marked')})
     def weekly_plan(_, _wiki, *, snapshot, triage_only, working_inventory, fifteen_at_start):
         return dict(plan, inventory=digest(working_inventory), discs=[*plan['discs'], dict(rows['101'], id='107', exportUid='107')])
     with patch('drive_disc_manager.service.preview', weekly_plan):
         assert delta.activate_weekly(root, weekly, pinned, wiki) and not delta.activate_weekly(root, weekly, pinned, wiki)
-    assert read(root/'markers.json')['mark-key'] == dict(uid='107', state='manual-keep', ocrOrigin=local)
+    assert read(root/'markers.json') == {'mark-key':dict(uid='107', state='manual-keep', ocrOrigin=local),
+                                         'twin':dict(uid='18570', state='marked'),
+                                         'twin@107':dict(uid='107', state='marked', ocrOrigin=local)}
     assert read(new_folder/f'uid-{local}.json')['uid'] == local and trusted_ranks(root, weekly)['107'] == 1
     print('PASS weekly login binds a local receipt and its marker to a unique real disc and rejects ambiguous twins')
 print('PASS shifted daily ranks preserve completed and deferred UID evidence, reconcile old spend before new actions, and keep local receipts distinct')
