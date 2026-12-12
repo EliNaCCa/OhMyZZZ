@@ -389,7 +389,6 @@ def _native_departures(app, pinned, wiki, cn, cn_ranks, base, previous, old_rank
 
 def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
     """Bind local receipts to the new login while the prior CN and its ranks are still available."""
-    from collections import Counter
     from .cn_export import file_stamp
     from .disc_order import trusted_ranks
     from .recent_discs import collect_daily_working, read_front_row
@@ -425,17 +424,32 @@ def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
     if actual[:len(additions)] != additions or not actual_set.intersection(cn_ids):
         raise ValueError('周校准的新增编号或旧盘顺序不符')
     reverse = equipment_keys(names)
-    def key(d):
-        return attribute_key(d, 1, names, reverse), digest(d.get('observedValues'))
-    multiplicity = Counter(key(d) for d in additions)
-    by_line = {key(d):d['id'] for d in additions}
+    by_panel = {}
+    for disc in additions:
+        by_panel.setdefault(attribute_key(disc, 1, names, reverse), []).append(disc)
     mapped = {}
+    from .marks import PROTECTIONS, marker_for, uid_index
+    history = read(root/'markers.json', {})
+    markers_by_uid = uid_index(history)
+    protected = set(base['protected']) | set(base['review']) | set(carry['unfinished'])
+    departed_local = []
     for uid, disc in old.items():
         if disc.get('ocrLocal'):
-            line = key(disc)
-            if multiplicity[line] != 1 or by_line[line] in mapped.values():
+            candidates = by_panel.get(attribute_key(disc, 1, names, reverse), ())
+            if not candidates:
+                # A native dismantle can happen before the plugin has published its own selection.
+                # A verified login may omit only local discs that were already safe to dismantle.
+                marker = marker_for(history, [fingerprint(disc)], uid, markers_by_uid)
+                selectable = (disc['rarity'] in ('A', 'B') or disc.get('markState') == 'marked')
+                if (selectable and uid not in protected and disc.get('lockState') == 'unlocked'
+                        and disc.get('ownerState') == 'bag' and not disc.get('location')
+                        and not marker.get('conflict') and marker.get('state') not in PROTECTIONS):
+                    departed_local.append(uid)
+                    continue
+            matches = [candidate['id'] for candidate in candidates if same_reading(disc, candidate, names, reverse)]
+            if len(matches) != 1 or matches[0] in mapped.values():
                 raise ValueError(f'本地盘 {uid} 与新登录编号无法唯一对应，请核对周校准')
-            mapped[uid] = by_line[line]
+            mapped[uid] = matches[0]
     old_order = [mapped.get(uid, uid) for uid in sorted(old, key=ranks.__getitem__)
                  if uid in mapped or uid in actual_set]
     if not old_order or actual_ids[-len(old_order):] != old_order:
@@ -468,6 +482,7 @@ def weekly_binding(app, scanner, pinned, wiki, cn, after, path, guard, names):
         frozen.extend(d['id'] for d in actual if d['id'] not in known and d['level'] == 15)
     proof = dict(account=root.name, parent=digest(base), targetFile=str(path.resolve()), stamp=list(file_stamp(path.stat())),
                  discs=digest(after), prefix=actual_ids[:confirm], mapping=mapped, protected=sorted(frozen),
+                 departedLocal=sorted(departed_local),
                  review=translate(_carry_review(root, base)), carry=dict(done=sorted(keep_done),
                  unfinished=sorted(set(translate(carry['unfinished'])) | set(recheck))))
     guard()

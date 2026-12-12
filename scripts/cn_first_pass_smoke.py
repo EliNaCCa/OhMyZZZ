@@ -322,8 +322,37 @@ with TemporaryDirectory() as tmp:
     weekly_path = root/'new-login.json'
     save(weekly_path, {})
     after = [*raw['discs'], dict(raw['discs'][0], id='107')]
+    # Network integers and their OCR float representations describe the same panel.
+    readings = after[-1]['observedValues']
+    after[-1]['observedValues'] = {field:{stat:float(value) for stat,value in values.items()}
+                                   for field,values in readings.items()}
     def next_week(discs):
         return delta.weekly_binding(app, scanner, pinned, wiki, raw, discs, weekly_path, lambda:None, {})
+    # A prior native dismantle need not have a matching plug-in receipt. The new login can prove
+    # departure of a previously marked local disc, but an unexplained missing potential disc stops.
+    missing_uid = 'ocr-fixture-2'
+    replayed, prior_ranks, prior_carry = _daily_parent(root, raw, ranks, child)
+    missing = dict(raw['discs'][2], id=missing_uid, ocrLocal=True, ownerState='bag',
+                   lockState='unlocked', markState='marked', lock=False, trash=True, location='')
+    with (patch('drive_disc_manager.single_pass._daily_parent', return_value=(
+              dict(replayed, discs=[*replayed['discs'], missing]), dict(prior_ranks, **{missing_uid:8}), prior_carry)),
+          patch('drive_disc_manager.recent_discs.read_front_row', return_value=list(reversed(after))[:4])):
+        assert next_week(after) == ['107']
+        assert read(new_folder/'weekly-binding.json')['departedLocal'] == [missing_uid]
+        different_values = dict(missing['observedValues'], main={'hp':9999})
+        try:
+            next_week([*after, dict(missing, id='108', observedValues=different_values)])
+        except ValueError as exc:
+            assert '唯一对应' in str(exc)
+        else:
+            raise AssertionError('a same-shape disc with different values was treated as departed')
+        missing.update(markState='unmarked', trash=False)
+        try:
+            next_week(after)
+        except ValueError as exc:
+            assert '唯一对应' in str(exc)
+        else:
+            raise AssertionError('unmarked local gold disc was silently excluded')
     with patch('drive_disc_manager.recent_discs.read_front_row', return_value=list(reversed(after))[:4]):
         try:
             next_week([*after, dict(after[-1], id='108')])
